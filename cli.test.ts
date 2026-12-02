@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { chromium } from "playwright";
-import { ask } from "./cli";
+import { adapters, ask } from "./cli";
+
+test("registra o adapter do GLM-5.3-Flash", () => {
+  expect(adapters["z-ai/glm-5.3-flash"].page)
+    .toBe("https://build.nvidia.com/z-ai/glm-5-3-flash/playground");
+});
 
 test("waits for the composer, enables tools and returns the final generation", async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || Bun.which("chromium") || undefined });

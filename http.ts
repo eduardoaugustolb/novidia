@@ -1,5 +1,5 @@
 import type { BrowserContext, Page } from "playwright";
-import { models, selectModel, submitPrompt, type Model } from "./cli";
+import { adapters, selectModel, submitPrompt, type Model } from "./cli";
 
 type Json = Record<string, any>;
 
@@ -25,6 +25,21 @@ function textBlock(block: Json): string {
     throw new Error("Bloco de texto inválido ou não suportado.");
   }
   return block.text;
+}
+
+function openAIRequest(input: Json): Json {
+  const { reasoning, include, prompt_cache_key, ...result } = input;
+  if (reasoning === undefined) return result;
+  const options = object(reasoning, "reasoning");
+  if (options.effort !== undefined) {
+    if (typeof options.effort !== "string" || !["none", "low", "medium", "high"].includes(options.effort)) {
+      throw new Error("reasoning.effort deve ser none, low, medium ou high.");
+    }
+    result.reasoning_effort ??= options.effort;
+  } else if (options.enabled === false) {
+    result.reasoning_effort ??= "none";
+  }
+  return result;
 }
 
 function claudeRequest(input: Json): Json {
@@ -243,7 +258,12 @@ function channel<T>() {
 const TAP = `(payloadJson) => {
   window.__aureaPayload = payloadJson ? JSON.parse(payloadJson) : null;
   const original = window.fetch;
-  const report = (message) => { try { if (typeof window.__aurea === "function") window.__aurea(message); } catch (error) {} };
+  let reporting = Promise.resolve();
+  const report = (message) => {
+    reporting = reporting.then(() => {
+      if (typeof window.__aurea === "function") return window.__aurea(message);
+    }).catch(() => {});
+  };
   window.fetch = async function (input, init) {
     let url = "";
     try { url = typeof input === "string" ? input : (input && input.url) || ""; } catch (error) { url = ""; }
@@ -251,9 +271,11 @@ const TAP = `(payloadJson) => {
     if (method !== "POST" || url.indexOf("/v2/predict/") === -1) return original.apply(this, arguments);
     const payload = window.__aureaPayload;
     if (!payload) return original.apply(this, arguments);
-    let body;
-    try { body = JSON.stringify({ ...(typeof init.body === "string" ? JSON.parse(init.body) : {}), ...payload }); }
-    catch (error) { body = JSON.stringify(payload); }
+    let originalBody = {};
+    try { originalBody = typeof init.body === "string" ? JSON.parse(init.body) : {}; } catch (error) { originalBody = {}; }
+    // O Playground anexa ferramentas de exemplo; só as do cliente chegam ao upstream.
+    if (!payload.tools) { delete originalBody.tools; delete originalBody.tool_choice; }
+    const body = JSON.stringify({ ...originalBody, ...payload });
     const response = await original.call(this, input, Object.assign({}, init, { body }));
     report({ type: "res", status: response.status, headers: {
       "content-type": response.headers.get("content-type") || "",
@@ -338,7 +360,7 @@ export function warmPage(context: BrowserContext, model: Model) {
   const pending = (async () => {
     const page = await context.newPage();
     await page.addInitScript({ content: "(" + TAP + ")(null);" });
-    await page.goto(models[model], { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
     // O textarea existe no HTML; ele basta para saber que dá para preencher.
     await page.getByRole("textbox", { name: "chat prompt", exact: true })
       .waitFor({ state: "attached", timeout: 20_000 });
@@ -442,7 +464,7 @@ export async function* generate(
 
     if (!warm) {
       await page.addInitScript({ content: "(" + TAP + ")(null);" });
-      await page.goto(models[model], { waitUntil: "domcontentloaded", timeout: 30_000 });
+      await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
     }
     await page.evaluate(payload => { (window as any).__aureaPayload = payload; }, input);
     if (signal.aborted) throw new UpstreamError(499, "O cliente cancelou a requisição.");
@@ -871,6 +893,7 @@ function buildProxy(source: ContextSource, predict: Predict, options: HandlerOpt
         if (status >= 400) throw new UpstreamError(status, detail || "O Playground recusou a requisição.", headers);
         if (detail) throw new UpstreamError(502, detail, headers);
         if (!completion.complete()) throw new UpstreamError(502, "Resposta de geração incompleta.", headers);
+        completion.model = model;
         return completion;
       } catch (error) {
         const failure = classify(error);
@@ -902,7 +925,7 @@ function buildProxy(source: ContextSource, predict: Predict, options: HandlerOpt
     if (request.method === "GET" && pathname === "/v1/models") {
       return Response.json({
         object: "list",
-        data: Object.keys(models).map(id => ({ id, object: "model", owned_by: id.split("/")[0], created: 0 })),
+        data: Object.keys(adapters).map(id => ({ id, object: "model", owned_by: id.split("/")[0], created: 0 })),
       });
     }
     if (request.method !== "POST" || (!claude && pathname !== "/v1/chat/completions")) {
@@ -920,7 +943,7 @@ function buildProxy(source: ContextSource, predict: Predict, options: HandlerOpt
       if (input.stream !== undefined && typeof input.stream !== "boolean") {
         throw new Error("stream deve ser um booleano.");
       }
-      input = claude ? claudeRequest(input) : input;
+      input = claude ? claudeRequest(input) : openAIRequest(input);
       input.model = model;
       input.stream ??= false;
     } catch (error) {
@@ -1030,7 +1053,7 @@ function buildProxy(source: ContextSource, predict: Predict, options: HandlerOpt
     warm: async () => {
       const context = await browser.get();
       // Aquece também as páginas, que é o custo fixo de cada requisição.
-      for (const model of Object.keys(models) as Model[]) warmPage(context, model);
+      for (const model of Object.keys(adapters) as Model[]) warmPage(context, model);
     },
     close: () => browser.close(),
   };

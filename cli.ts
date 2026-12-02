@@ -4,17 +4,27 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium, type BrowserContext, type Page, type Request } from "playwright";
 
-export const models = {
-  "moonshotai/kimi-k3.1-pro": "https://build.nvidia.com/moonshotai/kimi-k3_1-pro/playground",
-  "minimaxai/minimax-m3.1-flash": "https://build.nvidia.com/minimaxai/minimax-m3.1-flash/playground",
-} as const;
-export type Model = keyof typeof models;
+export type Adapter = {
+  /** Página do Playground que resolve o captcha e monta a requisição. */
+  page: string;
+};
+
+/**
+ * Registro único de modelos. Cada entrada reusa o mesmo fluxo do proxy:
+ * mesma página, mesmo TAP de captura, mesmo SSE e mesmas retentativas.
+ */
+export const adapters = {
+  "moonshotai/kimi-k3.1-pro": { page: "https://build.nvidia.com/moonshotai/kimi-k3_1-pro/playground" },
+  "minimaxai/minimax-m3.1-flash": { page: "https://build.nvidia.com/minimaxai/minimax-m3.1-flash/playground" },
+  "z-ai/glm-5.3-flash": { page: "https://build.nvidia.com/z-ai/glm-5-3-flash/playground" },
+} satisfies Record<string, Adapter>;
+export type Model = keyof typeof adapters;
 export const defaultModel: Model = "moonshotai/kimi-k3.1-pro";
 export const predictionPattern = /^https:\/\/buildapi\.ngc\.nvidia\.com\/v2\/predict\//;
 
 export function selectModel(value: unknown = defaultModel): Model {
-  if (typeof value === "string" && Object.hasOwn(models, value)) return value as Model;
-  throw new Error("Modelo inválido. Escolha " + Object.keys(models).join(" ou ") + ".");
+  if (typeof value === "string" && Object.hasOwn(adapters, value)) return value as Model;
+  throw new Error("Modelo inválido. Escolha " + Object.keys(adapters).join(" ou ") + ".");
 }
 
 type LaunchOptions = Parameters<typeof chromium.launchPersistentContext>[1];
@@ -102,7 +112,7 @@ async function main() {
   let tools = false;
   let model = defaultModel;
   if (command === "models" && args.length === 0) {
-    console.log(Object.keys(models).join("\n"));
+    console.log(Object.keys(adapters).join("\n"));
     return;
   }
   while (args[0]?.startsWith("--")) {
@@ -162,7 +172,7 @@ async function main() {
   const context = await chromium.launchPersistentContext(profile, options);
   try {
     const page = context.pages()[0] ?? await context.newPage();
-    await page.goto(models[model], { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
     console.log(await ask(page, prompt, headed, tools, false, model));
   } finally {
     await context.close().catch(() => {});
@@ -218,7 +228,7 @@ async function runLogin(paths: Paths, options: LaunchOptions, model: Model) {
   const context = await chromium.launchPersistentContext(paths.profile, options);
   try {
     const page = context.pages()[0] ?? await context.newPage();
-    await page.goto(models[model], { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
     console.error("Conclua o login e qualquer desafio na janela. Quando terminar, pressione Enter aqui.");
     const terminal = createInterface({ input: process.stdin, output: process.stderr });
     try {
@@ -450,7 +460,7 @@ export async function ask(
   page: Page, prompt: string, headed: boolean, tools: boolean, navigate = true, model: Model = defaultModel,
   timeout = headed ? 300_000 : tools ? 180_000 : 90_000,
 ) {
-  if (navigate) await page.goto(models[model], { waitUntil: "domcontentloaded", timeout: 30_000 });
+  if (navigate) await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
   const hint = "Para interagir com a página, use bun run playground ask --headed com o mesmo prompt.";
   const matches = (request: Request) => predictionPattern.test(request.url()) && request.method() === "POST";
   let stage = "preparar o chat";

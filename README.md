@@ -52,6 +52,16 @@ Liste os modelos disponíveis:
 bun run playground models
 ```
 
+Modelos suportados:
+
+| Modelo | Playground |
+| --- | --- |
+| `moonshotai/kimi-k3.1-pro` | `https://build.nvidia.com/moonshotai/kimi-k3_1-pro/playground` |
+| `minimaxai/minimax-m3.1-flash` | `https://build.nvidia.com/minimaxai/minimax-m3.1-flash/playground` |
+| `z-ai/glm-5.3-flash` | `https://build.nvidia.com/z-ai/glm-5-3-flash/playground` |
+
+O identificador enviado pelo cliente é o mesmo usado pelo upstream; apenas o endereço da página troca os pontos por hífens.
+
 Faça uma pergunta diretamente:
 
 ```sh

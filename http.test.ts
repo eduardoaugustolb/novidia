@@ -69,6 +69,54 @@ test("preserva ferramentas e traduz a ida e volta de tool use", async () => {
   expect(wire).toContain("event: message_stop");
 });
 
+test("traduz as opções de raciocínio do cliente OpenAI", async () => {
+  const { predict, calls } = stub([sse([
+    { choices: [{ index: 0, delta: { content: "ok" } }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+  ])]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const response = await post(handler, "chat/completions", {
+    max_tokens: 64,
+    reasoning: { effort: "high", exclude: true },
+    messages: [{ role: "user", content: "oi" }],
+  });
+  expect(response.status).toBe(200);
+  expect(calls[0].payload.reasoning_effort).toBe("high");
+  expect(calls[0].payload.reasoning).toBeUndefined();
+  expect(calls[0].payload.exclude).toBeUndefined();
+});
+
+test("remove dicas de cache e recursos extras não suportados pelo Playground", async () => {
+  const { predict, calls } = stub([sse([
+    { choices: [{ index: 0, delta: { content: "ok" } }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+  ])]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const response = await post(handler, "chat/completions", {
+    include: ["reasoning.encrypted_content"],
+    prompt_cache_key: "conversation-1",
+    messages: [{ role: "user", content: "oi" }],
+  });
+  expect(response.status).toBe(200);
+  expect(calls[0].payload.include).toBeUndefined();
+  expect(calls[0].payload.prompt_cache_key).toBeUndefined();
+});
+
+test("desativa o raciocínio no formato aceito pelo Playground", async () => {
+  const { predict, calls } = stub([sse([
+    { choices: [{ index: 0, delta: { content: "ok" } }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+  ])]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const response = await post(handler, "chat/completions", {
+    reasoning: { enabled: false },
+    messages: [{ role: "user", content: "oi" }],
+  });
+  expect(response.status).toBe(200);
+  expect(calls[0].payload.reasoning_effort).toBe("none");
+  expect(calls[0].payload.reasoning).toBeUndefined();
+});
+
 test("repete a geração quando o token de captcha é recusado", async () => {
   const { predict, calls } = stub([
     [
@@ -224,6 +272,34 @@ test("cancela um pedido que ainda está esperando na fila", async () => {
   abort.abort();
   expect((await waiting).status).toBe(499);
   expect((await first).status).toBe(200);
+});
+
+test("atende o GLM-5.3-Flash pelo mesmo fluxo dos demais modelos", async () => {
+  const glm = "z-ai/glm-5.3-flash";
+  const { predict, calls } = stub([sse([
+    { id: "cmpl-glm", choices: [{ index: 0, delta: { role: "assistant" } }] },
+    { choices: [{ index: 0, delta: { content: "OK" } }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+  ])]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const response = await handler(new Request("http://localhost/v1/chat/completions", {
+    method: "POST",
+    body: JSON.stringify({ model: glm, messages: [{ role: "user", content: "Responda apenas: OK" }] }),
+  }));
+  expect(response.status).toBe(200);
+  expect(calls[0].selected).toBe(glm);
+  expect(calls[0].payload.model).toBe(glm);
+  expect(calls[0].payload.stream).toBe(true);
+  const body = await response.json();
+  expect(body.model).toBe(glm);
+  expect(body.choices[0].message.content).toBe("OK");
+});
+
+test("lista o GLM-5.3-Flash em /v1/models", async () => {
+  const handler = createHandler({} as BrowserContext, stub([[]]).predict);
+  const response = await handler(new Request("http://localhost/v1/models"));
+  const body = await response.json();
+  expect(body.data.map((entry: { id: string }) => entry.id)).toContain("z-ai/glm-5.3-flash");
 });
 
 test("respeita o limite de concorrência por modelo", async () => {
