@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#151818">
+  <title>Playground · Painel local</title>
+</head>
+<body>
+  <header class="mast">
+    <a class="wordmark" href="#inicio"><span class="mark" aria-hidden="true">P</span> Playground</a>
+    <nav aria-label="Painel"><a href="#atividade">Atividade</a><a href="#perfis">Perfis</a><a href="#modelos">Modelos</a><a href="#logs">Logs</a></nav>
+    <span class="connection" id="connection">Conectando</span>
+  </header>
+  <main id="inicio">
+    <div class="intro">
+      <div><h1>Painel local</h1><p>Acompanhe o uso e administre suas contas NVIDIA.</p></div>
+      <button class="button primary" id="add" type="button">Adicionar perfil</button>
+    </div>
+    <p class="notice" id="notice" role="status" hidden></p>
+    <div class="usage-scope" id="atividade">
+      <div class="picker" id="scope">
+        <button class="picker-trigger scope-control" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="scope-list">
+          <span id="scope-preview" aria-hidden="true"></span>
+          <span class="picker-copy"><span class="scope-label">Filtrar uso por conexão</span><span data-value>Todas as conexões</span></span>
+          <span class="picker-chevron" aria-hidden="true"></span>
+        </button>
+        <div class="picker-list" id="scope-list" role="listbox" aria-label="Conexão" hidden></div>
+      </div>
+      <span class="scope-hint" id="scope-hint"></span>
+    </div>
+    <section class="metrics" aria-label="Resumo do uso">
+      <div><span>Tokens registrados</span><strong id="tokens">—</strong></div>
+      <div><span>Gerações concluídas</span><strong id="calls">—</strong></div>
+      <div><span>Geração mais longa</span><strong id="longest">—</strong></div>
+      <div><span>Dias com atividade</span><strong id="active">—</strong></div>
+    </section>
+    <section class="activity section">
+      <div class="section-head">
+        <div><h2>Atividade</h2><p id="usage-note">Gerações por dia, nos últimos 12 meses.</p></div>
+        <div class="picker picker-end" id="metric">
+          <button class="picker-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="metric-list">
+            <span class="sr-only">Métrica de atividade</span><span data-value>Gerações</span><span class="picker-chevron" aria-hidden="true"></span>
+          </button>
+          <div class="picker-list" id="metric-list" role="listbox" aria-label="Métrica de atividade" hidden></div>
+        </div>
+      </div>
+      <div class="graph-scroll"><div class="calendar"><div id="months" aria-hidden="true"></div><div id="heatmap" aria-label="Atividade diária"></div></div></div>
+      <div class="graph-footer"><span id="day-detail" aria-live="polite">Selecione um dia para ver o total.</span><span class="legend" aria-label="Escala de intensidade">Menos <i data-level="0"></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i> Mais</span></div>
+    </section>
+    <section class="section" id="perfis">
+      <div class="section-head"><div><h2>Perfis</h2><p id="queue">Consultando o rodízio…</p></div></div>
+      <div id="profiles" class="profiles"></div>
+    </section>
+    <section class="section" id="modelos">
+      <div class="section-head"><div><h2>Modelos</h2><p>Uso registrado e janela publicada pela NVIDIA.</p></div><button class="button secondary" type="button" id="copy">Copiar URL da API</button></div>
+      <div class="model-list" id="models"><p>Carregando modelos…</p></div>
+    </section>
+    <section class="section" id="logs">
+      <div class="section-head">
+        <div><h2>Logs</h2><p id="log-state" role="status">Conectando ao proxy…</p></div>
+        <button class="button secondary" id="pause-logs" type="button" aria-pressed="false">Pausar logs</button>
+      </div>
+      <ol class="log-list" id="log-list" aria-label="Operações recentes"></ol>
+    </section>
+  </main>
+  <dialog id="dialog">
+    <form id="form" novalidate>
+      <div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-button" id="dismiss" type="button" aria-label="Fechar">×</button></div>
+      <p id="dialog-description"></p>
+      <label id="name-field" class="identity-field">
+        <span id="preview" aria-hidden="true"></span>
+        <span><span id="name-label"></span><input id="name" name="name" autocomplete="off"></span>
+      </label>
+      <div id="mascot-fields" hidden>
+        <fieldset><legend>Forma</legend><div class="preview-options" id="shape-options"></div></fieldset>
+        <fieldset><legend>Cor</legend><div class="preview-options" id="color-options"></div></fieldset>
+      </div>
+      <p class="form-error" id="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button class="button secondary" id="cancel" type="button">Cancelar</button><button class="button primary" id="confirm" type="submit">Salvar</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

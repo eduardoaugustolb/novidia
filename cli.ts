@@ -1,4 +1,4 @@
-import { mkdir, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, readlink, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -91,10 +91,11 @@ async function profileOwner(profile: string) {
   }
 }
 
-async function waitProfileFree(profile: string, timeoutMs: number) {
+async function waitProfileFree(profile: string, timeoutMs: number, signal?: AbortSignal) {
   const deadline = Date.now() + timeoutMs;
   let announced = false;
   while (Date.now() < deadline) {
+    signal?.throwIfAborted();
     if (await profileOwner(profile) === null) return;
     if (!announced) {
       announced = true;
@@ -106,62 +107,297 @@ async function waitProfileFree(profile: string, timeoutMs: number) {
   throw new Error(`O perfil do Chromium continua em uso (pid ${owner ?? "desconhecido"}).`);
 }
 
+const commandHelp = {
+  login: "login [--account NOME] [--model ID]\n  Abre o Chromium para autenticar ou renovar uma conta. Sem --account, usa default.",
+  logout: "logout --account NOME\n  Apaga o perfil local do Chromium, incluindo cookies e dados de login. Use --account default para sair da conta principal.",
+  rename: "rename NOME_ATUAL NOVO_NOME\n  Renomeia um perfil local. Pare o proxy antes de usar este comando.",
+  serve: "serve [--all-accounts | --account NOME ...] [--nvidia-api] [--glm-min-output-tokens N]\n  Inicia o proxy em http://127.0.0.1:8788.\n  --all-accounts carrega todos os perfis locais. Repita --account para selecionar perfis.\n  --nvidia-api adiciona as chaves exportadas como NVIDIA_API_KEY, NVIDIA_API_KEY_2 e seguintes.\n  --glm-min-output-tokens altera o mínimo de saída do GLM-5.3-Flash (padrão: 16384).\n  Sem seleção de contas, usa PLAYGROUND_ACCOUNTS ou o perfil default.",
+  models: "models\n  Lista os IDs aceitos por --model. Consulte /v1/models no proxy para os limites.",
+  ask: 'ask [--account NOME] [--model ID] [--headed] [--tools] "pergunta"\n  Envia uma pergunta pelo perfil escolhido. --headed mostra o navegador; --tools ativa as ferramentas da página.',
+  worker: "worker [--model ID] [--headed]\n  Inicia o worker de destilação. --headed mostra o navegador.",
+};
+
+function showHelp(command?: string) {
+  const usage = "bun run playground";
+  if (command && Object.hasOwn(commandHelp, command)) {
+    console.log("Uso\n  " + usage + " " + commandHelp[command as keyof typeof commandHelp]);
+    return;
+  }
+  console.log(`NVIDIA Playground Proxy
+
+Uso
+  ${usage} <comando> [opções]
+  ${usage} <comando> --help
+
+Comandos
+  login    Autentica uma conta no Chromium
+  logout   Apaga a sessão local de uma conta
+  rename   Renomeia um perfil local
+  serve    Inicia o proxy local
+  models   Lista os IDs disponíveis
+  ask      Envia uma pergunta pelo Chromium
+  worker   Inicia o worker de destilação
+
+Primeiro uso
+  ${usage} login
+  ${usage} serve
+
+Várias contas
+  ${usage} login --account equipe-b
+  ${usage} serve --all-accounts
+  ${usage} serve --account default --account equipe-b
+
+Endereços padrão
+  API OpenAI          http://127.0.0.1:8788/v1
+  Dashboard           http://127.0.0.1:8788/
+  API Anthropic       http://127.0.0.1:8788
+  Catálogo Kimi Code  http://127.0.0.1:8788/api.json
+`);
+}
+
 async function main() {
   const [command, ...args] = Bun.argv.slice(2);
+  if (!command || ["--help", "-h", "help"].includes(command)) {
+    showHelp(command === "help" ? args[0] : undefined);
+    return;
+  }
+  const helpHint = "Consulte bun run playground " + (Object.hasOwn(commandHelp, command) ? command + " " : "") + "--help.";
+  if (!Object.hasOwn(commandHelp, command)) throw new Error("Comando desconhecido: " + command + "\n" + helpHint);
+  if (["--help", "-h"].includes(args[0])) {
+    showHelp(command);
+    return;
+  }
   let headed = command === "login";
   let tools = false;
   let model = defaultModel;
+  let account = "default";
+  let allAccounts = false;
+  let nvidiaApi = false;
+  let glmMinOutputTokens: number | undefined;
+  const selectedAccounts: string[] = [];
   if (command === "models" && args.length === 0) {
     console.log(Object.keys(adapters).join("\n"));
     return;
   }
   while (args[0]?.startsWith("--")) {
     const flag = args.shift();
-    if (flag === "--model" && command !== "serve" && args[0]) model = selectModel(args.shift());
+    if (flag === "--") break;
+    if (flag === "--help") { showHelp(command); return; }
+    if (flag === "--model" && ["ask", "login", "worker"].includes(command)) {
+      if (!args[0] || args[0].startsWith("-")) throw new Error("Informe o ID após --model.\n" + helpHint);
+      model = selectModel(args.shift());
+    } else if (flag === "--account" && ["login", "logout", "ask", "serve"].includes(command)) {
+      if (!args[0] || args[0].startsWith("-")) throw new Error("Informe o nome após --account.\n" + helpHint);
+      const name = args.shift()!;
+      if (command === "serve" || command === "logout") selectedAccounts.push(name);
+      else account = name;
+    }
+    else if (flag === "--all-accounts" && command === "serve") allAccounts = true;
+    else if (flag === "--nvidia-api" && command === "serve") nvidiaApi = true;
+    else if (flag === "--glm-min-output-tokens" && command === "serve") {
+      const value = args.shift();
+      glmMinOutputTokens = Number(value);
+      if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(glmMinOutputTokens) || glmMinOutputTokens <= 0) {
+        throw new Error("Informe um inteiro positivo após --glm-min-output-tokens.\n" + helpHint);
+      }
+    }
     else if (flag === "--headed" && (command === "ask" || command === "worker")) headed = true;
     else if (flag === "--tools" && command === "ask") tools = true;
-    else throw new Error("Opção inválida: " + flag);
+    else throw new Error("Opção inválida para " + command + ": " + flag + "\n" + helpHint);
   }
   const prompt = args.join(" ").trim();
-  if (!(command === "ask" ? prompt : ["login", "worker", "serve"].includes(command) && !prompt)) {
-    throw new Error('Aurea Playground\nUsage: bun run playground models | login [--model ID] | ask [--model ID] [--headed] [--tools] "Your prompt" | serve');
+  if (!(command === "rename" ? args.length === 2 : command === "ask" ? prompt : ["login", "logout", "worker", "serve"].includes(command) && !prompt)) {
+    throw new Error((command === "ask" ? "Informe a pergunta após ask." : "Argumentos extras para " + command + ".") + "\n" + helpHint);
   }
-  if (command === "login" && !process.stdin.isTTY) {
-    throw new Error("Execute o login em um terminal interativo.");
-  }
-
-  const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "distill-llm");
-  const profile = join(state, "nvidia-playground");
-  await mkdir(profile, { recursive: true, mode: 0o700 });
-  const paths: Paths = {
-    profile,
-    worker: join(state, "worker.json"),
-    request: join(state, "reauth.request"),
-    ready: join(state, "reauth.ready"),
-    done: join(state, "reauth.done"),
+  const root = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "distill-llm");
+  const validAccount = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+  const stateFor = (name: string) => {
+    if (!validAccount.test(name)) throw new Error("Nome de conta inválido: " + name);
+    return name === "default" ? root : join(root, "accounts", name);
   };
+  const profileFor = (name: string) => join(stateFor(name), "nvidia-playground");
+  const accountPaths = (name: string): Paths => {
+    const state = stateFor(name);
+    return {
+      profile: profileFor(name), worker: join(state, "worker.json"), request: join(state, "reauth.request"),
+      ready: join(state, "reauth.ready"), done: join(state, "reauth.done"),
+    };
+  };
+  const localAccounts = async () => {
+    const entries = await readdir(join(root, "accounts"), { withFileTypes: true }).catch(error => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    const names = ["default", ...entries.filter(entry => entry.isDirectory() && validAccount.test(entry.name))
+      .map(entry => entry.name).sort()];
+    const found = await Promise.all([...new Set(names)].map(async name => ({
+      name, exists: await stat(profileFor(name)).then(info => info.isDirectory(), error => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+        throw error;
+      }),
+    })));
+    return found.filter(entry => entry.exists).map(entry => entry.name);
+  };
+  const renameProfile = async (from: string, to: string) => {
+    const source = accountPaths(from);
+    const target = profileFor(to);
+    if (!await exists(source.profile)) throw new Error("Perfil não encontrado: " + from);
+    if (await profileOwner(source.profile) !== null || await runningWorkerPid(source.worker) !== null) {
+      throw new Error("O perfil " + from + " está em uso.");
+    }
+    await mkdir(stateFor(to), { recursive: true, mode: 0o700 });
+    // Reserva o destino sem sobrescrever outro perfil, mesmo se ele estiver vazio.
+    try { await mkdir(target, { mode: 0o700 }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Já existe um perfil chamado " + to + ".");
+      throw error;
+    }
+    try { await rename(source.profile, target); }
+    catch (error) {
+      await rmdir(target).catch(() => {});
+      throw error;
+    }
+  };
+  if (command === "rename") {
+    const [from, to] = args;
+    await renameProfile(from, to);
+    const { openDashboardState } = await import("./dashboard-state");
+    const state = openDashboardState(join(root, "dashboard.sqlite"));
+    try { state.rename(from, to); } finally { state.close(); }
+    console.log("Perfil renomeado para " + to + ".");
+    return;
+  }
+  if (command === "logout") {
+    if (selectedAccounts.length !== 1) throw new Error("Informe uma conta com --account.\n" + helpHint);
+    const name = selectedAccounts[0];
+    const directory = join(stateFor(name), "nvidia-playground");
+    if (!await exists(directory)) {
+      console.log("Perfil local não encontrado para " + name + ".");
+      return;
+    }
+    if (await profileOwner(directory) !== null) {
+      throw new Error("O perfil " + name + " está em uso. Pare o proxy ou feche o Chromium e tente novamente.");
+    }
+    await rm(directory, { recursive: true });
+    const database = join(root, "dashboard.sqlite");
+    if (await exists(database)) {
+      const { openDashboardState } = await import("./dashboard-state");
+      const state = openDashboardState(database);
+      try { state.remove(name); } finally { state.close(); }
+    }
+    console.log("Sessão local removida para " + name + ".");
+    return;
+  }
+  const paths = accountPaths(account);
+  const profile = paths.profile;
   const options: LaunchOptions = {
     executablePath: process.env.CHROMIUM_PATH || Bun.which("chromium") || undefined,
     headless: !headed,
   };
 
+  if (command === "serve") {
+    const { serveProxy, loadNvidiaApiSources } = await import("./http");
+    if (allAccounts && selectedAccounts.length) {
+      throw new Error("Use --all-accounts ou --account, uma opção por vez.\n" + helpHint);
+    }
+    let names = selectedAccounts.length
+      ? selectedAccounts
+      : (process.env.PLAYGROUND_ACCOUNTS ?? "default").split(",").map(name => name.trim());
+    if (allAccounts) names = await localAccounts();
+    const profiles = [...new Set(names)].map(account => ({
+      account, directory: join(stateFor(account), "nvidia-playground"),
+    }));
+    const found = [];
+    for (const profile of profiles) {
+      const directory = await stat(profile.directory).catch(error => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+        throw error;
+      });
+      if (directory?.isDirectory()) found.push(profile);
+      else if (!allAccounts && (selectedAccounts.length || process.env.PLAYGROUND_ACCOUNTS)) {
+        throw new Error("Perfil não encontrado. Execute bun playground login --account " + profile.account + ".");
+      }
+    }
+    const build = Bun.spawn([process.execPath, "run", "dashboard:build"], { cwd: import.meta.dir, stdout: "inherit", stderr: "inherit" });
+    if (await build.exited !== 0) throw new Error("Falha ao preparar o dashboard.");
+    const apiSources = nvidiaApi ? await loadNvidiaApiSources() : [];
+    if (nvidiaApi && !apiSources.length) {
+      const hint = "Nenhuma chave da API da NVIDIA pôde ser carregada. Confira NVIDIA_API_KEY e NVIDIA_API_KEY_2 no Fish.";
+      if (!found.length) throw new Error(hint);
+      console.error(hint + " Iniciando com os perfis do Playground.");
+    }
+    if (apiSources.length) console.error("API NVIDIA: " + apiSources.map(source => source.account).join(", "));
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    const { openDashboardState } = await import("./dashboard-state");
+    const dashboardState = openDashboardState(join(root, "dashboard.sqlite"));
+    const source = (id: string) => ({
+      account: id,
+      async launch(signal?: AbortSignal) {
+        const directory = profileFor(id);
+        await waitProfileFree(directory, 120_000, signal);
+        signal?.throwIfAborted();
+        return chromium.launchPersistentContext(directory, options);
+      },
+    });
+    await serveProxy([...found.map(({ account }) => source(account)), ...apiSources], {
+      directory: join(import.meta.dir, "dashboard", "dist"),
+      state: dashboardState, list: localAccounts, source,
+      async perform(action, id, name, signal, context) {
+        const paths = accountPaths(id);
+        if (action === "rename") {
+          await renameProfile(id, name);
+        } else if (action === "remove") {
+          if (await profileOwner(paths.profile) !== null || await runningWorkerPid(paths.worker) !== null) {
+            throw new Error("Feche o Chromium ou pare o worker antes de remover este perfil.");
+          }
+          await rm(paths.profile, { recursive: true, force: true });
+        } else if (action === "add") {
+          const existing = await exists(paths.profile);
+          await mkdir(paths.profile, { recursive: true, mode: 0o700 });
+          try {
+            await runLogin(paths, { ...options, headless: false }, model, signal);
+          } catch (error) {
+            if (!existing && await profileOwner(paths.profile) === null) {
+              await rm(paths.profile, { recursive: true, force: true });
+            }
+            throw error;
+          }
+        } else {
+          if (!await exists(paths.profile)) throw new Error("Perfil não encontrado.");
+          const browser = context ?? await source(id).launch(signal);
+          let page: Page | undefined;
+          try {
+            page = await browser.newPage();
+            await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
+            try {
+              await page.locator('header button[aria-label="Profile"]:visible').first()
+                .waitFor({ state: "visible", timeout: 10_000 });
+              return { authenticated: await playgroundSignedIn(page) };
+            } catch (error) {
+              if ((error as Error).name !== "TimeoutError") throw error;
+              if (await page.locator("header").getByRole("button", { name: "Login", exact: true }).first().isVisible()) {
+                return { authenticated: false };
+              }
+              throw new Error("O Playground não mostrou o estado da sessão. Tente novamente.");
+            }
+          } finally {
+            if (context) await page?.close().catch(() => {});
+            else await browser.close().catch(() => {});
+          }
+        }
+        return {};
+      },
+    }, { glmMinOutputTokens });
+    return;
+  }
+
+  await mkdir(profile, { recursive: true, mode: 0o700 });
   if (command === "worker") {
     await runWorker(paths, options, model);
     return;
   }
   if (command === "login") {
     await runLogin(paths, options, model);
-    return;
-  }
-
-  if (command === "serve") {
-    const { serveProxy } = await import("./http");
-    await serveProxy({
-      async launch() {
-        await waitProfileFree(profile, 120_000);
-        return chromium.launchPersistentContext(profile, options);
-      },
-    });
     return;
   }
 
@@ -197,7 +433,13 @@ async function diagnose(page: Page, id: string, paths: Paths) {
   console.error(`Playground ${id}: diagnóstico salvo em ${base}.png (${url})`);
 }
 
-async function runLogin(paths: Paths, options: LaunchOptions, model: Model) {
+export async function playgroundSignedIn(page: Page) {
+  if (new URL(page.url()).origin !== "https://build.nvidia.com") return false;
+  // shortcut: usa o botão autenticado da NVIDIA, revise o seletor se o cabeçalho mudar.
+  return page.locator('header button[aria-label="Profile"]:visible').first().isVisible().catch(() => false);
+}
+
+async function runLogin(paths: Paths, options: LaunchOptions, model: Model, signal?: AbortSignal) {
   const workerPid = await runningWorkerPid(paths.worker);
   if (workerPid !== null) {
     await rm(paths.ready, { force: true });
@@ -224,24 +466,48 @@ async function runLogin(paths: Paths, options: LaunchOptions, model: Model) {
     }
   }
 
-  await waitProfileFree(paths.profile, 120_000);
+  await waitProfileFree(paths.profile, 120_000, signal);
   const context = await chromium.launchPersistentContext(paths.profile, options);
+  const cancel = () => { void context.close().catch(() => {}); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  let completed = false;
   try {
+    signal?.throwIfAborted();
     const page = context.pages()[0] ?? await context.newPage();
     await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    console.error("Conclua o login e qualquer desafio na janela. Quando terminar, pressione Enter aqui.");
-    const terminal = createInterface({ input: process.stdin, output: process.stderr });
+    console.error("No Chromium, clique em Login e volte ao Playground. A janela fecha quando a sessão for reconhecida.");
+    const stop = new AbortController();
+    const closed = context.waitForEvent("close", { timeout: 0 }).then(() => false);
+    const checkSession = async () => {
+      let confirmed: Page | undefined;
+      while (!stop.signal.aborted) {
+        let signedIn: Page | undefined;
+        for (const candidate of context.pages()) {
+          if (await playgroundSignedIn(candidate)) {
+            signedIn = candidate;
+            break;
+          }
+        }
+        if (signedIn && signedIn === confirmed) return true;
+        confirmed = signedIn;
+        await sleep(750);
+      }
+      return false;
+    };
     try {
-      await Promise.race([terminal.question(""), context.waitForEvent("close", { timeout: 0 })]);
+      completed = await Promise.race([checkSession(), closed]);
     } finally {
-      terminal.close();
+      stop.abort();
     }
+    if (!completed) throw new Error("O Chromium foi fechado antes de o Playground confirmar o login.");
+    console.error("Sessão reconhecida. Fechando o Chromium.");
   } finally {
+    signal?.removeEventListener("abort", cancel);
     await context.close().catch(() => {});
     if (workerPid !== null) {
       await rm(paths.ready, { force: true }).catch(() => {});
       await writeFile(paths.done, String(process.pid)).catch(() => {});
-      console.error("Playground: login concluído; a destilação vai recarregar a sessão agora.");
+      console.error("Playground: a destilação vai reabrir o perfil agora.");
     }
   }
 }
@@ -304,7 +570,7 @@ async function runWorker(paths: Paths, options: LaunchOptions, defaultWorkerMode
     context = undefined;
     await rm(paths.request, { force: true });
     await writeFile(paths.ready, String(process.pid));
-    console.error("Playground: perfil liberado — faça o login e pressione Enter no terminal do reauth.");
+    console.error("Playground: perfil liberado. Conclua o login no Chromium.");
     try {
       await waitForFile(paths.done, 30 * 60_000);
       await rm(paths.done, { force: true });

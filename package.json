@@ -2,9 +2,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "playground": "bun cli.ts"
+    "playground": "bun cli.ts",
+    "dashboard:build": "bun --bun vite build dashboard"
   },
   "dependencies": {
     "playwright": "1.64.1"
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
   }
 }

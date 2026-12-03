@@ -59,12 +59,12 @@ test("preserva ferramentas e traduz a ida e volta de tool use", async () => {
       { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "42" }] },
     ],
   });
+  const wire = await streamed.text();
   expect(calls[2].payload.messages.slice(1)).toEqual([
     { role: "assistant", content: null, tool_calls: [call] },
     { role: "tool", tool_call_id: "call_1", content: "42" },
   ]);
   expect(streamed.headers.get("content-type")).toBe("text/event-stream");
-  const wire = await streamed.text();
   expect(wire).toContain('"type":"input_json_delta"');
   expect(wire).toContain("event: message_stop");
 });
@@ -295,11 +295,36 @@ test("atende o GLM-5.3-Flash pelo mesmo fluxo dos demais modelos", async () => {
   expect(body.choices[0].message.content).toBe("OK");
 });
 
-test("lista o GLM-5.3-Flash em /v1/models", async () => {
-  const handler = createHandler({} as BrowserContext, stub([[]]).predict);
-  const response = await handler(new Request("http://localhost/v1/models"));
-  const body = await response.json();
-  expect(body.data.map((entry: { id: string }) => entry.id)).toContain("z-ai/glm-5.3-flash");
+test("lista em /v1/models a janela exata das especificações da NVIDIA e reutiliza o cache", async () => {
+  const originalFetch = globalThis.fetch;
+  const urls: string[] = [];
+  const glm = "https://build.nvidia.com/z-ai/glm-5-3-flash";
+  globalThis.fetch = Object.assign(async (url: string | URL | Request) => {
+    urls.push(String(url));
+    const size = String(url) === glm ? 1048576 : 262144;
+    return new Response('<dt>Context Length</dt><dd>1M</dd><script>self.__next_f.push('
+      + JSON.stringify([1, JSON.stringify({ specifications: { contextLength: size } })])
+      + ')</script>');
+  }, { preconnect: originalFetch.preconnect });
+  try {
+    const handler = createHandler({} as BrowserContext, stub([[]]).predict);
+    const list = async () => (await handler(new Request("http://localhost/v1/models"))).json();
+    const first = await list();
+    expect(first.data).toContainEqual(expect.objectContaining({ id: "z-ai/glm-5.3-flash", context_length: 1048576 }));
+    expect(await list()).toEqual(first);
+    const registry = await (await handler(new Request("http://127.0.0.1:9000/api.json"))).json();
+    expect(registry["nvidia-playground"]).toMatchObject({
+      id: "nvidia-playground", type: "openai", api: "http://127.0.0.1:9000/v1",
+      models: {
+        "z-ai/glm-5.3-flash": { id: "z-ai/glm-5.3-flash", limit: { context: 1048576 } },
+        "minimaxai/minimax-m3.1-flash": { limit: { context: 262144 } },
+      },
+    });
+    expect(urls).toHaveLength(first.data.length);
+    expect(urls).toContain(glm);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("respeita o limite de concorrência por modelo", async () => {
@@ -319,4 +344,87 @@ test("respeita o limite de concorrência por modelo", async () => {
     post(handler, "chat/completions", { messages: [{ role: "user", content: "oi" }] }),
   ));
   expect(peak).toBe(1);
+});
+
+test("limita o GLM a low desde a primeira tentativa e preserva none", async () => {
+  const glm = "z-ai/glm-5.3-flash";
+  const { predict, calls } = stub([
+    sse([
+      { id: "recuperada", choices: [{ delta: { reasoning_content: "raciocínio breve" } }] },
+      { id: "recuperada", choices: [{ delta: { tool_calls: [{ id: "tool_1", function: { name: "lookup", arguments: "{}" } }] }, finish_reason: "tool_calls" }] },
+    ]),
+  ]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const response = await post(handler, "chat/completions", {
+    model: glm, reasoning_effort: "high", max_tokens: 512, stream: true,
+    messages: [{ role: "user", content: "Consultar." }],
+  });
+  const wire = await response.text();
+  expect(calls.map(call => call.payload.reasoning_effort)).toEqual(["low"]);
+  expect(calls[0].payload.max_tokens).toBe(16_384);
+  expect(wire).toContain('"finish_reason":"tool_calls"');
+  expect(wire).toEndWith("data: [DONE]\n\n");
+  const messages = [{ role: "user", content: "Oi" }];
+  expect((await post(handler, "chat/completions", { model: glm, messages, reasoning: { effort: "max" } })).status).toBe(200);
+  expect((await post(handler, "chat/completions", { model: glm, messages, reasoning: { enabled: false } })).status).toBe(200);
+  expect(calls.map(call => call.payload.reasoning_effort)).toEqual(["low", "low", "none"]);
+});
+
+test("preserva texto parcial quando o GLM termina por limite de saída", async () => {
+  const { predict, calls } = stub([sse([{ choices: [{ delta: {
+    content: "texto parcial", reasoning_content: "raciocínio",
+  }, finish_reason: "length" }] }])]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const result = await post(handler, "chat/completions", {
+    model: "z-ai/glm-5.3-flash", messages: [{ role: "user", content: "Oi" }],
+  });
+  expect((await result.json()).choices[0]).toMatchObject({
+    finish_reason: "length", message: { content: "texto parcial" },
+  });
+  expect(calls).toHaveLength(1);
+});
+
+test("reporta esgotamento do GLM após aumentar o orçamento uma única vez", async () => {
+  const { predict, calls } = stub([sse([{ choices: [{ delta: { reasoning_content: "só raciocínio" }, finish_reason: "length" }] }])]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const result = await post(handler, "chat/completions", {
+    model: "z-ai/glm-5.3-flash", messages: [{ role: "user", content: "Oi" }],
+  });
+  expect(result.status).toBe(502);
+  expect((await result.json()).error.message).toContain("limite de saída");
+  expect(calls.map(call => call.payload.reasoning_effort)).toEqual(["low", "low"]);
+  expect(calls[1].payload.max_tokens).toBe(32_768);
+});
+
+test("recupera stream do GLM truncado sem texto, ferramenta ou raciocínio", async () => {
+  const { predict, calls } = stub([
+    sse([{ id: "vazio", choices: [{ delta: {}, finish_reason: "length" }] }]),
+    sse([{ id: "ok", choices: [{ delta: { content: "Retomado" }, finish_reason: "stop" }] }]),
+  ]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const response = await post(handler, "chat/completions", {
+    model: "z-ai/glm-5.3-flash", stream: true, messages: [{ role: "user", content: "Oi" }],
+  });
+  const wire = await response.text();
+  expect(calls.map(call => call.payload.max_tokens)).toEqual([16_384, 32_768]);
+  expect(wire).not.toContain("vazio");
+  expect(wire).toContain("Retomado");
+  expect(wire).toEndWith("data: [DONE]\n\n");
+});
+
+test("eleva apenas a saída do GLM e mantém orçamentos maiores", async () => {
+  const glm = "z-ai/glm-5.3-flash";
+  const { predict, calls } = stub([sse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }])]);
+  const handler = createHandler({} as BrowserContext, predict, { glmMinOutputTokens: 12_288 });
+  const messages = [{ role: "user", content: "Oi" }];
+  for (const payload of [
+    { model: glm },
+    { model: glm, max_completion_tokens: 512 },
+    { model: glm, max_tokens: 24_576 },
+    { model, max_tokens: 512 },
+  ]) expect((await post(handler, "chat/completions", { messages, ...payload })).status).toBe(200);
+  expect(calls.map(call => call.payload.max_tokens)).toEqual([12_288, 12_288, 24_576, 512]);
+  expect(calls[1].payload).not.toHaveProperty("max_completion_tokens");
+  expect((await post(handler, "messages", { model: glm, messages, max_tokens: 1024 })).status).toBe(200);
+  expect(calls[4].payload.max_tokens).toBe(12_288);
 });

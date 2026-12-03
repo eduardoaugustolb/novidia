@@ -1,10 +1,68 @@
 import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, stat, symlink, unlink } from "node:fs/promises";
+import { join } from "node:path";
 import { chromium } from "playwright";
-import { adapters, ask } from "./cli";
+import { adapters, ask, playgroundSignedIn } from "./cli";
+
+test("logout só remove o perfil selecionado e recusa um perfil ativo", async () => {
+  const state = await mkdtemp("/tmp/playground-logout-");
+  const primary = join(state, "distill-llm", "nvidia-playground");
+  const secondary = join(state, "distill-llm", "accounts", "secundaria", "nvidia-playground");
+  const lock = join(secondary, "SingletonLock");
+  const logout = (...args: string[]) => Bun.spawnSync(
+    [process.execPath, join(import.meta.dir, "cli.ts"), "logout", ...args],
+    { env: { ...process.env, XDG_STATE_HOME: state } },
+  );
+  try {
+    await mkdir(primary, { recursive: true });
+    await mkdir(secondary, { recursive: true });
+    expect(logout().exitCode).toBe(1);
+    await symlink("localhost-" + process.pid, lock);
+    expect(logout("--account", "secundaria").exitCode).toBe(1);
+    await unlink(lock);
+    expect(logout("--account", "secundaria").exitCode).toBe(0);
+    expect(await stat(secondary).catch(() => null)).toBeNull();
+    expect((await stat(primary)).isDirectory()).toBe(true);
+  } finally {
+    await rm(state, { recursive: true, force: true });
+  }
+});
+
+test("mostra ajuda geral e por comando sem abrir o Chromium", () => {
+  const run = (...args: string[]) => Bun.spawnSync([process.execPath, import.meta.dir + "/cli.ts", ...args]);
+  for (const args of [[], ["--help"], ["help", "login"], ["login", "--help"]]) {
+    const result = run(...args);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain("Uso");
+  }
+  const missing = run("login", "--account");
+  expect(missing.exitCode).toBe(1);
+  expect(missing.stderr.toString()).toContain("Informe o nome após --account");
+});
 
 test("registra o adapter do GLM-5.3-Flash", () => {
   expect(adapters["z-ai/glm-5.3-flash"].page)
     .toBe("https://build.nvidia.com/z-ai/glm-5-3-flash/playground");
+});
+
+test("reconhece o menu autenticado apenas no Playground", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || Bun.which("chromium") || undefined });
+  try {
+    const page = await browser.newPage();
+    const url = adapters["z-ai/glm-5.3-flash"].page;
+    await page.route(url, route => route.fulfill({
+      contentType: "text/html", body: "<header><button>Login</button></header>",
+    }));
+    await page.goto(url);
+    expect(await playgroundSignedIn(page)).toBe(false);
+    await page.setContent('<header><button aria-label="Profile">A</button></header>');
+    expect(await playgroundSignedIn(page)).toBe(true);
+    await page.goto("about:blank");
+    await page.setContent('<header><button aria-label="Profile">A</button></header>');
+    expect(await playgroundSignedIn(page)).toBe(false);
+  } finally {
+    await browser.close();
+  }
 });
 
 test("waits for the composer, enables tools and returns the final generation", async () => {

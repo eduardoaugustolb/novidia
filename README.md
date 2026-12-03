@@ -40,7 +40,7 @@ Execute o login em um terminal interativo:
 bun run playground login
 ```
 
-Conclua o login e qualquer desafio na janela do Chromium. Depois pressione Enter no terminal. O perfil fica em `~/.local/state/distill-llm/nvidia-playground` por padrão, ou no diretório equivalente definido por `XDG_STATE_HOME`.
+Clique em **Login** no Chromium e conclua a autenticação da NVIDIA. A janela fecha assim que o Playground mostra o menu de perfil. O perfil fica em `~/.local/state/distill-llm/nvidia-playground` por padrão, ou no diretório equivalente definido por `XDG_STATE_HOME`.
 
 Nunca compartilhe esse diretório. Ele pode conter cookies e outros dados da sessão.
 
@@ -82,6 +82,14 @@ bun run playground serve
 
 O servidor escuta somente em `127.0.0.1` e utiliza a porta `8788` por padrão.
 
+O mesmo comando `bun playground serve` compila o dashboard com Vite e serve a interface em `http://127.0.0.1:8788/`. Pelo painel você pode adicionar ou renovar uma sessão no Chromium local, validar o login, renomear ou remover perfis e personalizar um mascote por conta. Renomear ou remover um perfil carregado exige que ele esteja livre de requisições.
+
+Pelo terminal, com o proxy parado, use `bun playground rename NOME_ATUAL NOVO_NOME`. A mudança preserva a sessão local e o mascote.
+
+O painel registra gerações concluídas por dia, modelo e conexão. Use **Filtrar uso por conexão** para ver um perfil do Playground, uma chave NVIDIA ou o histórico anterior ao filtro. O total de tokens usa a contagem informada pelo provedor quando disponível. Histórico e mascotes ficam no arquivo local `distill-llm/dashboard.sqlite` dentro de `XDG_STATE_HOME` ou `~/.local/state`.
+
+A seção **Logs** consulta `GET /dashboard/logs` a cada dois segundos. Exibe até 150 operações recentes do processo atual, incluindo gerações, retentativas e mudanças de perfil. O log do painel não registra prompts, respostas nem valores de chaves.
+
 ### Endpoints
 
 | Recurso | Endereço |
@@ -89,6 +97,20 @@ O servidor escuta somente em `127.0.0.1` e utiliza a porta `8788` por padrão.
 | OpenAI Chat Completions | `http://127.0.0.1:8788/v1/chat/completions` |
 | Anthropic Messages | `http://127.0.0.1:8788/v1/messages` |
 | Modelos disponíveis | `http://127.0.0.1:8788/v1/models` |
+| Estado das contas | `http://127.0.0.1:8788/v1/accounts` |
+| Catálogo do Kimi Code | `http://127.0.0.1:8788/api.json` |
+
+Cada entrada em `/v1/models` informa a janela em tokens no campo `context_length`, obtido das especificações da página pública do modelo no NVIDIA Build. Clientes com suporte a esse campo podem descobrir o limite automaticamente.
+
+Para poupar orçamento de saída, o GLM-5.3-Flash usa `reasoning_effort: "low"` desde a primeira chamada. Pedidos com `reasoning_effort: "none"` continuam com o raciocínio desligado. Se o GLM terminar com `length` sem texto nem ferramentas, o proxy tenta uma vez com um orçamento maior, até 32.768 tokens. No streaming, o início fica retido até chegar saída utilizável ou atingir dois milhões de caracteres, para que a tentativa sem resposta possa ser descartada.
+
+O GLM-5.3-Flash usa um mínimo de 16.384 tokens de saída por padrão. O proxy envia o maior valor entre esse mínimo e o solicitado pelo harness. Use `--glm-min-output-tokens N` no comando `serve` para alterar o mínimo. O teto da NVIDIA continua valendo.
+
+No Kimi Code, escolha **Custom registry (api.json)** ao adicionar o provedor e use `http://127.0.0.1:8788/api.json`. O catálogo lê os mesmos valores da NVIDIA e informa `limit.context` para cada modelo. O botão **Fetch model list** do formulário manual do Kimi Code preenche 256000 tokens em todas as linhas.
+
+Também é possível importar pelo terminal com `kimi provider add http://127.0.0.1:8788/api.json`. Na primeira inicialização, se o Kimi Code atingir seu timeout, abra o endereço do catálogo e aguarde o JSON antes de repetir a importação.
+
+Use `bun run playground --help` para ver os comandos ou `bun run playground login --help` para ver as opções de um comando.
 
 Exemplo com a API da OpenAI:
 
@@ -120,10 +142,13 @@ curl http://127.0.0.1:8788/v1/messages \
 | Variável | Padrão | Finalidade |
 | --- | --- | --- |
 | `PLAYGROUND_PORT` | `8788` | Porta do servidor local |
-| `PLAYGROUND_CONCURRENCY` | `2` | Concorrência global |
-| `PLAYGROUND_MODEL_CONCURRENCY` | `1` | Concorrência por modelo |
+| `PLAYGROUND_ACCOUNTS` | `default` | Perfis a usar, separados por vírgula |
+| `PLAYGROUND_CONCURRENCY` | Maior entre `2` e o número de perfis | Concorrência global |
+| `PLAYGROUND_MODEL_CONCURRENCY` | `1` | Concorrência por modelo no modo de perfil único |
 | `PLAYGROUND_QUEUE` | `16` | Quantidade máxima de requisições na fila |
 | `PLAYGROUND_QUEUE_TIMEOUT` | `60000` | Espera máxima na fila, em milissegundos |
+| `PLAYGROUND_FIRST_BYTE_TIMEOUT` | `300000` | Espera máxima pelos cabeçalhos da geração no upstream, em milissegundos |
+| `PLAYGROUND_STALL_TIMEOUT` | `300000` | Intervalo máximo sem dados do upstream após os cabeçalhos, em milissegundos |
 | `CHROMIUM_PATH` | Detecção automática | Caminho opcional do Chromium |
 | `XDG_STATE_HOME` | `~/.local/state` | Diretório base para o perfil e o estado local |
 
@@ -141,6 +166,30 @@ bun run playground serve
 Aumentar `PLAYGROUND_MODEL_CONCURRENCY` pode elevar a frequência de respostas 429 e 529 e a invalidação de captcha. O padrão prioriza uma sessão estável.
 
 ## Concorrência e limites
+
+Para usar contas autorizadas, autentique cada uma em seu próprio perfil antes de iniciar o proxy. `default` corresponde ao perfil já usado pelo comando `login` sem opções.
+
+```sh
+bun run playground login --account equipe-a
+bun run playground login --account equipe-b
+bun run playground serve --all-accounts
+```
+
+Para selecionar perfis específicos, use `bun run playground serve --account default --account equipe-b`. As opções da CLI têm precedência sobre `PLAYGROUND_ACCOUNTS`.
+
+Para combinar o Playground com a API oficial da NVIDIA, execute no Fish:
+
+```sh
+bun playground serve --all-accounts --nvidia-api
+```
+
+O proxy lê `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2` e outras variáveis no mesmo padrão, desde que exportadas. Cada chave distinta adiciona uma vaga ao rodízio para os modelos anunciados no catálogo da NVIDIA. Em `GET /v1/accounts` e no painel aparece só o nome da variável. A concorrência global e o cooldown são compartilhados entre os dois transportes.
+
+Para sair de uma conta, pare o proxy e execute `bun playground logout --account equipe-b`. Isso apaga os cookies e demais dados do perfil local. Na próxima inicialização, `serve --all-accounts` deixa de incluir esse perfil. Use `login --account equipe-b` para autenticar novamente.
+
+Com vários perfis, o proxy roda uma geração por conta, em rodízio entre as contas livres. Cada geração e suas retentativas usam a mesma sessão persistente do Chromium. Para renovar uma sessão, pare o proxy e rode `login --account NOME` novamente.
+
+Consulte `GET /v1/accounts` para listar os perfis configurados no processo atual. Cada conta informa se tem vaga para pelo menos um modelo (`available`), quantas requisições estão em andamento (`in_flight`) e o estado do Chromium (`browser`). A resposta também inclui o tamanho da fila (`queued`) e o tempo restante de cooldown (`cooldown_ms`). A consulta mede o estado local do proxy e não valida a sessão na NVIDIA.
 
 O proxy não aplica atraso fixo entre requisições. Os limites evitam que vários clientes criem páginas e tokens de captcha ao mesmo tempo. Respostas 429 e 529 acionam um cooldown exponencial compartilhado, com jitter e respeito ao cabeçalho `Retry-After`. Páginas pré-hidratadas são reabastecidas em segundo plano para reduzir o custo fixo de cada geração.
 
