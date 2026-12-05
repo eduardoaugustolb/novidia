@@ -16,7 +16,7 @@ Proxy local compatível com as APIs da OpenAI e da Anthropic, dirigido pelo Play
 
 ## Requisitos
 
-- [Bun](https://bun.sh/) recente.
+- [Bun](https://bun.sh/) 1.4.2, a mesma versão usada no CI.
 - Chromium instalado no sistema ou pelo Playwright.
 - Conta com acesso ao [NVIDIA Playground](https://build.nvidia.com/).
 - Terminal interativo para o primeiro login e para eventuais desafios de captcha.
@@ -26,8 +26,8 @@ Proxy local compatível com as APIs da OpenAI e da Anthropic, dirigido pelo Play
 ```sh
 git clone https://github.com/eduardoaugustolb/nvidia-playground.git
 cd nvidia-playground
-bun install
-bunx playwright install chromium
+bun install --frozen-lockfile
+bunx --bun playwright install chromium
 ```
 
 Se já houver um Chromium no sistema, defina `CHROMIUM_PATH` com o caminho do executável quando necessário.
@@ -82,9 +82,9 @@ bun run playground serve
 
 O servidor escuta somente em `127.0.0.1` e utiliza a porta `8788` por padrão.
 
-O mesmo comando `bun playground serve` compila o dashboard com Vite e serve a interface em `http://127.0.0.1:8788/`. Pelo painel você pode adicionar ou renovar uma sessão no Chromium local, validar o login, renomear ou remover perfis e personalizar um mascote por conta. Renomear ou remover um perfil carregado exige que ele esteja livre de requisições.
+O mesmo comando `bun run playground serve` compila o dashboard com Vite e serve a interface em `http://127.0.0.1:8788/`. Pelo painel você pode adicionar ou renovar uma sessão no Chromium local, validar o login, renomear ou remover perfis e personalizar um mascote por conta. Renomear ou remover um perfil carregado exige que ele esteja livre de requisições.
 
-Pelo terminal, com o proxy parado, use `bun playground rename NOME_ATUAL NOVO_NOME`. A mudança preserva a sessão local e o mascote.
+Pelo terminal, com o proxy parado, use `bun run playground rename NOME_ATUAL NOVO_NOME`. A mudança preserva a sessão local e o mascote.
 
 O painel registra gerações concluídas por dia, modelo e conexão. Use **Filtrar uso por conexão** para ver um perfil do Playground, uma chave NVIDIA ou o histórico anterior ao filtro. O total de tokens usa a contagem informada pelo provedor quando disponível. Histórico e mascotes ficam no arquivo local `distill-llm/dashboard.sqlite` dentro de `XDG_STATE_HOME` ou `~/.local/state`.
 
@@ -180,12 +180,12 @@ Para selecionar perfis específicos, use `bun run playground serve --account def
 Para combinar o Playground com a API oficial da NVIDIA, execute no Fish:
 
 ```sh
-bun playground serve --all-accounts --nvidia-api
+bun run playground serve --all-accounts --nvidia-api
 ```
 
 O proxy lê `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2` e outras variáveis no mesmo padrão, desde que exportadas. Cada chave distinta adiciona uma vaga ao rodízio para os modelos anunciados no catálogo da NVIDIA. Em `GET /v1/accounts` e no painel aparece só o nome da variável. A concorrência global e o cooldown são compartilhados entre os dois transportes.
 
-Para sair de uma conta, pare o proxy e execute `bun playground logout --account equipe-b`. Isso apaga os cookies e demais dados do perfil local. Na próxima inicialização, `serve --all-accounts` deixa de incluir esse perfil. Use `login --account equipe-b` para autenticar novamente.
+Para sair de uma conta, pare o proxy e execute `bun run playground logout --account equipe-b`. Isso apaga os cookies e demais dados do perfil local. Na próxima inicialização, `serve --all-accounts` deixa de incluir esse perfil. Use `login --account equipe-b` para autenticar novamente.
 
 Com vários perfis, o proxy roda uma geração por conta, em rodízio entre as contas livres. Cada geração e suas retentativas usam a mesma sessão persistente do Chromium. Para renovar uma sessão, pare o proxy e rode `login --account NOME` novamente.
 
@@ -205,8 +205,10 @@ Consulte [SECURITY.md](SECURITY.md) para relatar vulnerabilidades.
 ## Testes
 
 ```sh
-bun test
+bun run quality
 ```
+
+Para validar apenas a documentação, rode `bun run quality:docs`.
 
 ## Extensão de navegador
 

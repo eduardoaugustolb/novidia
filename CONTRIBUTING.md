@@ -12,7 +12,7 @@ Não envie cookies, tokens, perfis do Chromium, capturas com dados pessoais ou c
 
 Requisitos:
 
-- Bun recente.
+- Bun 1.4.2, a mesma versão usada no CI.
 - Chromium instalado no sistema ou pelo Playwright.
 - Acesso autorizado ao NVIDIA Playground para testes de integração.
 
@@ -21,13 +21,13 @@ Instalação:
 ```sh
 git clone https://github.com/eduardoaugustolb/nvidia-playground.git
 cd nvidia-playground
-bun install
-bunx playwright install chromium
+bun install --frozen-lockfile
+bunx --bun playwright install chromium
 ```
 
 ## Fluxo de trabalho
 
-1. Crie um fork e uma branch a partir de `main`.
+1. Crie uma branch a partir de `main` atualizada. Use um fork quando não tiver acesso de escrita.
 2. Faça alterações pequenas e focadas em um único objetivo.
 3. Adicione ou atualize testes quando alterar comportamento.
 4. Atualize a documentação afetada e registre mudanças relevantes no changelog.
@@ -36,13 +36,17 @@ bunx playwright install chromium
 
 ## Testes
 
-Execute toda a suíte:
+Execute o mesmo gate do CI, que verifica a documentação, valida o harness, roda os testes da aplicação e compila o dashboard:
 
 ```sh
-bun test
+bun run quality
 ```
 
 Testes que exigem uma sessão real devem ser identificados no pull request. Não inclua credenciais nem dados de sessão nos testes.
+
+Em mudanças só de documentação, rode `bun run quality:docs`. O gate confere destinos de links locais para arquivos, nomes de scripts Bun e metadados das skills. Confira manualmente opções de CLI, destinos externos, âncoras, padrões e alegações de privacidade. Liste no PR os exemplos executados e os que dependem de login ou de outro ambiente.
+
+Use o README para instalação, uso e configuração, o changelog para mudanças perceptíveis e o AGENTS.md para regras aplicáveis ao trabalho no repositório. Mantenha os passos especializados nas skills e cite a regra compartilhada em seu arquivo de origem.
 
 ## Estilo
 
@@ -54,7 +58,26 @@ Testes que exigem uma sessão real devem ser identificados no pull request. Não
 
 ## Commits e pull requests
 
-Use mensagens curtas que descrevam o resultado da alteração. Cada pull request deve explicar o motivo da mudança, o comportamento esperado e os testes executados. Relacione a issue correspondente quando houver.
+Use Conventional Commits, por exemplo `fix(proxy): libera a fila ao cancelar`. Cada commit deve representar uma mudança explicável e incluir os testes pertinentes. O assunto pode ter até 100 caracteres.
+
+Ative os hooks versionados em cada clone. Se já usar `core.hooksPath`, integre os dois comandos dos hooks ao fluxo existente.
+
+```sh
+git config --local core.hooksPath .harness/hooks
+```
+
+O pre-commit verifica o índice e o commit-msg verifica o assunto. O CI verifica cada commit e o diff agregado do PR, além de rodar o gate da aplicação. O orçamento inicial é de **25 arquivos e 500 linhas adicionadas ou removidas** por commit e por PR, e **8 commits** por PR. Os dois lockfiles contam como arquivos. Binários contam como arquivos.
+
+Divida mudanças grandes por comportamento verificável. Quando houver dependências, abra PRs empilhados, indique a ordem e ajuste a base após o merge anterior. Separe renomes ou movimentações grandes da mudança de comportamento quando isso facilitar a revisão. O gate conta renomes como remoção e adição.
+
+```sh
+git fetch origin
+bun run quality:scope origin/main HEAD
+```
+
+Para PR empilhado, passe a base real no lugar de `origin/main`. Cada PR deve documentar o comportamento esperado, os checks executados e os riscos relevantes. Relacione a issue quando houver.
+
+Mantenha `main` protegida com PR obrigatório e o check **Qualidade da aplicação** obrigatório. Para squash merge, use no título final um assunto Conventional Commits. Publique releases com tags anotadas `vMAJOR.MINOR.PATCH` a partir de `main`, vinculadas à entrada de `CHANGELOG.md`. Use major para quebra de compatibilidade, minor para funcionalidade compatível e patch para correções.
 
 ## Relatos de segurança
 
