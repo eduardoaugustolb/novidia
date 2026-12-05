@@ -1,0 +1,23 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "tools": [
+      {
+        "name": "echo",
+        "description": "Echoes the given value.",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "value": { "type": "string", "description": "The value." } },
+          "required": ["value"],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": { "echoed": { "type": "string" } },
+          "required": ["echoed"]
+        }
+      }
+    ]
+  }
+}
