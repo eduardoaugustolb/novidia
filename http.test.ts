@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { BrowserContext } from "playwright";
-import { createHandler, type Step } from "./http";
+import { createHandler, parseKeysFile, planKeySync, warmPage, type Dashboard, type KeyInventory, type NvidiaApiSource, type Step } from "./http";
+import { adapters } from "./models";
+import { identityVariant, resetIdentityVariant } from "./identity";
 
 const model = "minimaxai/minimax-m3.1-flash";
 
@@ -67,6 +69,31 @@ test("preserva ferramentas e traduz a ida e volta de tool use", async () => {
   expect(streamed.headers.get("content-type")).toBe("text/event-stream");
   expect(wire).toContain('"type":"input_json_delta"');
   expect(wire).toContain("event: message_stop");
+});
+
+test("repassa ao cliente Anthropic os tokens de cache do prefixo", async () => {
+  const usage = {
+    prompt_tokens: 20986, completion_tokens: 16, total_tokens: 21002,
+    prompt_tokens_details: { cached_tokens: 20985 },
+  };
+  const { predict } = stub([sse([
+    { choices: [{ index: 0, delta: { content: "OK" } }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage },
+  ])]);
+  const handler = createHandler({} as BrowserContext, predict);
+
+  const plain = await post(handler, "messages", { messages: [{ role: "user", content: "oi" }] });
+  expect((await plain.json()).usage).toEqual({
+    input_tokens: 1,
+    cache_read_input_tokens: 20985,
+    cache_creation_input_tokens: 0,
+    output_tokens: 16,
+  });
+
+  const streamed = await post(handler, "messages", { stream: true, messages: [{ role: "user", content: "oi" }] });
+  const wire = await streamed.text();
+  expect(wire).toContain('"cache_read_input_tokens":20985');
+  expect(wire).toContain('"input_tokens":1');
 });
 
 test("traduz as opções de raciocínio do cliente OpenAI", async () => {
@@ -164,6 +191,40 @@ test("desiste com erro retentável quando todas as tentativas falham", async () 
   expect((await response.json()).error.type).toBe("overloaded_error");
 });
 
+test.each(["", "120", new Date(Date.now() + 180_000).toUTCString()])(
+  "devolve 429 com Retry-After quando não há alternativa e a espera é longa (%s)",
+  async retryAfter => {
+    const { predict, calls } = stub([[
+      { kind: "meta", status: 429, headers: { "retry-after": retryAfter } },
+    ]]);
+    const handler = createHandler({} as BrowserContext, predict);
+    const response = await post(handler, "chat/completions", { messages: [{ role: "user", content: "oi" }] });
+    expect(response.status).toBe(429);
+    expect(Number(response.headers.get("retry-after"))).toBeGreaterThanOrEqual(retryAfter ? 120 : 60);
+    expect(calls.length).toBe(1);
+  },
+);
+
+test("503 da API não gira a máscara nem repete pela mesma chave", async () => {
+  resetIdentityVariant("conta-rotacao");
+  let calls = 0;
+  const source: NvidiaApiSource = {
+    kind: "nvidia-api",
+    account: "conta-rotacao",
+    models: [model],
+    fingerprint: "v1",
+    async *predict() {
+      calls++;
+      yield { kind: "meta", status: 503, headers: {} } as Step;
+    },
+  };
+  const handler = createHandler(source, undefined, { retry: { server: { tries: 2, base: 0 } } });
+  const response = await post(handler, "chat/completions", { messages: [{ role: "user", content: "oi" }] });
+  expect(response.status).toBe(503);
+  expect(identityVariant("conta-rotacao")).toBe(0);
+  expect(calls).toBe(1);
+});
+
 test("transmite os deltas de texto em vez de bufferizar", async () => {
   const { predict } = stub([sse([
     { id: "cmpl-3", choices: [{ index: 0, delta: { role: "assistant" } }] },
@@ -248,8 +309,8 @@ test("não reinicia o prazo da fila a cada vaga liberada", async () => {
     yield { kind: "event", event: { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] } } as Step;
   };
   const handler = createHandler({} as BrowserContext, predict, { queueTimeout: 50 });
-  const responses = await Promise.all([1, 2, 3].map(() =>
-    post(handler, "chat/completions", { messages: [{ role: "user", content: "oi" }] }),
+  const responses = await Promise.all([1, 2, 3].map(turn =>
+    post(handler, "chat/completions", { messages: [{ role: "user", content: "oi " + turn }] }),
   ));
   expect(responses.map(response => response.status)).toEqual([200, 200, 429]);
 });
@@ -320,7 +381,8 @@ test("lista em /v1/models a janela exata das especificações da NVIDIA e reutil
         "minimaxai/minimax-m3.1-flash": { limit: { context: 262144 } },
       },
     });
-    expect(urls).toHaveLength(first.data.length);
+    expect(first.data).toContainEqual(expect.objectContaining({ id: "orchestrator", orchestrator: true, context_length: 262144 }));
+    expect(urls).toHaveLength(Object.keys(adapters).length);
     expect(urls).toContain(glm);
   } finally {
     globalThis.fetch = originalFetch;
@@ -340,8 +402,8 @@ test("respeita o limite de concorrência por modelo", async () => {
     running--;
   };
   const handler = createHandler({} as BrowserContext, predict);
-  await Promise.all(Array.from({ length: 4 }, () =>
-    post(handler, "chat/completions", { messages: [{ role: "user", content: "oi" }] }),
+  await Promise.all(Array.from({ length: 4 }, (_, index) =>
+    post(handler, "chat/completions", { messages: [{ role: "user", content: "oi " + index }] }),
   ));
   expect(peak).toBe(1);
 });
@@ -417,14 +479,312 @@ test("eleva apenas a saída do GLM e mantém orçamentos maiores", async () => {
   const { predict, calls } = stub([sse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }])]);
   const handler = createHandler({} as BrowserContext, predict, { glmMinOutputTokens: 12_288 });
   const messages = [{ role: "user", content: "Oi" }];
-  for (const payload of [
+  for (const [turn, payload] of [
     { model: glm },
     { model: glm, max_completion_tokens: 512 },
     { model: glm, max_tokens: 24_576 },
     { model, max_tokens: 512 },
-  ]) expect((await post(handler, "chat/completions", { messages, ...payload })).status).toBe(200);
+  ].entries()) {
+    const unique = [{ role: "user", content: "Oi #" + turn }];
+    expect((await post(handler, "chat/completions", { messages: unique, ...payload })).status).toBe(200);
+  }
   expect(calls.map(call => call.payload.max_tokens)).toEqual([12_288, 12_288, 24_576, 512]);
   expect(calls[1].payload).not.toHaveProperty("max_completion_tokens");
   expect((await post(handler, "messages", { model: glm, messages, max_tokens: 1024 })).status).toBe(200);
   expect(calls[4].payload.max_tokens).toBe(12_288);
+});
+
+test("um 429 do Playground não congela as chaves de API", async () => {
+  const api: NvidiaApiSource = {
+    kind: "nvidia-api", account: "NVIDIA_API_KEY_9", models: [model],
+    predict: async function* () {
+      yield* sse([{ choices: [{ index: 0, delta: { content: "pela chave" }, finish_reason: "stop" }] }]);
+    },
+  };
+  const predict = async function* () {
+    yield { kind: "meta", status: 429, headers: {} } as Step;
+    yield { kind: "event", event: { detail: "Too many requests" } } as Step;
+  };
+  const handler = createHandler([{} as BrowserContext, api], predict, {
+    retry: { rate_limit: { tries: 1, base: 5_000 } }, queueTimeout: 40,
+  });
+  expect((await post(handler, "chat/completions", {
+    model: "z-ai/glm-5.3-flash", messages: [{ role: "user", content: "1" }],
+  })).status).toBe(429);
+  const second = await post(handler, "chat/completions", { messages: [{ role: "user", content: "2" }] });
+  expect(second.status).toBe(200);
+  expect((await second.json()).choices[0].message.content).toBe("pela chave");
+});
+
+test("permite mais de uma geração por conexão quando configurado", async () => {
+  let running = 0;
+  let peak = 0;
+  const predict = async function* () {
+    running++;
+    peak = Math.max(peak, running);
+    await new Promise(resolve => { setTimeout(resolve, 10); });
+    yield* sse([{ choices: [{ index: 0, delta: { content: "x" }, finish_reason: "stop" }] }]);
+    running--;
+  };
+  const handler = createHandler([{} as BrowserContext, {} as BrowserContext], predict, {
+    concurrency: 4, perModel: 2, accountConcurrency: 2, queueTimeout: 2_000,
+  });
+  const responses = await Promise.all(Array.from({ length: 4 }, (_, index) =>
+    post(handler, "chat/completions", { messages: [{ role: "user", content: "oi " + index }] }),
+  ));
+  expect(responses.map(response => response.status)).toEqual([200, 200, 200, 200]);
+  expect(peak).toBe(4);
+});
+
+test("duas conexões com o mesmo pedido compartilham uma geração", async () => {
+  const { predict, calls } = stub([sse([
+    { id: "unica", choices: [{ index: 0, delta: { content: "unica" }, finish_reason: "stop" }] },
+  ])]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const body = { stream: true, messages: [{ role: "user", content: "repetido" }] };
+  const [first, second] = await Promise.all([
+    post(handler, "chat/completions", body),
+    post(handler, "chat/completions", body),
+  ]);
+  const wires = await Promise.all([first.text(), second.text()]);
+  expect(calls).toHaveLength(1);
+  for (const wire of wires) {
+    expect(wire).toContain('"content":"unica"');
+    expect(wire).toEndWith("data: [DONE]\n\n");
+  }
+});
+
+test("reaproveita um pedido idêntico já concluído dentro da janela", async () => {
+  const { predict, calls } = stub([sse([
+    { id: "reuso", choices: [{ index: 0, delta: { content: "reuso" }, finish_reason: "stop" }] },
+  ])]);
+  const handler = createHandler({} as BrowserContext, predict);
+  const body = { messages: [{ role: "user", content: "igual" }] };
+  const first = await (await post(handler, "chat/completions", body)).json();
+  const second = await (await post(handler, "chat/completions", body)).json();
+  expect(calls).toHaveLength(1);
+  expect(second.choices[0].message.content).toBe("reuso");
+  expect(second.id).toBe(first.id);
+});
+
+test("desliga o reuso de gerações concluídas com PLAYGROUND_FLIGHT_REUSE=0", async () => {
+  const previous = process.env.PLAYGROUND_FLIGHT_REUSE;
+  process.env.PLAYGROUND_FLIGHT_REUSE = "0";
+  try {
+    const { predict, calls } = stub([sse([
+      { choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] },
+    ])]);
+    const handler = createHandler({} as BrowserContext, predict);
+    const body = { messages: [{ role: "user", content: "sempre novo" }] };
+    expect((await post(handler, "chat/completions", body)).status).toBe(200);
+    expect((await post(handler, "chat/completions", body)).status).toBe(200);
+    expect(calls).toHaveLength(2);
+  } finally {
+    if (previous === undefined) delete process.env.PLAYGROUND_FLIGHT_REUSE;
+    else process.env.PLAYGROUND_FLIGHT_REUSE = previous;
+  }
+});
+
+test("retentativa depois do timeout do cliente se pendura na geração em voo", async () => {
+  const started = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  let calls = 0;
+  const predict = async function* () {
+    calls++;
+    yield { kind: "meta", status: 200, headers: {} } as Step;
+    started.resolve();
+    await hold.promise;
+    yield { kind: "event", event: { choices: [{ index: 0, delta: { content: "tarde" } }] } } as Step;
+    yield { kind: "event", event: { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] } } as Step;
+  };
+  const handler = createHandler({} as BrowserContext, predict);
+  const body = JSON.stringify({ model, stream: true, messages: [{ role: "user", content: "timeout" }] });
+  const abort = new AbortController();
+  const first = await handler(new Request("http://localhost/v1/chat/completions", {
+    method: "POST", body, signal: abort.signal,
+  }));
+  const reader = first.body!.getReader();
+  await reader.read();
+  abort.abort();
+  await started.promise;
+  // O cliente desistiu, mas a geração sobrevive: o pedido repetido entra nela.
+  const second = await handler(new Request("http://localhost/v1/chat/completions", { method: "POST", body }));
+  const reading = second.text();
+  hold.resolve();
+  const wire = await reading;
+  expect(calls).toBe(1);
+  expect(wire).toContain('"content":"tarde"');
+  expect(wire).toEndWith("data: [DONE]\n\n");
+});
+
+const admin = (handler: (request: Request) => Promise<Response>, payload: object) =>
+  handler(new Request("http://localhost/dashboard/accounts", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://localhost" },
+    body: JSON.stringify(payload),
+  }));
+
+const apiKey = (name: string, fingerprint = "v1"): NvidiaApiSource => ({
+  kind: "nvidia-api", account: name, models: [model], fingerprint,
+  async *predict() {
+    yield { kind: "meta", status: 200, headers: {} } as Step;
+    yield { kind: "event", event: { choices: [{ index: 0, delta: { content: name }, finish_reason: "stop" }] } } as Step;
+  },
+});
+
+test("planeja adição, rotação e remoção de chaves", () => {
+  const sources = [apiKey("NVIDIA_API_KEY", "a"), apiKey("NVIDIA_API_KEY_2", "b")];
+  const plan = planKeySync(
+    sources, new Set(),
+    [apiKey("NVIDIA_API_KEY", "rotacionada"), apiKey("NVIDIA_API_KEY_3", "c")],
+    new Set(["NVIDIA_API_KEY", "NVIDIA_API_KEY_3"]),
+  );
+  expect(plan.update.map(entry => entry.index)).toEqual([0]);
+  expect(plan.add.map(source => source.account)).toEqual(["NVIDIA_API_KEY_3"]);
+  expect(plan.retire).toEqual([1]);
+  expect(plan.unchanged).toBe(0);
+});
+
+test("falha de validação não retira uma chave que continua configurada", () => {
+  const sources = [apiKey("NVIDIA_API_KEY"), apiKey("NVIDIA_API_KEY_2")];
+  const plan = planKeySync(sources, new Set(), [], new Set(["NVIDIA_API_KEY", "NVIDIA_API_KEY_2"]));
+  expect(plan.retire).toEqual([]);
+  expect(plan.unchanged).toBe(0);
+});
+
+test("uma chave que volta ao ambiente reaproveita o índice removido", () => {
+  const sources = [apiKey("NVIDIA_API_KEY"), apiKey("NVIDIA_API_KEY_2", "b")];
+  const plan = planKeySync(sources, new Set([1]), [apiKey("NVIDIA_API_KEY_2", "b")],
+    new Set(["NVIDIA_API_KEY", "NVIDIA_API_KEY_2"]));
+  expect(plan.resurrect.map(entry => entry.index)).toEqual([1]);
+  expect(plan.add).toEqual([]);
+});
+
+test("lê o arquivo de chaves aceitando export, aspas e comentários", () => {
+  expect(parseKeysFile([
+    "# chaves locais",
+    'export NVIDIA_API_KEY_3="nvapi-3"',
+    "NVIDIA_API_KEY_4=nvapi-4 # rotacionada",
+    "IGNORADA",
+    "",
+  ].join("\n"))).toEqual({ NVIDIA_API_KEY_3: "nvapi-3", NVIDIA_API_KEY_4: "nvapi-4" });
+});
+
+test("sincroniza uma chave nova sem reiniciar o proxy", async () => {
+  const { predict } = stub([sse([{ choices: [{ index: 0, delta: { content: "x" }, finish_reason: "stop" }] }])]);
+  let inventory: KeyInventory = { sources: [apiKey("NVIDIA_API_KEY")], names: new Set(["NVIDIA_API_KEY"]) };
+  const handler = createHandler([{} as BrowserContext, apiKey("NVIDIA_API_KEY")], predict,
+    { keySources: async () => inventory }, {} as Dashboard);
+
+  const first = await (await admin(handler, { action: "sync" })).json();
+  expect(first.unchanged).toBe(1);
+
+  inventory = {
+    sources: [apiKey("NVIDIA_API_KEY"), apiKey("NVIDIA_API_KEY_2")],
+    names: new Set(["NVIDIA_API_KEY", "NVIDIA_API_KEY_2"]),
+  };
+  const second = await (await admin(handler, { action: "sync" })).json();
+  expect(second.added).toEqual(["NVIDIA_API_KEY_2"]);
+  const pool = await (await handler(new Request("http://localhost/v1/accounts"))).json();
+  const added = pool.accounts.find((account: any) => account.id === "NVIDIA_API_KEY_2");
+  expect(added.transport).toBe("nvidia-api");
+  expect(pool.accounts.map((account: any) => account.id)).toContain("NVIDIA_API_KEY");
+});
+
+test("chave que saiu do ambiente só deixa o rodízio depois da geração atual", async () => {
+  const started = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const api: NvidiaApiSource = {
+    kind: "nvidia-api", account: "NVIDIA_API_KEY", models: [model], fingerprint: "v1",
+    async *predict() {
+      yield { kind: "meta", status: 200, headers: {} } as Step;
+      started.resolve();
+      await hold.promise;
+      yield { kind: "event", event: { choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] } } as Step;
+    },
+  };
+  let inventory: KeyInventory = { sources: [api], names: new Set(["NVIDIA_API_KEY"]) };
+  const handler = createHandler(api, stub([]).predict, { keySources: async () => inventory }, {} as Dashboard);
+  const running = post(handler, "chat/completions", { messages: [{ role: "user", content: "em voo" }] });
+  await started.promise;
+
+  inventory = { sources: [], names: new Set() };
+  const sync = await (await admin(handler, { action: "sync" })).json();
+  expect(sync.retiring).toEqual(["NVIDIA_API_KEY"]);
+  expect(sync.removed).toEqual([]);
+
+  hold.resolve();
+  expect((await running).status).toBe(200);
+  await Bun.sleep(5);
+  const pool = await (await handler(new Request("http://localhost/v1/accounts"))).json();
+  expect(pool.accounts.map((account: any) => account.id)).not.toContain("NVIDIA_API_KEY");
+});
+
+test("um 429 de uma chave rotacionada não bloqueia a credencial nova", async () => {
+  const started = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const name = "NVIDIA_API_KEY";
+  const oldKey: NvidiaApiSource = {
+    ...apiKey(name),
+    async *predict() {
+      started.resolve();
+      await hold.promise;
+      yield { kind: "meta", status: 429, headers: { "retry-after": "60" } };
+    },
+  };
+  const handler = createHandler(oldKey, stub([]).predict, {
+    queueTimeout: 100,
+    retry: { rate_limit: { tries: 1, base: 0 } },
+    keySources: async () => ({ sources: [apiKey(name, "v2")], names: new Set([name]) }),
+  }, {} as Dashboard);
+  const running = post(handler, "chat/completions", { messages: [{ role: "user", content: "em voo" }] });
+  try {
+    await started.promise;
+    const sync = await (await admin(handler, { action: "sync" })).json();
+    expect(sync.updated).toEqual([name]);
+  } finally {
+    hold.resolve();
+    expect((await running).status).toBe(429);
+  }
+  const next = await post(handler, "chat/completions", { messages: [{ role: "user", content: "nova chave" }] });
+  expect(next.status).toBe(200);
+});
+
+
+test("mantém uma única página quente por perfil e reutiliza o renderer", async () => {
+  const previousPages = process.env.PLAYGROUND_WARM_PAGES;
+  const previousTtl = process.env.PLAYGROUND_WARM_TTL;
+  process.env.PLAYGROUND_WARM_PAGES = "1";
+  process.env.PLAYGROUND_WARM_TTL = "60000";
+  const created: any[] = [];
+  const context = {
+    async newPage() {
+      const page = {
+        closed: false,
+        async addInitScript() {},
+        async goto() {},
+        getByRole() { return { async waitFor() {} }; },
+        async close() { page.closed = true; },
+        isClosed() { return page.closed; },
+      };
+      created.push(page);
+      return page;
+    },
+  } as unknown as BrowserContext;
+
+  try {
+    warmPage(context, model);
+    await Bun.sleep(0);
+    warmPage(context, "z-ai/glm-5.3-flash");
+    await Bun.sleep(0);
+
+    expect(created).toHaveLength(2);
+    expect(created[0].closed).toBe(true);
+    expect(created[1].closed).toBe(false);
+  } finally {
+    if (previousPages === undefined) delete process.env.PLAYGROUND_WARM_PAGES;
+    else process.env.PLAYGROUND_WARM_PAGES = previousPages;
+    if (previousTtl === undefined) delete process.env.PLAYGROUND_WARM_TTL;
+    else process.env.PLAYGROUND_WARM_TTL = previousTtl;
+  }
 });
