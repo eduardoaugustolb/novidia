@@ -1,0 +1,21 @@
+[package]
+name = "novidia-schedule-tools"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Tools de agendamento (criar, listar, ver, editar, cancelar, executar e consultar histórico) sobre o Scheduler do novidia-team."
+
+[dependencies]
+novidia-agent = { path = "../agent" }
+novidia-team = { path = "../team" }
+async-trait = "0.1"
+chrono = { version = "0.4", features = ["serde", "clock"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
