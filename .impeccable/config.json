@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "dashboard/index.html"
+        ],
+        "createdAt": "2026-12-03T18:12:05.832Z",
+        "reason": "Agente: os indicadores apontados têm o separador removido quando o recuo é zero. Nas tabelas e na lista de modelos, o recuo está nas células, linhas e estados de carregamento; o contêiner mantém a rolagem e a borda."
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "dashboard/index.html"
+        ],
+        "createdAt": "2026-12-03T18:12:05.916Z",
+        "reason": "Agente: profile-shine é um indicador visual de geração ativa que move apenas um pseudo-elemento decorativo. Os nomes e os estados ficam imóveis, e prefers-reduced-motion desativa o efeito."
+      }
+    ]
+  }
+}
