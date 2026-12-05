@@ -16,4 +16,32 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - Listagem de modelos e comando para perguntas diretas.
 - Testes automatizados da interface de linha de comando e do proxy HTTP.
 - Documentação de instalação, uso, contribuição, conduta e segurança.
+- Máscara de dispositivo por conta e por chave de API (user agent, tela, fuso, idioma, WebGL, WebRTC).
+- Suporte a proxy HTTP/SOCKS por conta, por chave ou em lista compartilhada.
+- Prioridade dos perfis do Playground sobre as chaves de API na escolha do executor.
+- `PLAYGROUND_ACCOUNT_CONCURRENCY` para permitir mais de uma geração simultânea por conta ou chave.
+- Gerações compartilhadas: um pedido idêntico em voo é reaproveitado em vez de entrar de novo na fila da NVIDIA.
+- Troca automática da máscara de dispositivo após stall local no Playground, com `PLAYGROUND_DEVICE_MASK_ROTATE` para desligar.
+- `PLAYGROUND_FLIGHT_REUSE` e `PLAYGROUND_FLIGHT_ABANDON` para controlar o reuso e a sobrevida de uma geração abandonada.
+- Roteamento por latência medida dentro de cada transporte, exposto como `latency_ms` em `GET /v1/accounts`.
+- `PLAYGROUND_GLM_STREAM_REASONING` para transmitir o raciocínio do GLM durante a geração.
+- Botão **Sincronizar API keys** no painel: relê `NVIDIA_API_KEY*` e o arquivo de `PLAYGROUND_KEYS_FILE` sem reiniciar o proxy.
+- `PLAYGROUND_KEYS_FILE` para conectar e rotacionar chaves fora do ambiente do processo.
+- Reserva de páginas pré-hidratadas acompanha `PLAYGROUND_ACCOUNT_CONCURRENCY`.
+- Painel reorganizado em abas (Atividade, Telemetria, Ferramentas, Perfis, Modelos e Logs), sem rolagem de página, com gráficos próprios em SVG.
+- Telemetria local por modelo: tokens consumidos e gerados, tokens por prompt, tool, skill e MCP, índices de uso de tools e de MCPs e tempo de execução de cada item.
+- `POST /dashboard/telemetry` para clientes reportarem o tempo real de execução de tools, MCPs e skills.
+- Respostas no formato Anthropic passam a informar `cache_read_input_tokens` e `cache_creation_input_tokens`, derivados do cache automático de prefixo já feito pelo Playground/NVIDIA; antes o cliente via apenas `input_tokens` cheio e nenhum acerto de cache.
 - Licença MIT.
+
+### Removido
+
+- Suporte ao Lightpanda e as opções `--lightpanda`, `--lightpanda-cdp` e o campo de endereço CDP do painel. O Playwright usa apenas Chromium, com o `chrome-headless-shell` no modo sem janela.
+
+### Corrigido
+
+- A janela padrão do orquestrador passou de 60 s para 120 s: o Playground pode segurar o POST na fila da NVIDIA por cerca de 60 s antes do primeiro evento, e o corte anterior abortava a geração exatamente quando ela começaria.
+- Troca de máscara persiste a sessão antes de fechar o contexto, evitando o erro `Target.createTarget: browserContextId` ao salvar `storage-state.json`.
+- Cooldown de 429/529 por conexão, permitindo que os demais perfis e chaves elegíveis continuem atendendo.
+- A rota da API da NVIDIA passa a pedir `stream_options.include_usage`, então o painel recebe a contagem real de tokens.
+- Geração abandonada por timeout do cliente deixa de ser cancelada na hora e deixa de recomeçar do fim da fila.

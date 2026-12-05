@@ -48,6 +48,17 @@ Em mudanças só de documentação, rode `bun run quality:docs`. O gate confere 
 
 Use o README para instalação, uso e configuração, o changelog para mudanças perceptíveis e o AGENTS.md para regras aplicáveis ao trabalho no repositório. Mantenha os passos especializados nas skills e cite a regra compartilhada em seu arquivo de origem.
 
+Para mudanças no desktop, siga também `desktop/AGENTS.md` e informe no PR os checks Rust dos crates afetados. O workflow Bun cobre a CLI, o proxy e o dashboard.
+
+## Organização do código
+
+- `cli.ts` interpreta comandos e monta o proxy. `playground/session.ts` gerencia perfis, login e o worker. A interação com a página fica em `playground/page.ts`.
+- `http.ts` registra rotas e conecta os módulos. `models.ts` define os modelos aceitos pela CLI e pelos transportes.
+- `proxy/protocol.ts` traduz as requisições e respostas OpenAI e Anthropic. `proxy/generation.ts` executa gerações e retentativas, `proxy/gate.ts` controla a fila por conta e `proxy/flights.ts` compartilha gerações entre pedidos idênticos.
+- `proxy/transports/` contém os clientes do Playground e da API NVIDIA. Ambos entregam eventos incrementais definidos em `proxy/types.ts`. O sincronismo de chaves fica em `proxy/keys.ts`.
+
+Para testar o fluxo HTTP, injete um gerador em `createHandler` ou forneça uma fonte NVIDIA de teste, como em `account-pool.test.ts`. Os testes de interação com a página usam Chromium com respostas simuladas, como em `streaming.test.ts`.
+
 ## Estilo
 
 - Use TypeScript e os módulos nativos do ECMAScript.
