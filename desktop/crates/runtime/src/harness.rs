@@ -1,0 +1,819 @@
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use novidia_agent::{
+    AgentLoop, AgentLoopConfig, ApprovalPolicy, ChatMessage, ChatProvider, MemorySession,
+    SessionSink, ToolRegistry,
+};
+use novidia_cordis::Registry;
+use novidia_deliverables::DeliverablesRuntime;
+use novidia_host::{
+    AgentLauncher, EventPublisher, Host, HostCapabilities, HostConfig, HostDependencies, HostError,
+    UserMessage,
+};
+use novidia_jobs::JobRegistry;
+use novidia_llm::{AdapterConfig, LlmAdapter, NvidiaPlaygroundAdapter};
+use novidia_ptc::{InterpreterRuntime, PtcRuntime, RuntimeConfig as PtcRuntimeConfig};
+use novidia_session::{SessionState, SessionStore};
+use novidia_skill::{SkillCatalog, SkillManager, SkillManagerConfig};
+use novidia_tools::{ToolContext, ToolRegistry as WorkspaceToolRegistry};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::adapters::{LlmChatProvider, ModelProviderImpl};
+use crate::approvals::{Approvals, PendingApprovalRegistry, SessionApprovalResolver};
+use crate::capabilities::{McpSnapshot, host_capabilities, refresh_mcp_snapshot};
+use crate::compaction::{
+    ContextCompactionSink, DEFAULT_MAX_CONTEXT_TOKENS, SessionCompactionService,
+    build_session_command_registry, command_context, default_pruner, session_compactor,
+};
+use crate::deliverables::RuntimeDeliverablesProvider;
+use crate::mcp::McpRuntime;
+use crate::planner::PlannerRuntime;
+use crate::plugins::{PluginResolverImpl, default_entries};
+use crate::questions::{QuestionBus, Questions, SessionQuestionSink};
+use crate::remote::{RuntimeRemoteEventProvider, remote_registry};
+use crate::schedule::{
+    RuntimeScheduleProvider, ScheduleDeliveryTarget, ScheduleRuntime, append_scheduled_message,
+};
+use crate::session::{CancellationRegistry, StoreSessionProvider, StoreSessionSink};
+use crate::toolbridge::build_session_tools;
+
+/// Tools que esperam o usuário e, por isso, não recebem o orçamento padrão
+/// de execução das demais chamadas.
+const BLOCKING_TOOLS: &[&str] = &["ask_user"];
+
+#[derive(Debug, Error)]
+pub enum HarnessError {
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("serialization error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("session store error: {0}")]
+    Session(#[from] novidia_session::SessionError),
+    #[error("llm adapter error: {0}")]
+    Llm(#[from] novidia_llm::LlmError),
+    #[error("skill error: {0}")]
+    Skill(#[from] novidia_skill::SkillError),
+    #[error("plugin runtime error: {0}")]
+    Cordis(#[from] novidia_cordis::CordisError),
+    #[error("tool error: {0}")]
+    Tool(#[from] novidia_tools::ToolError),
+    #[error("ptc error: {0}")]
+    Ptc(#[from] novidia_ptc::PtcError),
+    #[error("host error: {0}")]
+    Host(#[from] HostError),
+    #[error("plugin setup failed: {0}")]
+    PluginSetup(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct HarnessBuilder {
+    home: PathBuf,
+    profile: String,
+    workspace: PathBuf,
+    nvidia_base: String,
+    model: String,
+    port: Option<u16>,
+}
+
+impl Default for HarnessBuilder {
+    fn default() -> Self {
+        Self {
+            home: PathBuf::from(".novidia"),
+            profile: "default".to_owned(),
+            workspace: PathBuf::from("."),
+            nvidia_base: NvidiaPlaygroundAdapter::DEFAULT_BASE_URL.to_owned(),
+            model: "default".to_owned(),
+            port: None,
+        }
+    }
+}
+
+impl HarnessBuilder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn home(mut self, path: impl Into<PathBuf>) -> Self {
+        self.home = path.into();
+        self
+    }
+
+    pub fn profile(mut self, name: impl Into<String>) -> Self {
+        self.profile = name.into();
+        self
+    }
+
+    pub fn workspace(mut self, path: impl Into<PathBuf>) -> Self {
+        self.workspace = path.into();
+        self
+    }
+
+    pub fn nvidia_base(mut self, url: impl Into<String>) -> Self {
+        self.nvidia_base = url.into();
+        self
+    }
+
+    pub fn model(mut self, name: impl Into<String>) -> Self {
+        self.model = name.into();
+        self
+    }
+
+    /// Porta fixa do host local (por padrão, porta efêmera).
+    pub fn port(mut self, port: u16) -> Self {
+        self.port = Some(port);
+        self
+    }
+
+    pub async fn build(self) -> Result<Harness, HarnessError> {
+        std::fs::create_dir_all(&self.home)?;
+        std::fs::create_dir_all(&self.workspace)?;
+        let profile_home = self.home.join(&self.profile);
+        std::fs::create_dir_all(&profile_home)?;
+
+        let store = SessionStore::open(profile_home.join("sessions.db")).await?;
+        let adapter: Arc<dyn LlmAdapter> = Arc::new(NvidiaPlaygroundAdapter::with_config(
+            self.nvidia_base.clone(),
+            None,
+            AdapterConfig::default(),
+        )?);
+
+        // O modelo "default" não existe no catálogo do proxy: resolvemos o
+        // primeiro modelo disponível para que a sessão tenha um alvo válido.
+        let model = if self.model == "default" {
+            match adapter.models().await {
+                Ok(catalog) => catalog
+                    .first()
+                    .map(|info| info.id.clone())
+                    .unwrap_or_else(|| self.model.clone()),
+                Err(error) => {
+                    tracing::warn!(%error, "não foi possível listar os modelos do proxy");
+                    self.model.clone()
+                }
+            }
+        } else {
+            self.model.clone()
+        };
+
+        let mut workspace_tools = WorkspaceToolRegistry::new();
+        novidia_tools::register_standard_tools_with_aliases(&mut workspace_tools)?;
+        let workspace_tools = Arc::new(workspace_tools);
+        let tool_context = ToolContext::new(&self.workspace).await?;
+        let agent_tools = ToolRegistry::new();
+        let mut skill_manager = SkillManager::new(SkillManagerConfig::new(
+            Some(self.home.clone()),
+            Some(self.workspace.clone()),
+            Vec::new(),
+        ));
+        let skills: SkillCatalog = skill_manager.refresh().await?;
+
+        let mut registry = Registry::new();
+        let mut resolver = PluginResolverImpl::new(
+            Arc::clone(&adapter),
+            store.clone(),
+            skills.clone(),
+            Arc::clone(&workspace_tools),
+            agent_tools.clone(),
+            tool_context.clone(),
+            self.profile.clone(),
+        );
+        let entries = default_entries(&self.profile);
+        let report = registry.load_entries(&entries, &mut resolver);
+        if let Some(failure) = report.failures.first() {
+            return Err(HarnessError::PluginSetup(failure.to_string()));
+        }
+
+        let skills = Arc::new(skills);
+        let mcp = match McpRuntime::load(&self.home, &self.workspace).await {
+            Ok(runtime) => Arc::new(runtime),
+            Err(error) => {
+                tracing::warn!(%error, "não foi possível carregar a configuração MCP");
+                Arc::new(McpRuntime::empty())
+            }
+        };
+        let mcp_snapshot: McpSnapshot = Arc::new(Mutex::new(Vec::new()));
+        refresh_mcp_snapshot(&mcp, &mcp_snapshot).await;
+        let mcp_task = tokio::spawn({
+            let mcp = Arc::clone(&mcp);
+            let snapshot = Arc::clone(&mcp_snapshot);
+            async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    refresh_mcp_snapshot(&mcp, &snapshot).await;
+                }
+            }
+        });
+        let planner = Arc::new(PlannerRuntime::load(&self.workspace));
+        let capabilities = host_capabilities(
+            Arc::clone(&skills),
+            Arc::clone(&workspace_tools),
+            Arc::clone(&mcp_snapshot),
+            Arc::clone(&planner),
+        );
+
+        let jobs = Arc::new(JobRegistry::new());
+        let ptc = Arc::new(
+            InterpreterRuntime::new(PtcRuntimeConfig::new(self.workspace.clone()))
+                .await
+                .map_err(HarnessError::Ptc)?,
+        );
+        let cancellations = CancellationRegistry::default();
+        let provider = StoreSessionProvider::new(store.clone(), cancellations.clone());
+        let session_provider: Arc<dyn novidia_host::SessionProvider> = Arc::new(provider.clone());
+        let remote_events = Arc::new(RuntimeRemoteEventProvider::new(provider.event_receiver()));
+        let remote = remote_registry(session_provider, Arc::clone(&jobs))
+            .map_err(|error| HarnessError::PluginSetup(error.to_string()))?;
+        let publisher: Arc<dyn EventPublisher> = Arc::new(provider.publisher());
+        let chat_provider = Arc::new(LlmChatProvider::new(Arc::clone(&adapter), model.clone()));
+        let pending = PendingApprovalRegistry::default();
+        let approvals = Arc::new(Approvals::new(pending.clone()));
+        let question_bus = QuestionBus::default();
+        let questions = Arc::new(Questions::new(question_bus.clone()));
+        let schedule = ScheduleRuntime::new();
+        let deliverables = Arc::new(DeliverablesRuntime::with_root(self.workspace.clone()));
+        let launcher = Arc::new(RuntimeAgentLauncher::new(
+            store.clone(),
+            Arc::clone(&publisher),
+            chat_provider,
+            Arc::clone(&workspace_tools),
+            self.workspace.clone(),
+            Arc::clone(&jobs),
+            cancellations,
+            pending,
+            model.clone(),
+            Arc::clone(&skills),
+            Arc::clone(&mcp),
+            ptc,
+            Arc::clone(&planner),
+            question_bus.clone(),
+            Arc::clone(&schedule),
+            Arc::clone(&deliverables),
+        ));
+        let schedule_target: Arc<dyn ScheduleDeliveryTarget> = launcher.clone();
+        schedule.attach_target(schedule_target);
+        schedule
+            .start(crate::schedule::DEFAULT_SCHEDULE_TICK)
+            .map_err(|error| HarnessError::PluginSetup(error.to_string()))?;
+        let models = Arc::new(ModelProviderImpl::new(Arc::clone(&adapter)));
+        let dependencies = HostDependencies {
+            sessions: Arc::new(provider),
+            agent: launcher,
+            models,
+            approvals,
+            publisher: Some(publisher),
+            questions: Some(questions),
+            schedules: Arc::new(RuntimeScheduleProvider::new(Arc::clone(&schedule))),
+            deliverables: Arc::new(RuntimeDeliverablesProvider::new(Arc::clone(&deliverables))),
+        };
+        let remote_gateway = novidia_host::RemoteGateway::new(remote, remote_events);
+
+        let prototype_tools = build_session_tools(
+            &workspace_tools,
+            &self.workspace,
+            Arc::new(crate::toolbridge::AutoApprove),
+        )
+        .await
+        .map_err(HarnessError::PluginSetup)?;
+        let prototype = AgentLoop::new(
+            Arc::new(MemorySession::new()),
+            Arc::new(LlmChatProvider::new(adapter, model.clone())),
+            prototype_tools,
+            ApprovalPolicy::Auto,
+        )
+        .with_config(AgentLoopConfig {
+            model: Some(model.clone()),
+            ..AgentLoopConfig::default()
+        });
+
+        let config = HostConfig {
+            address: SocketAddr::from(([127, 0, 0, 1], self.port.unwrap_or(0))),
+            workspace_root: self.workspace.clone(),
+            home: self.home.clone(),
+            ..HostConfig::default()
+        };
+
+        Ok(Harness {
+            registry,
+            config,
+            agent_loop: Arc::new(prototype),
+            dependencies,
+            host: None,
+            started: false,
+            serve_task: None,
+            shutdown_tx: None,
+            base_url: None,
+            credential: None,
+            port: None,
+            local_addr: None,
+            jobs,
+            skills,
+            mcp,
+            planner,
+            capabilities,
+            remote_gateway,
+            mcp_task: Some(mcp_task),
+            schedule,
+            deliverables,
+        })
+    }
+}
+
+pub struct Harness {
+    registry: Registry,
+    config: HostConfig,
+    agent_loop: Arc<AgentLoop>,
+    dependencies: HostDependencies,
+    host: Option<Host>,
+    started: bool,
+    serve_task: Option<tokio::task::JoinHandle<Result<(), HostError>>>,
+    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    base_url: Option<String>,
+    credential: Option<String>,
+    port: Option<u16>,
+    local_addr: Option<SocketAddr>,
+    jobs: Arc<JobRegistry>,
+    skills: Arc<SkillCatalog>,
+    mcp: Arc<McpRuntime>,
+    planner: Arc<PlannerRuntime>,
+    capabilities: HostCapabilities,
+    remote_gateway: novidia_host::RemoteGateway,
+    mcp_task: Option<tokio::task::JoinHandle<()>>,
+    schedule: Arc<ScheduleRuntime>,
+    deliverables: Arc<DeliverablesRuntime>,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if let Some(task) = self.mcp_task.take() {
+            task.abort();
+        }
+        self.schedule.shutdown();
+    }
+}
+
+impl Harness {
+    pub async fn start(&mut self) -> Result<(), HarnessError> {
+        if self.started {
+            return Ok(());
+        }
+        let host = Host::bind(self.config.clone(), self.dependencies.clone()).await?;
+        host.set_capabilities(self.capabilities.clone());
+        host.set_remote_gateway(self.remote_gateway.clone());
+        self.base_url = Some(host.base_url());
+        self.credential = Some(host.credential().to_owned());
+        self.port = Some(host.port());
+        self.local_addr = Some(host.local_addr());
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+        self.shutdown_tx = Some(shutdown_tx);
+        self.serve_task = Some(tokio::spawn(async move {
+            host.serve_with_shutdown(async move {
+                let _ = shutdown_rx.await;
+            })
+            .await
+        }));
+        self.host = None;
+        self.started = true;
+        Ok(())
+    }
+
+    pub fn base_url(&self) -> Option<&str> {
+        self.base_url.as_deref()
+    }
+
+    pub fn credential(&self) -> Option<&str> {
+        self.credential.as_deref()
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        self.port
+    }
+
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        self.local_addr
+    }
+
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// The registry of background jobs of the harness.
+    pub fn jobs(&self) -> &JobRegistry {
+        &self.jobs
+    }
+
+    /// The catalog of skills discovered in the home and in the workspace.
+    pub fn skills(&self) -> &SkillCatalog {
+        &self.skills
+    }
+
+    /// The MCP servers supervised by the harness.
+    pub fn mcp(&self) -> &McpRuntime {
+        &self.mcp
+    }
+
+    /// The planner state shared by the agent tools and the native UI.
+    pub fn planner(&self) -> &PlannerRuntime {
+        &self.planner
+    }
+
+    /// The scheduler shared by every session of the harness.
+    pub fn schedule(&self) -> &Arc<ScheduleRuntime> {
+        &self.schedule
+    }
+
+    /// The deliverables runtime shared by the `present` tool and the host.
+    pub fn deliverables(&self) -> &Arc<DeliverablesRuntime> {
+        &self.deliverables
+    }
+
+    pub fn agent_loop(&self) -> &AgentLoop {
+        &self.agent_loop
+    }
+
+    pub async fn serve(mut self) -> Result<(), HarnessError> {
+        self.start().await?;
+        if let Some(task) = self.serve_task.take() {
+            task.await
+                .map_err(|error| HarnessError::PluginSetup(error.to_string()))??;
+            return Ok(());
+        }
+        let host = self
+            .host
+            .take()
+            .ok_or_else(|| HarnessError::PluginSetup("host is not bound".to_owned()))?;
+        host.serve().await?;
+        Ok(())
+    }
+
+    pub async fn serve_with_shutdown<F>(mut self, shutdown: F) -> Result<(), HarnessError>
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.start().await?;
+        shutdown.await;
+        if let Some(sender) = self.shutdown_tx.take() {
+            let _ = sender.send(());
+        }
+        if let Some(task) = self.serve_task.take() {
+            task.await
+                .map_err(|error| HarnessError::PluginSetup(error.to_string()))??;
+        }
+        Ok(())
+    }
+
+    pub fn write_endpoint(&self, path: impl AsRef<Path>) -> Result<EndpointFile, HarnessError> {
+        let path = path.as_ref();
+        let endpoint = EndpointFile {
+            url: self
+                .base_url()
+                .ok_or_else(|| HarnessError::PluginSetup("host is not started".to_owned()))?
+                .to_owned(),
+            token: self
+                .credential()
+                .ok_or_else(|| HarnessError::PluginSetup("host is not started".to_owned()))?
+                .to_owned(),
+            pid: std::process::id(),
+        };
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, serde_json::to_vec_pretty(&endpoint)?)?;
+        Ok(endpoint)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EndpointFile {
+    pub url: String,
+    pub token: String,
+    pub pid: u32,
+}
+
+pub struct RuntimeAgentLauncher {
+    store: SessionStore,
+    publisher: Arc<dyn EventPublisher>,
+    provider: Arc<dyn ChatProvider>,
+    workspace_tools: Arc<WorkspaceToolRegistry>,
+    workspace_root: PathBuf,
+    jobs: Arc<JobRegistry>,
+    cancellations: CancellationRegistry,
+    approvals: PendingApprovalRegistry,
+    model: String,
+    skills: Arc<SkillCatalog>,
+    mcp: Arc<McpRuntime>,
+    ptc: Arc<dyn PtcRuntime>,
+    planner: Arc<PlannerRuntime>,
+    question_bus: QuestionBus,
+    schedule: Arc<ScheduleRuntime>,
+    deliverables: Arc<DeliverablesRuntime>,
+}
+
+impl RuntimeAgentLauncher {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        store: SessionStore,
+        publisher: Arc<dyn EventPublisher>,
+        provider: Arc<dyn ChatProvider>,
+        workspace_tools: Arc<WorkspaceToolRegistry>,
+        workspace_root: PathBuf,
+        jobs: Arc<JobRegistry>,
+        cancellations: CancellationRegistry,
+        approvals: PendingApprovalRegistry,
+        model: String,
+        skills: Arc<SkillCatalog>,
+        mcp: Arc<McpRuntime>,
+        ptc: Arc<dyn PtcRuntime>,
+        planner: Arc<PlannerRuntime>,
+        question_bus: QuestionBus,
+        schedule: Arc<ScheduleRuntime>,
+        deliverables: Arc<DeliverablesRuntime>,
+    ) -> Self {
+        Self {
+            store,
+            publisher,
+            provider,
+            workspace_tools,
+            workspace_root,
+            jobs,
+            cancellations,
+            approvals,
+            model,
+            skills,
+            mcp,
+            ptc,
+            planner,
+            question_bus,
+            schedule,
+            deliverables,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentLauncher for RuntimeAgentLauncher {
+    async fn launch(&self, session_id: &str, message: UserMessage) -> Result<(), HostError> {
+        let store = self.store.clone();
+        let publisher = Arc::clone(&self.publisher);
+        let provider = Arc::clone(&self.provider);
+        let workspace_tools = Arc::clone(&self.workspace_tools);
+        let workspace_root = self.workspace_root.clone();
+        let jobs = Arc::clone(&self.jobs);
+        let cancellations = self.cancellations.clone();
+        let approvals = self.approvals.clone();
+        let skills = Arc::clone(&self.skills);
+        let mcp = Arc::clone(&self.mcp);
+        let ptc = Arc::clone(&self.ptc);
+        let planner = Arc::clone(&self.planner);
+        let question_bus = self.question_bus.clone();
+        let schedule = Arc::clone(&self.schedule);
+        let deliverables = Arc::clone(&self.deliverables);
+        let model = message.model.unwrap_or_else(|| self.model.clone());
+        let session_id = session_id.to_owned();
+        let compactor = session_compactor(Arc::clone(&provider), Some(model.clone()));
+        let compaction_service = Arc::new(SessionCompactionService::new(
+            store.clone(),
+            session_id.clone(),
+            compactor,
+            Some(Arc::clone(&publisher)),
+        ));
+        let registry = match build_session_command_registry(Arc::clone(&compaction_service)) {
+            Ok(registry) => registry,
+            Err(error) => {
+                tracing::warn!(%error, "não foi possível registrar o comando /compact");
+                return Err(HostError::Internal(error.to_string()));
+            }
+        };
+        tokio::spawn(async move {
+            let sink = Arc::new(StoreSessionSink::new(
+                session_id.clone(),
+                store.clone(),
+                Arc::clone(&publisher),
+            ));
+            let store_sink: Arc<dyn SessionSink> = sink.clone();
+
+            // Comandos de slash são executados antes do loop do agente: uma
+            // linha que resolve para um comando não chega ao modelo.
+            let tool_context = command_context(message.id.clone());
+            match registry.execute(&message.text, &tool_context).await {
+                Ok(Some(output)) => {
+                    publisher
+                        .publish(
+                            &session_id,
+                            "command.result",
+                            serde_json::json!({ "command": "compact", "text": output }),
+                        )
+                        .await
+                        .ok();
+                    sink.append(ChatMessage::assistant(output)).await.ok();
+                    store.set_state(&session_id, SessionState::Idle).await.ok();
+                    publisher
+                        .publish(
+                            &session_id,
+                            "agent.done",
+                            serde_json::json!({ "reason": "Command" }),
+                        )
+                        .await
+                        .ok();
+                    return;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    publisher
+                        .publish(
+                            &session_id,
+                            "agent.error",
+                            serde_json::json!({ "message": error.to_string() }),
+                        )
+                        .await
+                        .ok();
+                    store.set_state(&session_id, SessionState::Idle).await.ok();
+                    return;
+                }
+            }
+
+            publisher
+                .publish(
+                    &session_id,
+                    "agent.started",
+                    serde_json::json!({ "messageId": message.id }),
+                )
+                .await
+                .ok();
+            let resolver = Arc::new(SessionApprovalResolver::new(
+                session_id.clone(),
+                approvals.clone(),
+                Some(Arc::clone(&publisher)),
+            ));
+            let tools = match build_session_tools(
+                &workspace_tools,
+                &workspace_root,
+                resolver.clone(),
+            )
+            .await
+            {
+                Ok(tools) => tools,
+                Err(error) => {
+                    publisher
+                        .publish(
+                            &session_id,
+                            "agent.error",
+                            serde_json::json!({ "message": error }),
+                        )
+                        .await
+                        .ok();
+                    return;
+                }
+            };
+            if let Err(error) = crate::session_extras::register_job_tools(&tools, Arc::clone(&jobs))
+            {
+                tracing::warn!(%error, "não foi possível registrar as tools de job");
+            }
+            if let Err(error) =
+                crate::session_extras::register_schedule_tools(&tools, &schedule, &session_id)
+            {
+                tracing::warn!(%error, "não foi possível registrar as tools de agendamento");
+            }
+            if let Err(error) = crate::session_extras::register_skill_tools(&tools, skills) {
+                tracing::warn!(%error, "não foi possível registrar a tool de skills");
+            }
+            let mcp_tools = crate::session_extras::register_mcp_tools(&tools, &mcp).await;
+            if mcp_tools > 0 {
+                tracing::info!(count = mcp_tools, "tools MCP registradas na sessão");
+            }
+            if let Err(error) =
+                crate::session_extras::register_code_tools(&tools, Arc::clone(&ptc), &session_id)
+            {
+                tracing::warn!(%error, "não foi possível registrar a tool de execução de programas");
+            }
+            if let Err(error) = planner.register_tools(&tools) {
+                tracing::warn!(%error, "não foi possível registrar as tools do planner");
+            }
+            if let Err(error) =
+                crate::session_extras::register_deliverable_tools(&tools, &deliverables)
+            {
+                tracing::warn!(%error, "não foi possível registrar as tools de entregáveis");
+            }
+            let question_sink = Arc::new(SessionQuestionSink::new(
+                session_id.clone(),
+                question_bus,
+                Some(Arc::clone(&publisher)),
+            ));
+            if let Err(error) =
+                crate::session_extras::register_question_tools(&tools, question_sink)
+            {
+                tracing::warn!(%error, "não foi possível registrar a tool de perguntas");
+            }
+            match crate::session_extras::register_delegation_tools(
+                &tools,
+                Arc::clone(&provider),
+                &model,
+                &session_id,
+            ) {
+                Ok(manager) => {
+                    if let Err(error) =
+                        crate::workflow::register_workflow_tool(&tools, manager, &session_id)
+                    {
+                        tracing::warn!(%error, "não foi possível registrar a tool de workflow");
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "não foi possível registrar as tools de subagente");
+                }
+            }
+            if let Err(error) = crate::session_extras::register_session_query_tools(
+                &tools,
+                Arc::new(novidia_sessionquery::SessionStoreProvider::new(
+                    store.clone(),
+                )),
+            ) {
+                tracing::warn!(%error, "não foi possível registrar as tools de consulta de sessões");
+            }
+            if let Err(error) = crate::timeout::apply_timeout_except(
+                &tools,
+                crate::timeout::DEFAULT_TOOL_TIMEOUT,
+                BLOCKING_TOOLS,
+            ) {
+                tracing::warn!(%error, "não foi possível aplicar o timeout das tools");
+            }
+            if let Err(error) = crate::session_extras::install_repeat_reminder(&tools) {
+                tracing::warn!(%error, "não foi possível instalar o lembrete de tool repetida");
+            }
+            let compaction_sink = Arc::new(ContextCompactionSink::new(
+                store_sink,
+                default_pruner(),
+                Arc::clone(&compaction_service),
+                DEFAULT_MAX_CONTEXT_TOKENS,
+            ));
+            let context_sink = Arc::new(crate::context::ContextSessionSink::new(
+                compaction_sink,
+                crate::context::context_runtime(&workspace_root),
+            ));
+            let loop_instance =
+                AgentLoop::new(context_sink, provider, tools, ApprovalPolicy::AlwaysAsk)
+                    .with_approval_resolver(resolver)
+                    .with_config(AgentLoopConfig {
+                        model: Some(model),
+                        ..AgentLoopConfig::default()
+                    });
+            let cancellation = loop_instance.cancellation_token();
+            cancellations.register(&session_id, cancellation.clone());
+            let monitor = cancellation.clone();
+            let monitored = tokio::spawn(async move { monitor.cancelled().await });
+            let result = loop_instance.run().await;
+            cancellation.cancel();
+            monitored.abort();
+            approvals.clear_session(&session_id);
+            match result {
+                Ok(outcome) => {
+                    publisher
+                        .publish(
+                            &session_id,
+                            "agent.done",
+                            serde_json::json!({ "reason": format!("{:?}", outcome.reason) }),
+                        )
+                        .await
+                        .ok();
+                }
+                Err(error) => {
+                    publisher
+                        .publish(
+                            &session_id,
+                            "agent.error",
+                            serde_json::json!({ "message": error.to_string() }),
+                        )
+                        .await
+                        .ok();
+                }
+            }
+        });
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl ScheduleDeliveryTarget for RuntimeAgentLauncher {
+    async fn deliver(&self, session_id: &str, text: &str) -> Result<(), HostError> {
+        let message_id = format!("schedule-message-{}", uuid::Uuid::new_v4());
+        append_scheduled_message(
+            &self.store,
+            self.publisher.as_ref(),
+            session_id,
+            &message_id,
+            text,
+        )
+        .await?;
+        self.launch(
+            session_id,
+            UserMessage {
+                id: message_id,
+                text: text.to_owned(),
+                model: None,
+            },
+        )
+        .await
+    }
+}

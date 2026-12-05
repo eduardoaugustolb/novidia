@@ -1,0 +1,45 @@
+[package]
+name = "novidia-runtime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+
+[dependencies]
+novidia-cordis = { path = "../cordis" }
+novidia-llm = { path = "../llm" }
+novidia-session = { path = "../session" }
+novidia-agent = { path = "../agent" }
+novidia-tools = { path = "../tools" }
+novidia-host = { path = "../host" }
+novidia-skill = { path = "../skill" }
+novidia-jobs = { path = "../jobs" }
+novidia-subagent = { path = "../subagent" }
+novidia-mcp = { path = "../mcp" }
+novidia-ptc = { path = "../ptc" }
+novidia-remote = { path = "../remote" }
+novidia-planner = { path = "../planner" }
+novidia-deliverables = { path = "../deliverables" }
+novidia-interaction-tools = { path = "../interaction-tools" }
+novidia-sessionquery = { path = "../sessionquery" }
+novidia-guard-tools = { path = "../guard-tools" }
+novidia-workflow-tools = { path = "../workflow-tools" }
+novidia-context-tools = { path = "../context-tools" }
+novidia-team = { path = "../team" }
+novidia-schedule-tools = { path = "../schedule-tools" }
+novidia-compaction = { path = "../compaction" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+async-trait = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+tokio = { version = "1", features = ["full", "test-util"] }

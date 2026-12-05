@@ -1,0 +1,69 @@
+# NOVIDIA Harness em Rust (gpUI)
+
+Clone do [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
+reescrito em Rust, com interface nativa [gpUI](https://gpui.rs/) — sem
+Electron, sem navegador. A arquitetura, os contratos entre crates e o mapa de
+cobertura dos pacotes do original estão em [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+## Requisitos
+
+- Rust 1.85+ (edition 2024)
+- Linux com Wayland (o app usa gpUI) e `XDG_RUNTIME_DIR` configurado
+- Para o modelo: o proxy NVIDIA local em `http://127.0.0.1:8788` (o playground
+  web da raiz do repositório) ou qualquer endpoint compatível com OpenAI
+
+## Compilar
+
+```bash
+cd desktop
+cargo build --workspace
+cargo build -p novidia-app        # app nativo (gpUI)
+cargo build -p novidia-cli --bin novidia   # binário do harness
+```
+
+## Rodar
+
+```bash
+# sobe o host local (HTTP + SSE) e grava o endpoint em $NOVIDIA_HOME/host.json
+NOVIDIA_HOME=/tmp/novidia-home \
+  ./target/debug/novidia serve --port 8798 \
+  --model moonshotai/kimi-k3.1-pro --base-url http://127.0.0.1:8788
+
+# app nativo (precisa da sessão Wayland do usuário)
+NOVIDIA_HOME=/tmp/novidia-home WAYLAND_DISPLAY=wayland-1 \
+  XDG_RUNTIME_DIR=/run/user/$(id -u) ./target/debug/novidia-app
+```
+
+O binário `novidia` também atende comandos de terminal:
+
+```bash
+novidia ask "explique este repositório" --model moonshotai/kimi-k3.1-pro
+novidia profiles
+novidia plugins list
+novidia market list
+novidia doctor
+```
+
+## Testes
+
+```bash
+cd desktop
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+## Estrutura
+
+- `app/` — shell nativo gpUI (sessões, terminal, plano, aprovações, agenda,
+  entregáveis, harness e as seções do dashboard do proxy NVIDIA)
+- `crates/runtime/` — integração: monta o host real, o agent loop e as tools de
+  cada sessão (jobs, skills, MCP, entregáveis, perguntas, workflow,
+  agendamento, compactação)
+- `crates/host/` — servidor local: sessões, eventos, aprovações, perguntas,
+  planner, capabilities do harness, agenda e entregáveis
+- `crates/agent/`, `crates/llm/`, `crates/session/`, `crates/tools/` — núcleo do
+  agent loop, adapters de LLM, sessões e tools do workspace
+- demais `crates/` — plugins do original portados um a um (mcp, browser, lsp,
+  jobs, subagent, team, planner, skill, ptc, remote, compaction, schedule,
+  deliverables, interaction, guard, context, session-query, storage, config,
+  boot, telemetry, sdk, workspace)
