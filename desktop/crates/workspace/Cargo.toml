@@ -1,0 +1,24 @@
+[package]
+name = "novidia-workspace"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Área de trabalho do agente: documentos, anexos, entregáveis e acesso seguro ao filesystem."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+anyhow = "1"
+tracing = "0.1"
+tokio = { version = "1", features = ["full"] }
+walkdir = "2"
+mime_guess = "2"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde", "clock"] }
+
+[dev-dependencies]
+tempfile = "3"
