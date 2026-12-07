@@ -45,12 +45,13 @@ pub use capabilities::{
 };
 pub use error::{ApiError, HostError};
 pub use model::{
-    AnswerQuestionRequest, ApprovalOutcome, ApproveToolRequest, CreateSessionRequest,
-    DeliverableItem, DeliverablesResponse, HOST_PROTOCOL_VERSION, HealthResponse, HostIdentity,
-    Message, ModelInfo, ModelsResponse, PendingApproval, PendingApprovalsResponse, PendingQuestion,
-    PendingQuestionsResponse, QuestionAnswer, QuestionSummary, ScheduleItem, ScheduleRule,
-    ScheduleRuleKind, ScheduleStatus, SchedulesResponse, SendMessageRequest, SendMessageResponse,
-    SessionDetail, SessionEvent, SessionState, SessionSummary, UserMessage,
+    AnswerQuestionRequest, ApprovalOutcome, ApproveToolRequest, AttachmentEncoding,
+    AttachmentInput, CreateSessionRequest, DeliverableItem, DeliverablesResponse,
+    HOST_PROTOCOL_VERSION, HealthResponse, HostIdentity, Message, ModelInfo, ModelsResponse,
+    PendingApproval, PendingApprovalsResponse, PendingQuestion, PendingQuestionsResponse,
+    QuestionAnswer, QuestionSummary, ScheduleItem, ScheduleRule, ScheduleRuleKind, ScheduleStatus,
+    SchedulesResponse, SendMessageRequest, SendMessageResponse, SessionDetail, SessionEvent,
+    SessionState, SessionSummary, UserMessage,
 };
 pub use planner::{
     InMemoryPlannerProvider, PlannerGoal, PlannerGoalMetric, PlannerPlan, PlannerPlanStep,
@@ -59,8 +60,8 @@ pub use planner::{
 pub use provider::{
     AgentLauncher, ApprovalProvider, DeliverableProvider, EventPublisher, EventStream,
     HostDependencies, InMemoryAgent, InMemoryApprovals, InMemoryDeliverables, InMemoryModels,
-    InMemorySchedules, InMemorySessionProvider, ModelProvider, QuestionProvider, ScheduleProvider,
-    SessionProvider,
+    InMemoryRtkMetricsProvider, InMemorySchedules, InMemorySessionProvider, ModelProvider,
+    QuestionProvider, RtkMetricsProvider, ScheduleProvider, SessionProvider,
 };
 pub use remote::{
     EmptyRemoteEventProvider, EmptyRemoteServiceRegistry, RemoteEventProvider, RemoteEventStream,

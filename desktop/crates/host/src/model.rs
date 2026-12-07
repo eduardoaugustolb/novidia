@@ -74,6 +74,28 @@ pub struct SessionEvent {
     pub created_at: String,
 }
 
+/// Codificação de conteúdo de um anexo enviado na mensagem.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentEncoding {
+    #[default]
+    Utf8,
+    Base64,
+}
+
+/// Anexo enviado junto com uma mensagem do usuário.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentInput {
+    pub name: String,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub encoding: AttachmentEncoding,
+}
+
 /// Mensagem do usuário entregue ao agent loop.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +103,8 @@ pub struct UserMessage {
     pub id: String,
     pub text: String,
     pub model: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentInput>,
 }
 
 /// Modelo disponível para as sessões.
@@ -108,6 +132,8 @@ pub struct CreateSessionRequest {
 pub struct SendMessageRequest {
     pub text: String,
     pub model: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentInput>,
 }
 
 /// Corpo aceito por `POST /tools/:name/approve`.

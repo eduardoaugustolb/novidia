@@ -437,3 +437,46 @@ async fn deliverables_are_promoted_from_artifacts() {
         .expect_err("only artifacts can be promoted");
     assert!(matches!(error, WorkspaceError::InvalidPath { .. }));
 }
+
+#[tokio::test]
+async fn attachments_render_with_budget_and_enforce_quota() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let workspace = Workspace::create(directory.path()).expect("create");
+    let store = AttachmentStore::new(workspace);
+
+    let small = store
+        .save_text("small.rs", "fn main() {}\n", AttachmentOrigin::Upload)
+        .await
+        .expect("save small");
+    let large_body = "linha de log\n".repeat(500);
+    let large = store
+        .save_text("large.log", &large_body, AttachmentOrigin::Upload)
+        .await
+        .expect("save large");
+    let binary = store
+        .save("img.png", &[0x89, 0x50, 0x4E, 0x47], AttachmentOrigin::Upload)
+        .await
+        .expect("save binary");
+
+    let budget = novidia_workspace::AttachmentBudget {
+        max_inline_chars: 100,
+        preview_head_chars: 40,
+        preview_tail_chars: 20,
+        max_total_context_chars: 500,
+    };
+    let rendered = store
+        .render_for_context(&[small, large, binary], &budget)
+        .await
+        .expect("render");
+
+    assert!(rendered.contains("1 | fn main() {}"));
+    assert!(rendered.contains("conteúdo intermediário omitido"));
+    assert!(rendered.contains("read_file"));
+    assert!(rendered.contains("[Anexo binário: img.png"));
+
+    let total = store.total_bytes().await.expect("total");
+    assert!(total > 1000);
+    let removed = store.prune_oldest_if_over_quota(100).await.expect("prune");
+    assert!(removed >= 1);
+    assert!(store.total_bytes().await.expect("total after") <= 100);
+}

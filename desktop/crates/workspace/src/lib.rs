@@ -21,7 +21,7 @@ pub mod error;
 pub mod fs;
 pub mod workspace;
 
-pub use attachment::{Attachment, AttachmentOrigin, AttachmentStore};
+pub use attachment::{Attachment, AttachmentBudget, AttachmentOrigin, AttachmentStore};
 pub use deliverable::{Deliverable, DeliverableStatus, DeliverableStore};
 pub use document::{Document, DocumentContent, DocumentVersion, SearchMatch, SearchOptions};
 pub use error::{Result, WorkspaceError};

@@ -61,6 +61,30 @@ pub struct Attachment {
     pub created_at: String,
 }
 
+/// Orçamento de contexto ao renderizar anexos para o modelo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentBudget {
+    /// Limite de caracteres para incluir um anexo de texto na íntegra.
+    pub max_inline_chars: usize,
+    /// Caracteres iniciais preservados na prévia de anexos grandes.
+    pub preview_head_chars: usize,
+    /// Caracteres finais preservados na prévia de anexos grandes.
+    pub preview_tail_chars: usize,
+    /// Orçamento total de caracteres somando todos os anexos do turno.
+    pub max_total_context_chars: usize,
+}
+
+impl Default for AttachmentBudget {
+    fn default() -> Self {
+        Self {
+            max_inline_chars: 6_000,
+            preview_head_chars: 2_500,
+            preview_tail_chars: 1_000,
+            max_total_context_chars: 16_000,
+        }
+    }
+}
+
 /// Armazenamento de anexos dentro de um workspace.
 #[derive(Debug, Clone)]
 pub struct AttachmentStore {
@@ -214,6 +238,122 @@ impl AttachmentStore {
     /// Caminho absoluto do alias legível.
     pub fn absolute_path(&self, attachment: &Attachment) -> PathBuf {
         self.workspace.root().join(&attachment.stored_path)
+    }
+
+    /// Soma dos bytes de todos os anexos registrados.
+    pub async fn total_bytes(&self) -> Result<u64> {
+        let list = self.list().await?;
+        Ok(list.iter().map(|item| item.size).sum())
+    }
+
+    /// Remove os anexos mais antigos até que o total em disco fique abaixo de `max_bytes`.
+    pub async fn prune_oldest_if_over_quota(&self, max_bytes: u64) -> Result<usize> {
+        let mut items = self.list().await?;
+        let mut total: u64 = items.iter().map(|item| item.size).sum();
+        if total <= max_bytes {
+            return Ok(0);
+        }
+        items.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+        let mut removed = 0usize;
+        for item in items {
+            if total <= max_bytes {
+                break;
+            }
+            self.remove(&item).await?;
+            total = total.saturating_sub(item.size);
+            removed += 1;
+        }
+        Ok(removed)
+    }
+
+    /// Renderiza anexos para o contexto do modelo respeitando o orçamento de tokens.
+    ///
+    /// Anexos de texto pequenos são incluídos na íntegra com numeração de linhas;
+    /// anexos grandes recebem prévia (início + fim) e o caminho salvo para que o
+    /// modelo possa inspecionar trechos com `read_file` ou `search_files`;
+    /// anexos binários recebem metadados estruturados.
+    pub async fn render_for_context(
+        &self,
+        attachments: &[Attachment],
+        budget: &AttachmentBudget,
+    ) -> Result<String> {
+        if attachments.is_empty() {
+            return Ok(String::new());
+        }
+
+        let mut sections = Vec::with_capacity(attachments.len());
+        let mut remaining = budget.max_total_context_chars;
+
+        for attachment in attachments {
+            let path_display = attachment.stored_path.display();
+            if !attachment.is_text {
+                sections.push(format!(
+                    "[Anexo binário: {} | mime: {} | tamanho: {} bytes | id: {} | path: {}]",
+                    attachment.name, attachment.mime, attachment.size, attachment.id, path_display
+                ));
+                continue;
+            }
+
+            let Ok(text) = self.load_text(attachment).await else {
+                sections.push(format!(
+                    "[Anexo não-UTF8: {} | mime: {} | tamanho: {} bytes | path: {}]",
+                    attachment.name, attachment.mime, attachment.size, path_display
+                ));
+                continue;
+            };
+
+            let total_chars = text.chars().count();
+            let total_lines = text.lines().count().max(1);
+            let header = format!(
+                "[Anexo: {} | mime: {} | {} bytes | {} linhas | path: {}]",
+                attachment.name, attachment.mime, attachment.size, total_lines, path_display
+            );
+
+            if total_chars <= budget.max_inline_chars && total_chars <= remaining {
+                remaining = remaining.saturating_sub(total_chars);
+                let numbered = text
+                    .lines()
+                    .enumerate()
+                    .map(|(idx, line)| format!("{:>4} | {line}", idx + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                sections.push(format!("{header}\n{numbered}"));
+            } else {
+                let head_cap = budget.preview_head_chars.min(remaining);
+                let tail_cap = budget
+                    .preview_tail_chars
+                    .min(remaining.saturating_sub(head_cap));
+                if head_cap == 0 {
+                    sections.push(format!(
+                        "{header}\n(Conteúdo omitido por orçamento de contexto; use `read_file` em \"{}\" para ler.)",
+                        path_display
+                    ));
+                    continue;
+                }
+                let chars: Vec<char> = text.chars().collect();
+                let head: String = chars.iter().take(head_cap).collect();
+                let tail: String = if tail_cap > 0 && chars.len() > head_cap {
+                    chars
+                        .iter()
+                        .skip(chars.len().saturating_sub(tail_cap))
+                        .collect()
+                } else {
+                    String::new()
+                };
+                remaining = remaining.saturating_sub(head_cap + tail_cap);
+                if tail.is_empty() {
+                    sections.push(format!(
+                        "{header}\n{head}\n... [conteúdo truncado ({total_lines} linhas); use `read_file` ou `search_files` em \"{path_display}\" para inspecionar o restante]"
+                    ));
+                } else {
+                    sections.push(format!(
+                        "{header}\n{head}\n\n... [conteúdo intermediário omitido ({total_lines} linhas); use `read_file` ou `search_files` em \"{path_display}\" para inspecionar trechos] ...\n\n{tail}"
+                    ));
+                }
+            }
+        }
+
+        Ok(sections.join("\n\n"))
     }
 
     /// Caminho do objeto imutável, relativo à raiz.
