@@ -1,0 +1,138 @@
+name: Desktop AppImage
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build-appimage:
+    name: Build AppImage (Linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Instalar dependências de sistema do gpUI e AppImage
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libvulkan-dev \
+            desktop-file-utils \
+            zstd
+
+      - name: Configurar Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo (desktop)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> desktop/target
+
+      - name: Compilar novidia-app em release
+        run: cargo build --manifest-path desktop/Cargo.toml --release -p novidia-app --bin novidia-app
+
+      - name: Empacotar AppImage
+        run: |
+          APPDIR="novidia-app.AppDir"
+          rm -rf "$APPDIR"
+          mkdir -p \
+            "$APPDIR/usr/bin" \
+            "$APPDIR/usr/share/applications" \
+            "$APPDIR/usr/share/icons/hicolor/512x512/apps"
+
+          cp desktop/target/release/novidia-app "$APPDIR/usr/bin/novidia-app"
+          strip "$APPDIR/usr/bin/novidia-app"
+          chmod +x "$APPDIR/usr/bin/novidia-app"
+
+          cat <<'EOF' > "$APPDIR/AppRun"
+          #!/bin/sh
+          set -eu
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/novidia-app" "$@"
+          EOF
+          chmod +x "$APPDIR/AppRun"
+
+          cat <<'EOF' > "$APPDIR/novidia.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=NOVIDIA Playground
+          Comment=Aplicativo desktop nativo do NVIDIA Playground Proxy
+          Exec=novidia-app
+          Icon=novidia
+          Categories=Development;Utility;
+          Terminal=false
+          EOF
+          cp "$APPDIR/novidia.desktop" "$APPDIR/usr/share/applications/novidia.desktop"
+          desktop-file-validate "$APPDIR/novidia.desktop"
+
+          cp brand/symbol-v3.png "$APPDIR/novidia.png"
+          cp brand/symbol-v3.png "$APPDIR/.DirIcon"
+          cp brand/symbol-v3.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/novidia.png"
+
+          curl -fsSL -o appimagetool.AppImage \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x appimagetool.AppImage
+
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run \
+            "$APPDIR" "novidia-app-x86_64.AppImage"
+          chmod +x novidia-app-x86_64.AppImage
+          sha256sum novidia-app-x86_64.AppImage > novidia-app-x86_64.AppImage.sha256
+
+      - name: Enviar AppImage como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: novidia-app-linux-x86_64-appimage
+          path: |
+            novidia-app-x86_64.AppImage
+            novidia-app-x86_64.AppImage.sha256
+          if-no-files-found: error
+
+  release-appimage:
+    name: Publicar Release (main)
+    needs: build-appimage
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Baixar artefato AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: novidia-app-linux-x86_64-appimage
+          path: dist
+
+      - name: Publicar GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' desktop/app/Cargo.toml | head -n 1)"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="desktop-v${VERSION}-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          TITLE="NOVIDIA Desktop v${VERSION} (${SHORT_SHA})"
+
+          gh release create "$TAG" \
+            dist/novidia-app-x86_64.AppImage \
+            dist/novidia-app-x86_64.AppImage.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "$TITLE" \
+            --generate-notes
