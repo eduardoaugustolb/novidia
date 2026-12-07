@@ -71,3 +71,31 @@ async fn as_aprova_co_da_sessao_sao_removidas_no_fim_do_turno() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, "approval-3");
 }
+
+#[tokio::test]
+async fn sessao_expoe_aprovacao_pendente_e_limpa_se_cancelada() {
+    use novidia_agent::approval::ApprovalResolver;
+    use novidia_runtime::approvals::SessionApprovalResolver;
+
+    let registry = PendingApprovalRegistry::default();
+    let resolver = SessionApprovalResolver::new("sessao-1", registry.clone(), None);
+
+    let fut = resolver.resolve(request("approval-99", "write_file"));
+    let mut pinned = Box::pin(fut);
+
+    // Avança a future até registrar a aprovação no registry.
+    let waker = futures::task::noop_waker();
+    let mut cx = std::task::Context::from_waker(&waker);
+    assert!(std::future::Future::poll(pinned.as_mut(), &mut cx).is_pending());
+
+    let for_session = registry
+        .pending_for_session("sessao-1")
+        .expect("a sessão deve expor a aprovação pendente");
+    assert_eq!(for_session.id, "approval-99");
+    assert_eq!(for_session.tool, "write_file");
+    assert!(registry.pending_for_session("sessao-2").is_none());
+
+    // Ao cancelar/dropar a future antes da resposta, a entrada pendente é removida.
+    drop(pinned);
+    assert!(registry.pending_for_session("sessao-1").is_none());
+}

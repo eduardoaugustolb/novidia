@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
+use crate::approvals::PendingApprovalRegistry;
 use novidia_agent::CancellationToken;
 use novidia_agent::session::{SessionError, SessionSink};
 use novidia_agent::types::{ChatMessage, ContentBlock, Role, SessionEvent, ToolCallResult};
@@ -58,6 +59,7 @@ pub struct StoreSessionProvider {
     logs: Arc<Mutex<HashMap<String, VecDeque<HostSessionEvent>>>>,
     next_ids: Arc<Mutex<HashMap<String, u64>>>,
     cancellations: CancellationRegistry,
+    approvals: PendingApprovalRegistry,
 }
 
 impl StoreSessionProvider {
@@ -69,7 +71,13 @@ impl StoreSessionProvider {
             logs: Arc::new(Mutex::new(HashMap::new())),
             next_ids: Arc::new(Mutex::new(HashMap::new())),
             cancellations,
+            approvals: PendingApprovalRegistry::default(),
         }
+    }
+
+    pub fn with_approvals(mut self, approvals: PendingApprovalRegistry) -> Self {
+        self.approvals = approvals;
+        self
     }
 
     pub fn store(&self) -> &SessionStore {
@@ -211,7 +219,7 @@ impl SessionProvider for StoreSessionProvider {
         Ok(SessionDetail {
             summary: Self::summary(&session),
             messages,
-            pending_approval: None,
+            pending_approval: self.approvals.pending_for_session(id),
         })
     }
 

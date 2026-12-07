@@ -60,6 +60,36 @@ impl PendingApprovalRegistry {
         approvals
     }
 
+    /// Retorna a primeira aprovação pendente da sessão informada, se houver.
+    pub fn pending_for_session(&self, session_id: &str) -> Option<PendingApproval> {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut matches: Vec<PendingApproval> = inner
+            .iter()
+            .filter(|(_, entry)| entry.session_id == session_id)
+            .map(|(id, entry)| PendingApproval {
+                id: id.clone(),
+                tool: entry.tool.clone(),
+                arguments: entry.arguments.clone(),
+                created_at: entry.created_at.clone(),
+                session_id: Some(entry.session_id.clone()),
+            })
+            .collect();
+        matches.sort_by(|left, right| left.id.cmp(&right.id));
+        matches.into_iter().next()
+    }
+
+    /// Remove uma aprovação pendente pelo identificador, se ainda existir.
+    pub fn remove(&self, approval_id: &str) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(approval_id)
+            .is_some()
+    }
+
     /// Remove as aprovações pendentes de uma sessão.
     ///
     /// Usado quando o turno termina: a UI não deve mostrar aprovações que o
@@ -157,11 +187,30 @@ impl SessionApprovalResolver {
     }
 }
 
+struct PendingGuard {
+    pending: PendingApprovalRegistry,
+    id: String,
+    active: bool,
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.pending.remove(&self.id);
+        }
+    }
+}
+
 #[async_trait]
 impl ApprovalResolver for SessionApprovalResolver {
     async fn resolve(&self, request: ApprovalRequest) -> Result<ApprovalDecision, ApprovalError> {
         let (sender, receiver) = oneshot::channel();
         self.pending.register(&request, &self.session_id, sender);
+        let mut guard = PendingGuard {
+            pending: self.pending.clone(),
+            id: request.id.clone(),
+            active: true,
+        };
         if let Some(publisher) = &self.publisher {
             publisher
                 .publish(
@@ -176,9 +225,22 @@ impl ApprovalResolver for SessionApprovalResolver {
                 .await
                 .map_err(|error| ApprovalError::Failed(error.to_string()))?;
         }
-        receiver
+        let result = receiver
             .await
-            .map_err(|_| ApprovalError::Failed("approval channel closed".to_owned()))
+            .map_err(|_| ApprovalError::Failed("approval channel closed".to_owned()));
+        guard.active = false;
+        if let Some(publisher) = &self.publisher
+            && let Ok(decision) = &result
+        {
+            let _ = publisher
+                .publish(
+                    &self.session_id,
+                    "approval.resolved",
+                    serde_json::json!({ "id": request.id, "decision": decision }),
+                )
+                .await;
+        }
+        result
     }
 }
 

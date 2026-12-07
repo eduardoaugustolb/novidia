@@ -1101,12 +1101,25 @@ impl Playground {
     /// Aprova ou recusa uma tool pendente publicada pelo host.
     pub fn resolve_tool_approval(&mut self, id: String, approved: bool, cx: &mut Context<Self>) {
         let client = self.harness_api.clone();
+        let approval_id = id.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { client.approve(&id, approved) })
+                .spawn(async move { client.approve(&approval_id, approved) })
                 .await;
             let _ = this.update(cx, |app, cx| {
+                if result.is_ok() {
+                    if let Some(list) = &mut app.approvals {
+                        list.retain(|item| item.id != id);
+                    }
+                    if app
+                        .pending_approval
+                        .as_ref()
+                        .is_some_and(|pending| pending.id == id)
+                    {
+                        app.pending_approval = None;
+                    }
+                }
                 let msg = match result {
                     Ok(_) if approved => "Tool aprovada.".to_string(),
                     Ok(_) => "Tool recusada.".to_string(),
