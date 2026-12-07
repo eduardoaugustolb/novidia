@@ -13,6 +13,9 @@
 
 /desktop/target/
 /desktop/target-app/
+/dist/
+*.AppImage
+*.AppImage.sha256
 /.prowl/index-refresh.lock
 .env
 .env.*

@@ -21,6 +21,12 @@ cargo build -p novidia-app        # app nativo (gpUI)
 cargo build -p novidia-cli --bin novidia   # binário do harness
 ```
 
+Para gerar um AppImage portátil localmente em `dist/novidia-app-x86_64.AppImage`:
+
+```bash
+./build-appimage.sh
+```
+
 ## Rodar
 
 O executável `novidia-app` é um binário único multi-modo pronto para distribuição portátil (AppImage, `.tar.xz`, `.exe`): ao abrir a janela, ele detecta se já existe um host local saudável no perfil (`$NOVIDIA_HOME/host.json`) e, se não houver, inicia automaticamente um processo filho isolado via `--internal-host`, encerrando-o com segurança ao fechar a janela (com watchdog anti-órfão).

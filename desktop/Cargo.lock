@@ -4008,6 +4008,7 @@ dependencies = [
  "novidia-team",
  "novidia-tools",
  "novidia-workflow-tools",
+ "novidia-workspace",
  "reqwest",
  "serde",
  "serde_json",

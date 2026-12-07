@@ -53,6 +53,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- O transporte do Playground captura o corpo de erros HTTP antes de devolver a resposta à página, preservando o diagnóstico quando o site cancela a requisição.
+- Imagens de resultados de ferramentas chegam ao MiniMax M3.1 Flash em uma mensagem de usuário após o lote de resultados. Erros de validação estruturados do Playground informam o campo e a mensagem ao cliente.
+- Modelos com visão nativa recebem as imagens diretamente, inclusive quando há política de ponte configurada. O proxy envia ao MiniMax M3.1 Flash as oito imagens mais recentes e marca as anteriores como omitidas no pedido encaminhado.
+
 - A janela padrão do orquestrador passou de 60 s para 120 s: o Playground pode segurar o POST na fila da NVIDIA por cerca de 60 s antes do primeiro evento, e o corte anterior abortava a geração exatamente quando ela começaria.
 - Troca de máscara persiste a sessão antes de fechar o contexto, evitando o erro `Target.createTarget: browserContextId` ao salvar `storage-state.json`.
 - Cooldown de 429/529 por conexão, permitindo que os demais perfis e chaves elegíveis continuem atendendo.
