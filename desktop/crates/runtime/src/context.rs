@@ -19,12 +19,22 @@ pub struct ContextSessionSink {
     context: Arc<ContextRuntime>,
 }
 
+/// Diretriz concisa de engenharia (ACI / SWE-agent) para orientar modelos de
+/// todos os portes no fluxo `buscar -> ler -> editar -> verificar`.
+const CODING_HARNESS_GUIDANCE: &str = "\
+Coding workflow & tool discipline:
+1. Locate before reading: use `search_files` or `list_directory` to find exact paths; never guess file paths.
+2. Read before editing: inspect the target region with `read_file` (use `offset`/`limit` on large files) and copy exact lines and indentation into `edit_file`.
+3. Minimal, focused edits: prefer `edit_file` over overwriting whole files; keep unrelated code and comments intact.
+4. Verify after changes: run the relevant tests, type-checker, or build with `run_command` after editing and report only observed results.
+5. Recover cleanly: if a tool returns an error, read the error and schema hint carefully and adjust your arguments instead of repeating the exact same call.";
+
 impl ContextSessionSink {
     pub fn new(inner: Arc<dyn SessionSink>, context: Arc<ContextRuntime>) -> Self {
         Self { inner, context }
     }
 
-    /// Mensagens de sistema do contexto (hora + instruções do projeto).
+    /// Mensagens de sistema do contexto (diretriz de engenharia + hora + instruções do projeto).
     async fn system_messages(&self) -> Vec<ChatMessage> {
         let blocks = match self.context.build_system_context().await {
             Ok(blocks) => blocks,
@@ -33,11 +43,14 @@ impl ContextSessionSink {
                 Vec::new()
             }
         };
-        blocks
-            .into_iter()
-            .filter(|block| !block.content.trim().is_empty())
-            .map(|block| ChatMessage::system(block.content))
-            .collect()
+        let mut messages = vec![ChatMessage::system(CODING_HARNESS_GUIDANCE)];
+        messages.extend(
+            blocks
+                .into_iter()
+                .filter(|block| !block.content.trim().is_empty())
+                .map(|block| ChatMessage::system(block.content)),
+        );
+        messages
     }
 }
 

@@ -46,13 +46,216 @@ impl ArgumentError {
 /// `raw` may be a JSON string (as delivered by most providers) or an already
 /// decoded JSON value. The returned value is the validated object.
 pub fn parse_tool_arguments(tool: &str, raw: &str, schema: &Value) -> Result<Value, ArgumentError> {
-    let parsed: Value = serde_json::from_str(raw).map_err(|error| {
-        ArgumentError::new(
-            tool,
-            format!("os argumentos não são um JSON válido ({error})."),
-        )
-    })?;
+    let parsed: Value = match serde_json::from_str(raw) {
+        Ok(value) => value,
+        Err(original_error) => {
+            let repaired = repair_json_string(raw);
+            serde_json::from_str(&repaired).map_err(|_| {
+                ArgumentError::new(
+                    tool,
+                    format!(
+                        "os argumentos não são um JSON válido ({original_error}). {}",
+                        compact_schema_hint(schema)
+                    ),
+                )
+            })?
+        }
+    };
     validate_tool_arguments(tool, parsed, schema)
+}
+
+/// Attempts deterministic repair of common small-model JSON formatting glitches:
+/// markdown code fences, trailing commas, and unclosed braces/brackets.
+pub fn repair_json_string(raw: &str) -> String {
+    let mut text = raw.trim();
+    if let Some(rest) = text.strip_prefix("```json") {
+        text = rest.trim_start();
+    } else if let Some(rest) = text.strip_prefix("```") {
+        text = rest.trim_start();
+    }
+    if let Some(rest) = text.strip_suffix("```") {
+        text = rest.trim_end();
+    }
+
+    let cleaned = strip_trailing_commas(text);
+    balance_delimiters(&cleaned)
+}
+
+fn strip_trailing_commas(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut index = 0;
+
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_string {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+
+        if ch == '"' {
+            in_string = true;
+            out.push(ch);
+            index += 1;
+            continue;
+        }
+
+        if ch == ',' {
+            let mut lookahead = index + 1;
+            while lookahead < chars.len() && chars[lookahead].is_whitespace() {
+                lookahead += 1;
+            }
+            if lookahead < chars.len() && matches!(chars[lookahead], '}' | ']') {
+                index += 1;
+                continue;
+            }
+        }
+
+        out.push(ch);
+        index += 1;
+    }
+
+    out
+}
+
+fn balance_delimiters(input: &str) -> String {
+    let mut stack: Vec<char> = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+
+    for ch in input.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => stack.push('}'),
+            '[' => stack.push(']'),
+            '}' | ']' => {
+                if stack.last().copied() == Some(ch) {
+                    stack.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = input.to_owned();
+    if in_string {
+        out.push('"');
+    }
+    while let Some(closing) = stack.pop() {
+        out.push(closing);
+    }
+    out
+}
+
+/// Renders a concise, small-model-friendly summary of the expected JSON parameters.
+pub fn compact_schema_hint(schema: &Value) -> String {
+    let Some(obj) = schema.as_object() else {
+        return String::new();
+    };
+    let Some(props) = obj.get("properties").and_then(Value::as_object) else {
+        return String::new();
+    };
+    let required: std::collections::HashSet<&str> = obj
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+
+    let mut fields = Vec::new();
+    for (name, prop_schema) in props {
+        let ty = prop_schema
+            .get("type")
+            .map(describe_type)
+            .unwrap_or_else(|| "any".to_owned());
+        let mut desc = if required.contains(name.as_str()) {
+            format!("{name} ({ty}, obrigatório)")
+        } else {
+            format!("{name} ({ty})")
+        };
+        if let Some(Value::Array(allowed)) = prop_schema.get("enum") {
+            let options: Vec<String> = allowed
+                .iter()
+                .take(6)
+                .map(|v| v.to_string())
+                .collect();
+            if !options.is_empty() {
+                desc.push_str(&format!(" [opções: {}]", options.join(", ")));
+            }
+        }
+        fields.push(desc);
+    }
+    if fields.is_empty() {
+        String::new()
+    } else {
+        format!("Parâmetros esperados: {}.", fields.join(", "))
+    }
+}
+
+/// Suggests the closest registered tool name for an unknown tool call.
+pub fn suggest_tool_name(requested: &str, available: &[String]) -> Option<String> {
+    let req = requested.trim().to_ascii_lowercase();
+    if req.is_empty() || available.is_empty() {
+        return None;
+    }
+
+    // Exact case-insensitive or substring match first.
+    if let Some(exact) = available.iter().find(|name| name.to_ascii_lowercase() == req) {
+        return Some(exact.clone());
+    }
+    if let Some(sub) = available
+        .iter()
+        .find(|name| name.to_ascii_lowercase().contains(&req) || req.contains(&name.to_ascii_lowercase()))
+    {
+        return Some(sub.clone());
+    }
+
+    let mut best: Option<(usize, &String)> = None;
+    for candidate in available {
+        let dist = levenshtein(&req, &candidate.to_ascii_lowercase());
+        if dist <= 3 && best.is_none_or(|(best_dist, _)| dist < best_dist) {
+            best = Some((dist, candidate));
+        }
+    }
+    best.map(|(_, name)| name.clone())
+}
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b_chars.len()).collect();
+    let mut curr = vec![0; b_chars.len() + 1];
+
+    for (i, &ca) in a_chars.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in b_chars.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1)
+                .min(curr[j] + 1)
+                .min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b_chars.len()]
 }
 
 /// Validates already decoded arguments against a JSON Schema.
@@ -65,11 +268,16 @@ pub fn validate_tool_arguments(
     if violations.is_empty() {
         Ok(arguments)
     } else {
-        let reason = violations
+        let mut reason = violations
             .iter()
             .map(|violation| violation.to_string())
             .collect::<Vec<_>>()
             .join("; ");
+        let hint = compact_schema_hint(schema);
+        if !hint.is_empty() {
+            reason.push_str(". ");
+            reason.push_str(&hint);
+        }
         Err(ArgumentError {
             tool: tool.to_owned(),
             reason,

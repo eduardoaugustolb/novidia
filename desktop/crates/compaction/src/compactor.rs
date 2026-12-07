@@ -301,6 +301,23 @@ impl Compactor {
         for slot in preserved.iter_mut().skip(tail_start) {
             *slot = true;
         }
+        // Keep tool_call / tool_result groups atomic: if a Tool message is
+        // preserved, preserve its owning Assistant message and all sibling Tool
+        // messages in that turn so the API never sees orphaned tool results.
+        for index in (0..history.len()).rev() {
+            if preserved[index] && history[index].role == Role::Tool && index > 0 {
+                preserved[index - 1] = true;
+            }
+        }
+        for index in 0..history.len() {
+            if preserved[index] && history[index].role == Role::Assistant && !history[index].tool_calls().is_empty() {
+                let mut next = index + 1;
+                while next < history.len() && history[next].role == Role::Tool {
+                    preserved[next] = true;
+                    next += 1;
+                }
+            }
+        }
 
         let mut segments: Vec<Segment> = Vec::new();
         for (index, message) in history.iter().enumerate() {

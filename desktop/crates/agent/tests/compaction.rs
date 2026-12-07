@@ -156,3 +156,51 @@ fn arguments_are_validated_against_the_schema() {
         .expect("valid arguments");
     assert_eq!(value, json!({ "path": "ok" }));
 }
+
+#[tokio::test]
+async fn compaction_never_splits_tool_call_and_result_pairs() {
+    let session = MemorySession::new();
+    session
+        .append(ChatMessage::user("tarefa"))
+        .await
+        .expect("append");
+    session
+        .append(ChatMessage::assistant("vou ler"))
+        .await
+        .expect("append");
+    session
+        .append(ChatMessage::new(
+            novidia_agent::Role::Assistant,
+            vec![novidia_agent::ContentBlock::ToolCall {
+                call: novidia_agent::ToolCall::new("c1", "read_file", json!({"path": "a.rs"})),
+            }],
+        ))
+        .await
+        .expect("append");
+    session
+        .append(ChatMessage::tool_result(novidia_agent::ToolCallResult::success(
+            "c1",
+            vec![novidia_agent::ContentBlock::text("conteudo")],
+        )))
+        .await
+        .expect("append");
+
+    let compactor = Compactor::new(
+        CompactionConfig {
+            max_context_tokens: 1,
+            keep_recent_messages: 1,
+            model: None,
+        },
+        Some(Arc::new(FixedSummarizer)),
+    );
+
+    let outcome = compactor
+        .compact_if_needed(&session, None)
+        .await
+        .expect("compacts safely");
+    assert!(outcome.compacted);
+    let msgs = session.messages();
+    assert_eq!(msgs.len(), 3);
+    assert_eq!(msgs[1].role, novidia_agent::Role::Assistant);
+    assert_eq!(msgs[2].role, novidia_agent::Role::Tool);
+}

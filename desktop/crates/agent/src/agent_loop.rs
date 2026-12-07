@@ -14,7 +14,9 @@ use crate::cancel::CancellationToken;
 use crate::compaction::{CompactionError, Compactor};
 use crate::provider::{ChatProvider, ChatRequest, ProviderError, ProviderEvent};
 use crate::registry::ToolRegistry;
-use crate::schema::{ArgumentError, parse_tool_arguments, validate_tool_arguments};
+use crate::schema::{
+    ArgumentError, parse_tool_arguments, suggest_tool_name, validate_tool_arguments,
+};
 use crate::session::{SessionError, SessionSink};
 use crate::types::{
     ApprovalDecision, ApprovalRequest, ChatMessage, ContentBlock, FinishReason, Role, SessionEvent,
@@ -34,6 +36,36 @@ pub enum AgentError {
     Arguments(#[from] ArgumentError),
 }
 
+/// Retry and self-correction policy for the agent loop.
+#[derive(Debug, Clone)]
+pub struct RetryConfig {
+    /// Maximum retries for transient provider/stream errors (429, 502, 503, 529, timeouts).
+    pub max_provider_retries: u32,
+    /// Initial backoff before the first retry.
+    pub initial_backoff: Duration,
+    /// Upper bound on exponential backoff.
+    pub max_backoff: Duration,
+    /// Maximum retries when the provider returns an empty response (no text, no tool calls).
+    pub max_empty_retries: u32,
+    /// Maximum recovery attempts when the provider reports context-length overflow.
+    pub max_context_overflow_retries: u32,
+    /// Number of consecutive identical failing tool calls before injecting a pivot hint.
+    pub max_consecutive_tool_failures: u32,
+}
+
+impl Default for RetryConfig {
+    fn default() -> Self {
+        Self {
+            max_provider_retries: 3,
+            initial_backoff: Duration::from_millis(350),
+            max_backoff: Duration::from_secs(8),
+            max_empty_retries: 1,
+            max_context_overflow_retries: 2,
+            max_consecutive_tool_failures: 3,
+        }
+    }
+}
+
 /// Configuration of the agent loop.
 #[derive(Debug, Clone)]
 pub struct AgentLoopConfig {
@@ -43,14 +75,17 @@ pub struct AgentLoopConfig {
     pub approval_timeout: Duration,
     /// Model forwarded to the provider.
     pub model: Option<String>,
+    /// Intelligent retry and recovery policy.
+    pub retry: RetryConfig,
 }
 
 impl Default for AgentLoopConfig {
     fn default() -> Self {
         Self {
-            max_iterations: 16,
+            max_iterations: 32,
             approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             model: None,
+            retry: RetryConfig::default(),
         }
     }
 }
@@ -125,6 +160,8 @@ impl AgentLoop {
     /// cancelled.
     pub async fn run(&self) -> Result<RunOutcome, AgentError> {
         let max_iterations = self.config.max_iterations.max(1);
+        let mut last_failure_signature: Option<String> = None;
+        let mut consecutive_failures: u32 = 0;
 
         for iteration in 1..=max_iterations {
             if self.cancellation.is_cancelled() {
@@ -149,7 +186,7 @@ impl AgentLoop {
                 tools: self.tools.schemas(),
             };
 
-            let Some((text, tool_calls)) = self.consume_stream(request).await? else {
+            let Some((text, tool_calls)) = self.stream_with_retry(request).await? else {
                 self.emit_finished(FinishReason::Cancelled).await?;
                 return Ok(RunOutcome {
                     reason: FinishReason::Cancelled,
@@ -186,7 +223,31 @@ impl AgentLoop {
                         final_message: None,
                     });
                 }
-                self.execute_tool_call(&call).await?;
+                let result = self.execute_tool_call(&call).await?;
+                if result.is_error {
+                    let sig = format!("{}:{}", call.name, call.arguments);
+                    if last_failure_signature.as_deref() == Some(sig.as_str()) {
+                        consecutive_failures += 1;
+                    } else {
+                        last_failure_signature = Some(sig);
+                        consecutive_failures = 1;
+                    }
+                    let threshold = self.config.retry.max_consecutive_tool_failures;
+                    if threshold > 0 && consecutive_failures >= threshold {
+                        self.session
+                            .append(ChatMessage::system(format!(
+                                "Aviso do harness: a chamada \"{}\" falhou {} vezes seguidas com os mesmos argumentos. \
+                                 Pare de repetir esta chamada; releia o arquivo/erro ou tente uma abordagem diferente.",
+                                call.name, consecutive_failures
+                            )))
+                            .await?;
+                        consecutive_failures = 0;
+                        last_failure_signature = None;
+                    }
+                } else {
+                    consecutive_failures = 0;
+                    last_failure_signature = None;
+                }
             }
         }
 
@@ -196,6 +257,115 @@ impl AgentLoop {
             iterations: max_iterations,
             final_message: None,
         })
+    }
+
+    async fn stream_with_retry(
+        &self,
+        mut request: ChatRequest,
+    ) -> Result<Option<(String, Vec<ToolCall>)>, AgentError> {
+        let mut transient_attempts: u32 = 0;
+        let mut empty_attempts: u32 = 0;
+        let mut overflow_attempts: u32 = 0;
+
+        loop {
+            match self.consume_stream(request.clone()).await {
+                Ok(None) => return Ok(None),
+                Ok(Some((text, tool_calls))) => {
+                    if text.trim().is_empty()
+                        && tool_calls.is_empty()
+                        && empty_attempts < self.config.retry.max_empty_retries
+                    {
+                        empty_attempts += 1;
+                        if !self.sleep_with_cancel(self.config.retry.initial_backoff).await {
+                            return Ok(None);
+                        }
+                        continue;
+                    }
+                    return Ok(Some((text, tool_calls)));
+                }
+                Err(AgentError::Provider(error)) => {
+                    match classify_provider_error(&error) {
+                        ProviderFailureClass::Transient
+                            if transient_attempts < self.config.retry.max_provider_retries =>
+                        {
+                            let delay = compute_backoff(
+                                &self.config.retry,
+                                transient_attempts,
+                                &error.to_string(),
+                            );
+                            transient_attempts += 1;
+                            if !self.sleep_with_cancel(delay).await {
+                                return Ok(None);
+                            }
+                        }
+                        ProviderFailureClass::ContextOverflow
+                            if overflow_attempts
+                                < self.config.retry.max_context_overflow_retries =>
+                        {
+                            overflow_attempts += 1;
+                            let recovered = self
+                                .recover_context_overflow(&mut request.messages, overflow_attempts)
+                                .await?;
+                            if !recovered {
+                                return Err(AgentError::Provider(error));
+                            }
+                        }
+                        _ => return Err(AgentError::Provider(error)),
+                    }
+                }
+                Err(other) => return Err(other),
+            }
+        }
+    }
+
+    async fn recover_context_overflow(
+        &self,
+        messages: &mut Vec<ChatMessage>,
+        attempt: u32,
+    ) -> Result<bool, AgentError> {
+        if attempt == 1
+            && let Some(compactor) = &self.compactor
+            && let Ok(outcome) = compactor
+                .compact(self.session.as_ref(), messages.clone(), Some(&self.provider))
+                .await
+            && outcome.compacted
+        {
+            *messages = self.session.history().await?;
+            return Ok(true);
+        }
+
+        // Fallback determinístico (JetBrains Observation Masking): mascara resultados
+        // de ferramentas antigos mantendo os mais recentes para caber na janela.
+        let keep_recent = if attempt <= 1 { 2 } else { 0 };
+        let masked = mask_old_observations_in_place(messages, keep_recent);
+        if masked > 0 {
+            return Ok(true);
+        }
+
+        // Último recurso: remove mensagens intermediárias antigas preservando sistema e cauda.
+        if messages.len() > 4 {
+            let sys_count = messages
+                .iter()
+                .take_while(|m| m.role == Role::System)
+                .count();
+            let drop_until = (messages.len() - 2).max(sys_count);
+            if drop_until > sys_count {
+                messages.drain(sys_count..drop_until);
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn sleep_with_cancel(&self, delay: Duration) -> bool {
+        if delay.is_zero() {
+            return !self.cancellation.is_cancelled();
+        }
+        tokio::select! {
+            biased;
+            _ = self.cancellation.cancelled() => false,
+            _ = tokio::time::sleep(delay) => true,
+        }
     }
 
     async fn consume_stream(
@@ -234,7 +404,7 @@ impl AgentLoop {
         Ok(Some((text, tool_calls)))
     }
 
-    async fn execute_tool_call(&self, call: &ToolCall) -> Result<(), AgentError> {
+    async fn execute_tool_call(&self, call: &ToolCall) -> Result<ToolCallResult, AgentError> {
         self.session
             .emit(SessionEvent::ToolCall { call: call.clone() })
             .await?;
@@ -253,19 +423,28 @@ impl AgentLoop {
             })
             .await?;
         self.session
-            .append(ChatMessage::tool_result(result))
+            .append(ChatMessage::tool_result(result.clone()))
             .await?;
-        Ok(())
+        Ok(result)
     }
 
     /// Resolves and executes one tool call, returning its structured result.
     async fn resolve_tool(&self, call: &ToolCall) -> Result<ToolCallResult, AgentError> {
         let Some(tool) = self.tools.get(&call.name) else {
+            let available: Vec<String> = self
+                .tools
+                .schemas()
+                .into_iter()
+                .map(|schema| schema.name)
+                .collect();
+            let suggestion = suggest_tool_name(&call.name, &available)
+                .map(|name| format!(" Você quis dizer \"{name}\"?"))
+                .unwrap_or_default();
             return Ok(ToolCallResult::failure(
                 call.id.clone(),
                 vec![ContentBlock::text(format!(
-                    "ferramenta desconhecida: {}",
-                    call.name
+                    "ferramenta desconhecida: {}.{}",
+                    call.name, suggestion
                 ))],
             ));
         };
@@ -372,4 +551,126 @@ impl AgentLoop {
         self.session.emit(SessionEvent::Finished { reason }).await?;
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProviderFailureClass {
+    Transient,
+    ContextOverflow,
+    Fatal,
+}
+
+fn classify_provider_error(error: &ProviderError) -> ProviderFailureClass {
+    let lower = error.to_string().to_ascii_lowercase();
+    if [
+        "context_length",
+        "maximum context",
+        "too many tokens",
+        "token limit",
+        "context window",
+        "exceeds the limit",
+        "reduce the length",
+        "payload too large",
+        "413",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        return ProviderFailureClass::ContextOverflow;
+    }
+
+    if [
+        "429",
+        "502",
+        "503",
+        "504",
+        "529",
+        "rate limit",
+        "too many requests",
+        "timeout",
+        "timed out",
+        "connection",
+        "reset",
+        "overloaded",
+        "temporarily unavailable",
+        "broken pipe",
+        "unexpected eof",
+        "try again",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        return ProviderFailureClass::Transient;
+    }
+
+    ProviderFailureClass::Fatal
+}
+
+fn compute_backoff(config: &RetryConfig, attempt: u32, message: &str) -> Duration {
+    if let Some(retry_after) = parse_retry_after(message) {
+        return retry_after.min(Duration::from_secs(30));
+    }
+    let factor = 1u32.checked_shl(attempt.min(10)).unwrap_or(u32::MAX);
+    let base = config
+        .initial_backoff
+        .saturating_mul(factor)
+        .min(config.max_backoff);
+    // Deterministic sub-25% jitter based on current subsecond nanos to avoid thundering herd.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let jitter_ms = (nanos % 200) as u64;
+    base.saturating_add(Duration::from_millis(jitter_ms))
+        .min(config.max_backoff)
+}
+
+fn parse_retry_after(message: &str) -> Option<Duration> {
+    let lower = message.to_ascii_lowercase();
+    for marker in ["retry-after:", "retry after ", "try again in "] {
+        if let Some(idx) = lower.find(marker) {
+            let rest = lower[idx + marker.len()..].trim_start();
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(secs) = digits.parse::<u64>()
+                && secs > 0
+            {
+                return Some(Duration::from_secs(secs));
+            }
+        }
+    }
+    None
+}
+
+/// Deterministic JetBrains-style observation masking: keeps the most recent
+/// `keep_recent` tool outputs verbatim and replaces older ones with a compact
+/// marker so the conversation structure and tool_call/tool_result pairing stay valid.
+fn mask_old_observations_in_place(messages: &mut [ChatMessage], keep_recent: usize) -> usize {
+    let mut tool_positions: Vec<(usize, usize)> = Vec::new();
+    for (msg_idx, msg) in messages.iter().enumerate() {
+        for (block_idx, block) in msg.content.iter().enumerate() {
+            if matches!(block, ContentBlock::ToolResult { .. }) {
+                tool_positions.push((msg_idx, block_idx));
+            }
+        }
+    }
+    let protect = keep_recent.min(tool_positions.len());
+    let mask_count = tool_positions.len().saturating_sub(protect);
+    let mut masked = 0usize;
+
+    for &(msg_idx, block_idx) in &tool_positions[..mask_count] {
+        if let Some(ContentBlock::ToolResult { result }) =
+            messages[msg_idx].content.get_mut(block_idx)
+        {
+            let chars = result.text().chars().count();
+            if chars > 160 {
+                let status = if result.is_error { "erro" } else { "ok" };
+                result.content = vec![ContentBlock::text(format!(
+                    "[Observação anterior omitida para economizar contexto (call_id: {}, ~{} chars, status: {}). Releia o arquivo/busca se necessário.]",
+                    result.call_id, chars, status
+                ))];
+                masked += 1;
+            }
+        }
+    }
+    masked
 }

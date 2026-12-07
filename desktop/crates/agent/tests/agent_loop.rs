@@ -456,3 +456,147 @@ async fn assistant_message_keeps_the_tool_call() {
         Some(Some(ContentBlock::Text { .. }))
     ));
 }
+
+struct FlakyProvider {
+    attempts: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl novidia_agent::ChatProvider for FlakyProvider {
+    fn id(&self) -> &str {
+        "flaky"
+    }
+
+    async fn stream(
+        &self,
+        _request: novidia_agent::ChatRequest,
+    ) -> Result<
+        futures::stream::BoxStream<'static, Result<ProviderEvent, novidia_agent::ProviderError>>,
+        novidia_agent::ProviderError,
+    > {
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt == 0 {
+            return Err(novidia_agent::ProviderError::Request(
+                "HTTP 429 rate limit exceeded".to_owned(),
+            ));
+        }
+        Ok(futures::stream::iter(vec![Ok(ProviderEvent::TextDelta {
+            text: "recuperado após retry".to_owned(),
+        })])
+        .pipe(Box::pin))
+    }
+}
+
+trait PipeExt: Sized {
+    fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T {
+        f(self)
+    }
+}
+impl<S> PipeExt for S {}
+
+#[tokio::test]
+async fn transient_provider_error_retries_and_succeeds() {
+    let session = MemorySession::new();
+    session
+        .append(ChatMessage::user("teste"))
+        .await
+        .expect("append");
+
+    let provider = Arc::new(FlakyProvider {
+        attempts: AtomicUsize::new(0),
+    });
+    let loop_instance = AgentLoop::new(
+        Arc::new(session),
+        provider.clone(),
+        novidia_agent::ToolRegistry::new(),
+        ApprovalPolicy::Auto,
+    )
+    .with_config(AgentLoopConfig {
+        retry: novidia_agent::RetryConfig {
+            initial_backoff: Duration::from_millis(1),
+            max_backoff: Duration::from_millis(5),
+            ..Default::default()
+        },
+        ..AgentLoopConfig::default()
+    });
+
+    let outcome = loop_instance.run().await.expect("recovers");
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(
+        outcome.final_message.expect("msg").text(),
+        "recuperado após retry"
+    );
+    assert_eq!(provider.attempts.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn repairs_fenced_json_and_trailing_comma_in_tool_arguments() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new(
+                "call-1",
+                "echo",
+                json!("```json\n{\"text\": \"reparado\",}\n```"),
+            ),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "ok".to_owned(),
+        }],
+    ]));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(echo_tool(Arc::clone(&counter)))
+        .expect("register");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::Auto,
+    );
+    let outcome = loop_instance.run().await.expect("run");
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(counter.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn unknown_tool_suggests_closest_registered_name() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-1", "read", json!({})),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "corrigido".to_owned(),
+        }],
+    ]));
+
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(Arc::new(FunctionTool::new(
+            "read_file",
+            "Lê arquivo",
+            json!({ "type": "object" }),
+            false,
+            |_args, _ctx| async { Ok(ToolOutput::text("ok")) },
+        )))
+        .expect("register");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::Auto,
+    );
+    let outcome = loop_instance.run().await.expect("run");
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    let tool_msg = session
+        .messages()
+        .into_iter()
+        .find(|m| m.role == Role::Tool)
+        .expect("tool msg");
+    assert!(tool_msg.text().contains("read_file"));
+}

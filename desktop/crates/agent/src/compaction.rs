@@ -145,11 +145,28 @@ impl Compactor {
         &self.config
     }
 
-    /// Approximate token count of a message list (4 characters per token).
+    /// Approximate token count of a message list (4 characters per token),
+    /// accounting for text, tool calls, tool results, and per-message framing overhead.
     pub fn estimate_tokens(messages: &[ChatMessage]) -> usize {
         let characters: usize = messages
             .iter()
-            .map(|message| message.text().chars().count())
+            .map(|message| {
+                let mut len = 16usize; // per-message role/framing overhead
+                for block in &message.content {
+                    match block {
+                        crate::types::ContentBlock::Text { text } => len += text.chars().count(),
+                        crate::types::ContentBlock::ToolResult { result } => {
+                            len += result.call_id.chars().count() + result.text().chars().count();
+                        }
+                        crate::types::ContentBlock::ToolCall { call } => {
+                            len += call.id.chars().count()
+                                + call.name.chars().count()
+                                + call.arguments.to_string().chars().count();
+                        }
+                    }
+                }
+                len
+            })
             .sum();
         characters.div_ceil(4)
     }
@@ -184,7 +201,12 @@ impl Compactor {
         provider: Option<&Arc<dyn ChatProvider>>,
     ) -> Result<CompactionOutcome, CompactionError> {
         let keep = self.config.keep_recent_messages.min(history.len());
-        let split = history.len() - keep;
+        let mut split = history.len() - keep;
+        // Never split inside a ToolCall -> ToolResult group: if `history[split]`
+        // is a Tool message, walk backward to include its owning Assistant message.
+        while split > 0 && history[split].role == Role::Tool {
+            split -= 1;
+        }
         if split == 0 {
             return Err(CompactionError::NothingToCompact);
         }

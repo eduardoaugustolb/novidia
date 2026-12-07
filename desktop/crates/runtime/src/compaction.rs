@@ -40,8 +40,12 @@ use novidia_session::{CreateSessionOptions, SessionStore};
 use novidia_team::context::HeuristicTokenCounter;
 use thiserror::Error;
 
-/// Orçamento de tokens do contexto, igual ao padrão do `novidia-agent`.
-pub const DEFAULT_MAX_CONTEXT_TOKENS: usize = 8_000;
+/// Orçamento padrão de tokens do contexto antes de acionar compactação.
+pub const DEFAULT_MAX_CONTEXT_TOKENS: usize = 32_000;
+
+/// Quantidade padrão de resultados de ferramenta recentes preservados na íntegra
+/// durante o mascaramento determinístico de observações (The Complexity Trap).
+pub const DEFAULT_KEEP_RECENT_OBSERVATIONS: usize = 4;
 
 /// Evento publicado quando resultados de ferramenta são podados.
 pub const PRUNED_EVENT: &str = "context.pruned";
@@ -406,13 +410,28 @@ impl ContextCompactionSink {
         self.max_context_tokens
     }
 
-    /// Estima o tamanho do histórico em tokens.
+    /// Estima o tamanho do histórico em tokens (incluindo tool calls e framing).
     #[must_use]
     pub fn estimate_tokens(history: &[ChatMessage]) -> usize {
         let counter = HeuristicTokenCounter;
         history
             .iter()
-            .map(|message| counter.count(&message.text()))
+            .map(|message| {
+                let mut tokens = 4usize; // framing por mensagem
+                for block in &message.content {
+                    match block {
+                        ContentBlock::Text { text } => tokens += counter.count(text),
+                        ContentBlock::ToolResult { result } => {
+                            tokens += counter.count(&result.text());
+                        }
+                        ContentBlock::ToolCall { call } => {
+                            tokens += counter.count(&call.name)
+                                + counter.count(&call.arguments.to_string());
+                        }
+                    }
+                }
+                tokens
+            })
             .sum()
     }
 
@@ -468,25 +487,40 @@ impl ContextCompactionSink {
 impl SessionSink for ContextCompactionSink {
     async fn history(&self) -> Result<Vec<ChatMessage>, SessionError> {
         let stored = self.inner.history().await?;
-        let history = if self.over_budget(&stored) {
+        let (mut working, mut report) = prune_history(&stored, &self.pruner);
+
+        // Estágio 1 (Observation Masking — JetBrains "The Complexity Trap"):
+        // Se ainda estiver acima do orçamento, mascara observações antigas mantendo
+        // as `DEFAULT_KEEP_RECENT_OBSERVATIONS` mais recentes intactas antes de
+        // recorrer à sumarização por LLM.
+        if self.over_budget(&working) {
+            mask_older_tool_results(&mut working, DEFAULT_KEEP_RECENT_OBSERVATIONS);
+        }
+
+        // Estágio 2 (LLM Compaction): só resume se mesmo após poda + mascaramento
+        // o histórico ainda ultrapassar o orçamento.
+        let history = if self.over_budget(&working) {
             match self.service.compact_and_persist(&stored).await {
-                Ok(result) => result.messages,
+                Ok(result) => {
+                    let (pruned_after, report_after) = prune_history(&result.messages, &self.pruner);
+                    report = report_after;
+                    pruned_after
+                }
                 Err(error) => {
                     tracing::warn!(
                         session = %self.service.session_id(),
                         %error,
                         "não foi possível compactar o histórico automaticamente"
                     );
-                    stored
+                    working
                 }
             }
         } else {
-            stored
+            working
         };
 
-        let (pruned, report) = prune_history(&history, &self.pruner);
         self.publish_pruned(&report).await;
-        Ok(pruned)
+        Ok(history)
     }
 
     async fn append(&self, message: ChatMessage) -> Result<(), SessionError> {
@@ -615,4 +649,37 @@ pub fn command_context(call_id: impl Into<String>) -> ToolContext {
 #[must_use]
 pub fn default_pruner() -> ToolResultPruner {
     ToolResultPruner::new(ToolResultPruneConfig::default()).unwrap_or_default()
+}
+
+/// Mascara resultados de ferramenta antigos no histórico em memória, preservando
+/// os `keep_recent` mais recentes na íntegra.
+pub fn mask_older_tool_results(messages: &mut [ChatMessage], keep_recent: usize) -> usize {
+    let mut positions: Vec<(usize, usize)> = Vec::new();
+    for (msg_idx, msg) in messages.iter().enumerate() {
+        for (block_idx, block) in msg.content.iter().enumerate() {
+            if matches!(block, ContentBlock::ToolResult { .. }) {
+                positions.push((msg_idx, block_idx));
+            }
+        }
+    }
+    let protected = keep_recent.min(positions.len());
+    let mask_end = positions.len().saturating_sub(protected);
+    let mut masked = 0usize;
+
+    for &(msg_idx, block_idx) in &positions[..mask_end] {
+        if let Some(ContentBlock::ToolResult { result }) =
+            messages[msg_idx].content.get_mut(block_idx)
+        {
+            let chars = result.text().chars().count();
+            if chars > 200 {
+                let status = if result.is_error { "erro" } else { "ok" };
+                result.content = vec![ContentBlock::text(format!(
+                    "[Observação anterior omitida para economizar contexto (call_id: {}, ~{} chars, status: {}). Use read_file/search se precisar reler.]",
+                    result.call_id, chars, status
+                ))];
+                masked += 1;
+            }
+        }
+    }
+    masked
 }

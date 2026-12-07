@@ -17,7 +17,7 @@ pub mod session;
 pub mod tool;
 pub mod types;
 
-pub use agent_loop::{AgentError, AgentLoop, AgentLoopConfig, RunOutcome};
+pub use agent_loop::{AgentError, AgentLoop, AgentLoopConfig, RetryConfig, RunOutcome};
 pub use approval::{ApprovalError, ApprovalPolicy, ApprovalResolver, DEFAULT_APPROVAL_TIMEOUT};
 pub use cancel::CancellationToken;
 pub use compaction::{
@@ -28,7 +28,10 @@ pub use plugin::{
 };
 pub use provider::{ChatProvider, ChatRequest, ProviderError, ProviderEvent, ToolSchema, Usage};
 pub use registry::{FunctionTool, Registration, ToolRegistry, ToolRegistryError};
-pub use schema::{ArgumentError, SchemaViolation, parse_tool_arguments, validate_tool_arguments};
+pub use schema::{
+    ArgumentError, SchemaViolation, compact_schema_hint, parse_tool_arguments, repair_json_string,
+    suggest_tool_name, validate_tool_arguments,
+};
 pub use session::{MemorySession, SessionError, SessionSink};
 pub use tool::{Tool, ToolContext, ToolError, ToolMetadata, ToolOutput};
 pub use types::{
