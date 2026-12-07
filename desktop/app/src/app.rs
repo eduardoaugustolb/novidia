@@ -1,21 +1,22 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{Context, FocusHandle, KeyDownEvent, SharedString, Timer, Window, div, px};
+use gpui::{Context, FocusHandle, KeyDownEvent, Timer, Window, div};
 
 use crate::api::{
     AccountAction, Approval, Benchmarks, Client, Deliverable, HarnessTool, LogEntry, McpServer,
     ModelInfo, Orchestrator, PlannerState, QuestionSet, Resources, Schedule, Skill, State,
     Telemetry, discover_origin,
 };
-use crate::host::{HostApproval, HostClient, HostEvent, HostMessage, HostSession, discover_host};
+use crate::host::{
+    HostApproval, HostClient, HostEvent, HostMessage, HostSession, WorkspaceEntry, WorkspaceFile,
+    WorkspaceMatch, discover_host,
+};
 use crate::terminal::{TerminalCommand, TerminalHandle};
-use crate::theme::{color, solid};
-use crate::ui::layout::{LayoutState, RightbarMode};
-use crate::ui::views;
-use crate::ui::widgets::button;
+use crate::ui::layout::LayoutState;
 
 /// Coluna arrastada em um gesto de resize.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,8 +30,19 @@ pub enum DragKind {
 pub struct DragState {
     /// Coluna arrastada.
     pub kind: DragKind,
-    /// Última posição horizontal conhecida do ponteiro.
-    pub last_x: gpui::Pixels,
+    /// Posição horizontal do ponteiro no início do arrasto.
+    pub start_x: gpui::Pixels,
+    /// Largura da coluna no início do arrasto.
+    pub start_width: f32,
+}
+
+/// Calcula a largura alvo a partir do ponto inicial do arrasto, evitando drift após clamp.
+pub fn drag_target_width(drag: DragState, current_x: gpui::Pixels) -> f32 {
+    let dx = f32::from(current_x - drag.start_x);
+    match drag.kind {
+        DragKind::Sidebar => drag.start_width + dx,
+        DragKind::Rightbar => drag.start_width - dx,
+    }
 }
 
 /// Abas do dock do painel direito, na ordem do registro do harness.
@@ -65,46 +77,26 @@ impl RightbarTab {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
-    /// Conversa da sessão ativa (slot `main` reservado, sem linha na sidebar).
+    /// Conversa da sessão ativa (padrão; slot `main` reservado).
     Conversation,
-    /// Navegador de sessões do workspace (região `sidebar.workspaces`).
-    Sessions,
-    /// Terminal local (aba do painel direito).
-    Terminal,
-    Overview,
-    Telemetry,
-    Resources,
-    Tools,
-    Profiles,
-    Models,
-    Logs,
-    Config,
-    Orchestrator,
-    Benchmarks,
-    Harness,
-    Plan,
-    Approvals,
-    Schedule,
-    Deliverables,
+    /// Painel consolidado do proxy NVIDIA (atividade, telemetria, modelos…).
+    Proxy,
+    /// Tarefas agendadas pelo harness.
+    Automation,
+    /// Gerenciador de plugins do harness.
+    Plugins,
+    /// Preferências do app (tema, modelos, proxy).
+    Settings,
 }
 
 impl Section {
-    /// Painéis globais listados na sidebar, na ordem do slot `main`.
-    pub const ALL: [Section; 14] = [
-        Section::Overview,
-        Section::Telemetry,
-        Section::Resources,
-        Section::Tools,
-        Section::Profiles,
-        Section::Models,
-        Section::Logs,
-        Section::Config,
-        Section::Orchestrator,
-        Section::Benchmarks,
-        Section::Harness,
-        Section::Plan,
-        Section::Approvals,
-        Section::Schedule,
+    /// Painéis listados na sidebar, na ordem do slot `main`.
+    pub const ALL: [Section; 5] = [
+        Section::Conversation,
+        Section::Proxy,
+        Section::Automation,
+        Section::Plugins,
+        Section::Settings,
     ];
 
     /// Painéis globais que substituem a conversa no centro.
@@ -112,51 +104,28 @@ impl Section {
         self != Section::Conversation
     }
 
+    /// Seção exibida no boot (a conversa, como no dsh).
+    pub fn default_section() -> Self {
+        Section::Conversation
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Section::Conversation => "Conversa",
-            Section::Sessions => "Sessões",
-            Section::Terminal => "Terminal",
-            Section::Overview => "Atividade",
-            Section::Telemetry => "Telemetria",
-            Section::Resources => "Recursos",
-            Section::Tools => "Ferramentas",
-            Section::Profiles => "Perfis",
-            Section::Models => "Modelos",
-            Section::Logs => "Logs",
-            Section::Config => "Configurações",
-            Section::Orchestrator => "Orquestrador",
-            Section::Benchmarks => "Benchmarks",
-            Section::Harness => "Harness",
-            Section::Plan => "Plano",
-            Section::Approvals => "Aprovações",
-            Section::Schedule => "Agenda",
-            Section::Deliverables => "Entregáveis",
+            Section::Proxy => "Proxy",
+            Section::Automation => "Automação",
+            Section::Plugins => "Plugins",
+            Section::Settings => "Configurações",
         }
     }
 
     pub fn note(self) -> &'static str {
         match self {
             Section::Conversation => "Conversa da sessão ativa com o agente.",
-            Section::Sessions => "Sessões do harness local, em execução.",
-            Section::Terminal => "Shell local com PTY, integrado ao workspace.",
-            Section::Overview => "Uso, conexões e rodízio do proxy NVIDIA.",
-            Section::Telemetry => "Tokens, categorias e tempos de execução por modelo.",
-            Section::Resources => "Uso detalhado de CPU e RAM do proxy e da máquina.",
-            Section::Tools => "Índices de uso de tools, MCPs e skills.",
-            Section::Profiles => "Perfis locais, sessões e validação.",
-            Section::Models => "Catálogo, janela de contexto e uso por modelo.",
-            Section::Logs => "Operações recentes do proxy.",
-            Section::Config => "Navegador em uso, prioridade, fila e limites de geração.",
-            Section::Orchestrator => {
-                "Roteamento automático por acertividade, velocidade e failover."
-            }
-            Section::Benchmarks => "Tempos por fase: fila, preparo, submit, upstream e streaming.",
-            Section::Harness => "Skills, servidores MCP e catálogo de tools do harness.",
-            Section::Plan => "Objetivos, plano e tarefas do planner do harness.",
-            Section::Approvals => "Tools aguardando aprovação e perguntas do agente.",
-            Section::Schedule => "Tarefas agendadas pelo harness e suas próximas execuções.",
-            Section::Deliverables => "Arquivos entregues ao usuário pelo harness.",
+            Section::Proxy => "Atividade, telemetria, recursos e modelos do proxy NVIDIA.",
+            Section::Automation => "Tarefas agendadas pelo harness e suas próximas execuções.",
+            Section::Plugins => "Plugins e extensões registrados no harness.",
+            Section::Settings => "Tema, modelos e conexão com o proxy.",
         }
     }
 }
@@ -168,6 +137,21 @@ pub struct DraftAnswer {
     pub selected: Vec<String>,
     /// Texto livre digitado pelo usuário.
     pub custom: String,
+}
+
+/// Telemetria resumida de um turno concluído do agente.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnStats {
+    pub duration_ms: u64,
+    pub ttft_ms: Option<u64>,
+    pub output_tokens: usize,
+    pub tool_calls: usize,
+    pub model: String,
+}
+
+/// Estimativa rápida de tokens (~4 caracteres por token).
+pub fn estimate_tokens(text: &str) -> usize {
+    text.chars().count().div_ceil(4)
 }
 
 /// Rascunho de respostas de um conjunto de perguntas.
@@ -249,6 +233,10 @@ pub struct Playground {
     pub pending_approval: Option<HostApproval>,
     /// Texto recebido ao vivo pelo stream SSE da sessão ativa.
     pub live_text: String,
+    /// Eventos de tool call recebidos pelo stream SSE da sessão ativa
+    /// (qualquer `HostEvent` cujo tipo contém "tool"), na ordem de chegada.
+    /// Renderizados como cartões colapsáveis na timeline da conversa.
+    pub tool_events: Vec<HostEvent>,
     /// Sessão cujo stream SSE está aberto.
     pub stream_session: Option<String>,
     /// Fila de eventos recebidos pela thread do stream SSE.
@@ -278,6 +266,52 @@ pub struct Playground {
     pub drag: Option<DragState>,
     /// Handle de foco da busca de sessões.
     pub sidebar_search_focus: FocusHandle,
+    /// Identificador incremental do toast ativo para auto-dismiss seguro.
+    pub toast_id: u64,
+    /// Indica se o popover de seleção de modelo do compositor está aberto.
+    pub model_picker_open: bool,
+    /// Indica se o diálogo de referência rápida de atalhos está aberto.
+    pub shortcuts_open: bool,
+    /// Texto de busca no diálogo de atalhos.
+    pub shortcuts_search: String,
+    /// Handle de foco da busca no diálogo de atalhos.
+    pub shortcuts_search_focus: FocusHandle,
+    /// Entradas da raiz do workspace carregadas do host.
+    pub workspace_files: Vec<WorkspaceEntry>,
+    /// Indica se a listagem inicial do workspace já foi carregada.
+    pub workspace_files_loaded: bool,
+    /// Erro da última tentativa de listar o workspace.
+    pub workspace_files_error: Option<String>,
+    /// Diretórios expandidos na árvore de arquivos da rightbar.
+    pub workspace_expanded_dirs: HashSet<String>,
+    /// Filhos carregados por diretório expandido.
+    pub workspace_dir_children: HashMap<String, Vec<WorkspaceEntry>>,
+    /// Prévia do arquivo aberto no navegador de arquivos.
+    pub workspace_preview: Option<WorkspaceFile>,
+    /// Erro ao abrir um arquivo na prévia.
+    pub workspace_preview_error: Option<String>,
+    /// Texto de busca/filtro na aba Arquivos.
+    pub workspace_search: String,
+    /// Handle de foco da busca na aba Arquivos.
+    pub workspace_search_focus: FocusHandle,
+    /// Resultados de busca textual no workspace (`GET /workspace/search`).
+    pub workspace_search_results: Option<Vec<WorkspaceMatch>>,
+    /// Timestamp do último Escape durante geração para confirmar interrupção.
+    pub last_escape_at: Option<Instant>,
+    /// Sinaliza cancelamento para a thread SSE da sessão anterior.
+    pub stream_stop: Arc<AtomicBool>,
+    /// Início do turno atual em execução.
+    pub turn_started_at: Option<Instant>,
+    /// Instante do primeiro token recebido no turno atual.
+    pub turn_first_token_at: Option<Instant>,
+    /// Quantidade de chamadas de ferramentas acumuladas no turno atual.
+    pub turn_tool_count: usize,
+    /// Telemetria registrada por índice da mensagem do assistente na sessão atual.
+    pub turn_stats: HashMap<usize, TurnStats>,
+    /// Telemetria do último turno concluído na sessão atual.
+    pub last_turn_stats: Option<TurnStats>,
+    /// Popover detalhado de janela de contexto aberto no compositor.
+    pub context_popover_open: bool,
 }
 
 impl Playground {
@@ -286,7 +320,7 @@ impl Playground {
         let mut playground = Self {
             client: Client::new(origin.clone()),
             origin,
-            section: Section::Overview,
+            section: Section::Conversation,
             state: None,
             telemetry: None,
             resources: None,
@@ -328,6 +362,7 @@ impl Playground {
             active_session: None,
             pending_approval: None,
             live_text: String::new(),
+            tool_events: Vec::new(),
             stream_session: None,
             events: Arc::new(Mutex::new(Vec::new())),
             terminal: None,
@@ -338,12 +373,39 @@ impl Playground {
             focus: cx.focus_handle(),
             sending: false,
             selected_model: None,
-            layout: LayoutState::default(),
+            layout: LayoutState::load().unwrap_or_default(),
             drag: None,
             rightbar_tab: RightbarTab::Files,
             sidebar_search: String::new(),
             sidebar_search_focus: cx.focus_handle(),
+            toast_id: 0,
+            model_picker_open: false,
+            shortcuts_open: false,
+            shortcuts_search: String::new(),
+            shortcuts_search_focus: cx.focus_handle(),
+            workspace_files: Vec::new(),
+            workspace_files_loaded: false,
+            workspace_files_error: None,
+            workspace_expanded_dirs: HashSet::new(),
+            workspace_dir_children: HashMap::new(),
+            workspace_preview: None,
+            workspace_preview_error: None,
+            workspace_search: String::new(),
+            workspace_search_focus: cx.focus_handle(),
+            workspace_search_results: None,
+            last_escape_at: None,
+            stream_stop: Arc::new(AtomicBool::new(false)),
+            turn_started_at: None,
+            turn_first_token_at: None,
+            turn_tool_count: 0,
+            turn_stats: HashMap::new(),
+            last_turn_stats: None,
+            context_popover_open: false,
         };
+        // Restaura o tema persistido junto do layout antes do primeiro frame.
+        crate::theme::set_mode(crate::theme::ThemeMode::from_index(
+            playground.layout.theme_mode,
+        ));
         playground.start_polling(cx);
         playground
     }
@@ -389,26 +451,34 @@ impl Playground {
                 }
                 .await;
                 let wants_resources = this
-                    .read_with(cx, |app: &Playground, _| app.section == Section::Resources)
+                    .read_with(cx, |app: &Playground, _| app.section == Section::Proxy)
                     .unwrap_or(false);
                 let wants_harness = this
-                    .read_with(cx, |app: &Playground, _| app.section == Section::Harness)
+                    .read_with(cx, |app: &Playground, _| {
+                        app.section == Section::Proxy || app.section == Section::Plugins
+                    })
                     .unwrap_or(false);
                 let wants_plan = this
-                    .read_with(cx, |app: &Playground, _| app.section == Section::Plan)
+                    .read_with(cx, |app: &Playground, _| {
+                        app.layout.rightbar_shown && app.rightbar_tab == RightbarTab::Plan
+                    })
                     .unwrap_or(false);
-                let wants_sessions = this
-                    .read_with(cx, |app: &Playground, _| app.section == Section::Sessions)
-                    .unwrap_or(false);
+                // As sessões alimentam a sidebar e a conversa, que é a tela
+                // padrão: o host é consultado em todos os ciclos.
+                let wants_sessions = true;
                 let wants_approvals = this
-                    .read_with(cx, |app: &Playground, _| app.section == Section::Approvals)
+                    .read_with(cx, |app: &Playground, _| {
+                        app.section == Section::Conversation
+                            || (app.layout.rightbar_shown
+                                && app.rightbar_tab == RightbarTab::Approvals)
+                    })
                     .unwrap_or(false);
                 let wants_schedules = this
-                    .read_with(cx, |app: &Playground, _| app.section == Section::Schedule)
+                    .read_with(cx, |app: &Playground, _| app.section == Section::Automation)
                     .unwrap_or(false);
                 let wants_deliverables = this
                     .read_with(cx, |app: &Playground, _| {
-                        app.section == Section::Deliverables
+                        app.layout.rightbar_shown && app.rightbar_tab == RightbarTab::Deliverables
                     })
                     .unwrap_or(false);
                 let host = if wants_sessions {
@@ -621,14 +691,56 @@ impl Playground {
                     }
                     if let Some((sessions, conversation)) = host {
                         app.host_online = sessions.is_ok();
+                        if app.host_online && !app.workspace_files_loaded {
+                            app.load_workspace_dir(None, cx);
+                        }
                         if let Ok(sessions) = sessions {
                             app.sessions = sessions;
                         }
                         if let Some((messages, approval)) = conversation {
-                            if let Some(messages) = messages {
-                                app.messages = messages;
-                            }
                             app.pending_approval = approval;
+                            if let Some(messages) = messages {
+                                if !app.sending {
+                                    app.messages = messages;
+                                } else if app.live_text.is_empty()
+                                    && app
+                                        .turn_started_at
+                                        .is_some_and(|t| t.elapsed() > Duration::from_secs(4))
+                                {
+                                    let session_idle = app
+                                        .active_session
+                                        .as_deref()
+                                        .and_then(|id| app.sessions.iter().find(|s| s.id == id))
+                                        .is_some_and(|s| {
+                                            s.status == "idle" || s.status == "failed"
+                                        });
+                                    let has_new_assistant = messages.len() > app.messages.len()
+                                        && messages.last().is_some_and(|m| m.role == "assistant");
+                                    if session_idle && has_new_assistant {
+                                        let duration_ms = app
+                                            .turn_started_at
+                                            .map(|t| t.elapsed().as_millis() as u64)
+                                            .unwrap_or(0);
+                                        let output_tokens = messages
+                                            .last()
+                                            .map(|m| estimate_tokens(&m.text))
+                                            .unwrap_or(0);
+                                        let stats = TurnStats {
+                                            duration_ms,
+                                            ttft_ms: None,
+                                            output_tokens,
+                                            tool_calls: app.turn_tool_count,
+                                            model: app.active_model_label(),
+                                        };
+                                        app.last_turn_stats = Some(stats.clone());
+                                        app.turn_stats.insert(messages.len() - 1, stats);
+                                        app.messages = messages;
+                                        app.sending = false;
+                                        app.turn_started_at = None;
+                                        app.tool_events.clear();
+                                    }
+                                }
+                            }
                         }
                     }
                     app.refresh_terminal(cx);
@@ -639,6 +751,31 @@ impl Playground {
             }
         })
         .detach();
+    }
+
+    /// Exibe uma notificação temporária (toast) e agenda o fechamento automático.
+    pub fn notify_toast(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.toast_id = self.toast_id.wrapping_add(1);
+        let current_id = self.toast_id;
+        self.message = Some(message.into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            Timer::after(Duration::from_secs(4)).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.toast_id == current_id {
+                    app.message = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Fecha imediatamente o toast ativo.
+    pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
+        if self.message.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Executa uma ação remota sem travar a interface.
@@ -655,11 +792,11 @@ impl Playground {
                 .await;
             let _ = this.update(cx, |app, cx| {
                 app.busy = false;
-                app.message = Some(match result {
+                let msg = match result {
                     Ok(message) => message,
                     Err(error) => format!("Falhou: {}", error),
-                });
-                cx.notify();
+                };
+                app.notify_toast(msg, cx);
             });
         })
         .detach();
@@ -726,37 +863,6 @@ impl Playground {
         });
     }
 
-    /// Processa uma tecla no compositor de conversa.
-    pub fn on_composer_key(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "enter" | "return" => {
-                self.send_draft(cx);
-                return;
-            }
-            "backspace" => {
-                self.draft.pop();
-                cx.notify();
-                return;
-            }
-            "space" if event.keystroke.modifiers.control => {
-                self.draft.clear();
-                cx.notify();
-                return;
-            }
-            _ => {}
-        }
-
-        if let Some(character) = crate::ui::composer::key_to_char(event) {
-            self.draft.push(character);
-            cx.notify();
-        }
-    }
-
     /// Escolhe o modelo usado pelas próximas mensagens.
     pub fn select_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
         self.selected_model = model;
@@ -796,12 +902,12 @@ impl Playground {
                 .spawn(async move { client.approve(&id, approved) })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                app.message = Some(match result {
+                let msg = match result {
                     Ok(_) if approved => "Tool aprovada.".to_string(),
                     Ok(_) => "Tool recusada.".to_string(),
                     Err(error) => format!("Falha na aprovação: {}", error),
-                });
-                cx.notify();
+                };
+                app.notify_toast(msg, cx);
             });
         })
         .detach();
@@ -907,8 +1013,7 @@ impl Playground {
                     .unwrap_or_default()
                     .is_empty()
         }) {
-            self.message = Some("Selecione uma opção ou escreva uma resposta livre.".to_string());
-            cx.notify();
+            self.notify_toast("Selecione uma opção ou escreva uma resposta livre.", cx);
             return;
         }
 
@@ -921,21 +1026,86 @@ impl Playground {
                 .spawn(async move { client.answer_question(&request_id, &answers) })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                app.message = Some(match result {
+                let msg = match result {
                     Ok(_) => {
                         app.question_drafts.remove(&set_id);
                         "Resposta enviada ao agente.".to_string()
                     }
                     Err(error) => format!("Falha ao responder: {}", error),
-                });
-                cx.notify();
+                };
+                app.notify_toast(msg, cx);
             });
         })
         .detach();
     }
 
-    /// Cria uma sessão nova no host local.
+    /// Modelo ativo em texto curto (seleção manual, modelo da sessão ou Automático).
+    pub fn active_model_label(&self) -> String {
+        let session_model = self
+            .active_session
+            .as_deref()
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
+            .map(|s| s.model.as_str());
+        self.selected_model
+            .as_deref()
+            .or(session_model)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.rsplit('/').next().unwrap_or(v).to_string())
+            .unwrap_or_else(|| "Automático".to_string())
+    }
+
+    /// Limite da janela de contexto do modelo ativo (fallback: 128k tokens).
+    pub fn active_context_limit(&self) -> usize {
+        let session_model = self
+            .active_session
+            .as_deref()
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
+            .map(|s| s.model.as_str());
+        let target = self
+            .selected_model
+            .as_deref()
+            .or(session_model)
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+
+        if let Some(target) = target
+            && let Some(found) = self
+                .models
+                .iter()
+                .find(|m| m.id == target || m.id.ends_with(target))
+            && let Some(ctx) = found.context_length
+            && ctx > 0
+        {
+            return ctx as usize;
+        }
+        128_000
+    }
+
+    /// Tokens estimados ocupados na janela de contexto atual (mensagens + streaming + rascunho).
+    pub fn estimated_context_tokens(&self) -> usize {
+        let history_tokens: usize = self
+            .messages
+            .iter()
+            .map(|m| estimate_tokens(&m.text) + 16)
+            .sum();
+        let live_tokens = estimate_tokens(&self.live_text);
+        let draft_tokens = estimate_tokens(&self.draft);
+        history_tokens + live_tokens + draft_tokens
+    }
+
+    /// Tempo decorrido do turno atual em milissegundos, quando em execução.
+    pub fn elapsed_turn_ms(&self) -> Option<u64> {
+        self.turn_started_at
+            .map(|started| started.elapsed().as_millis() as u64)
+    }
+
+    /// Cria uma sessão nova no host local e abre sua conversa.
     pub fn create_session(&mut self, cx: &mut Context<Self>) {
+        self.section = Section::Conversation;
+        self.layout.narrow_expanded = false;
+        self.model_picker_open = false;
+        self.context_popover_open = false;
         let client = self.host.clone();
         let model = self.selected_model.clone();
         cx.spawn(async move |this, cx| {
@@ -943,19 +1113,117 @@ impl Playground {
                 .background_executor()
                 .spawn(async move { client.create_session(Some("Nova sessão"), model.as_deref()) })
                 .await;
-            let _ = this.update(cx, |app, cx| {
-                match result {
-                    Ok(session) => {
-                        app.active_session = Some(session.id.clone());
-                        app.sessions.push(session);
-                        app.message = Some("Sessão criada.".to_string());
+            let _ = this.update(cx, |app, cx| match result {
+                Ok(session) => {
+                    let id = session.id.clone();
+                    app.active_session = Some(id.clone());
+                    app.messages.clear();
+                    app.pending_approval = None;
+                    app.live_text.clear();
+                    app.tool_events.clear();
+                    app.turn_started_at = None;
+                    app.turn_first_token_at = None;
+                    app.turn_tool_count = 0;
+                    app.turn_stats.clear();
+                    app.last_turn_stats = None;
+                    if !app.sessions.iter().any(|existing| existing.id == id) {
+                        app.sessions.insert(0, session);
                     }
-                    Err(error) => {
-                        app.message = Some(format!("Falha ao criar a sessão: {}", error));
-                    }
+                    app.open_stream(id, cx);
+                    app.notify_toast("Nova sessão criada.", cx);
                 }
+                Err(error) => {
+                    app.notify_toast(format!("Falha ao criar a sessão: {}", error), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Cria uma sessão nova (se necessário) e envia uma mensagem nela.
+    pub fn create_session_and_send(&mut self, text: String, cx: &mut Context<Self>) {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() || self.sending {
+            return;
+        }
+        self.section = Section::Conversation;
+        self.layout.narrow_expanded = false;
+        self.model_picker_open = false;
+        self.context_popover_open = false;
+        self.sending = true;
+        self.turn_started_at = Some(Instant::now());
+        self.turn_first_token_at = None;
+        self.turn_tool_count = 0;
+        self.draft.clear();
+        self.live_text.clear();
+        self.tool_events.clear();
+        self.messages.clear();
+        self.messages.push(HostMessage {
+            role: "user".to_string(),
+            text: trimmed.clone(),
+        });
+        crate::ui::conversation::scroll_to_bottom();
+        cx.notify();
+
+        let client = self.host.clone();
+        let model = self.selected_model.clone();
+        cx.spawn(async move |this, cx| {
+            let create_client = client.clone();
+            let create_model = model.clone();
+            let created = cx
+                .background_executor()
+                .spawn(async move {
+                    create_client.create_session(Some("Nova sessão"), create_model.as_deref())
+                })
+                .await;
+
+            let session = match created {
+                Ok(session) => session,
+                Err(error) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.sending = false;
+                        app.turn_started_at = None;
+                        app.messages.clear();
+                        app.draft = trimmed;
+                        app.notify_toast(format!("Falha ao criar a sessão: {}", error), cx);
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+
+            let id = session.id.clone();
+            let _ = this.update(cx, |app, cx| {
+                app.active_session = Some(id.clone());
+                if !app.sessions.iter().any(|existing| existing.id == id) {
+                    app.sessions.insert(0, session);
+                }
+                // Abre o stream SSE antes de disparar o POST para não perder deltas iniciais.
+                app.open_stream(id.clone(), cx);
                 cx.notify();
             });
+
+            let send_client = client.clone();
+            let send_id = id.clone();
+            let send_text = trimmed.clone();
+            let send_model = model;
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    send_client.send_message(&send_id, &send_text, send_model.as_deref())
+                })
+                .await;
+
+            if let Err(error) = result {
+                let _ = this.update(cx, |app, cx| {
+                    app.sending = false;
+                    app.turn_started_at = None;
+                    app.messages.clear();
+                    app.draft = trimmed;
+                    app.notify_toast(format!("Falha ao enviar: {}", error), cx);
+                    cx.notify();
+                });
+            }
         })
         .detach();
     }
@@ -976,95 +1244,302 @@ impl Playground {
                     client.approve_tool(&tool, session.as_deref(), Some(&id), approved)
                 })
                 .await;
-            let _ = this.update(cx, |app, cx| {
-                match result {
-                    Ok(()) => {
-                        app.pending_approval = None;
-                        app.message = Some(if approved {
-                            "Tool aprovada.".to_string()
-                        } else {
-                            "Tool recusada.".to_string()
-                        });
-                    }
-                    Err(error) => {
-                        app.message = Some(format!("Falha na aprovação: {}", error));
-                    }
+            let _ = this.update(cx, |app, cx| match result {
+                Ok(()) => {
+                    app.pending_approval = None;
+                    let msg = if approved {
+                        "Tool aprovada."
+                    } else {
+                        "Tool recusada."
+                    };
+                    app.notify_toast(msg, cx);
                 }
-                cx.notify();
+                Err(error) => {
+                    app.notify_toast(format!("Falha na aprovação: {}", error), cx);
+                }
             });
         })
         .detach();
     }
 
-    /// Seleciona uma sessão e abre o stream SSE dela.
+    /// Seleciona uma sessão, carrega o histórico imediato e abre o stream SSE.
     pub fn select_session(&mut self, id: String, cx: &mut Context<Self>) {
+        let changed = self.active_session.as_deref() != Some(id.as_str());
+        self.section = Section::Conversation;
+        self.layout.narrow_expanded = false;
+        self.model_picker_open = false;
+        self.context_popover_open = false;
         self.active_session = Some(id.clone());
-        self.open_stream(id, cx);
+        if changed {
+            self.messages.clear();
+            self.pending_approval = None;
+            self.live_text.clear();
+            self.tool_events.clear();
+            self.sending = false;
+            self.turn_started_at = None;
+            self.turn_first_token_at = None;
+            self.turn_tool_count = 0;
+            self.turn_stats.clear();
+            self.last_turn_stats = None;
+        }
+        self.open_stream(id.clone(), cx);
         cx.notify();
+
+        if changed {
+            let client = self.host.clone();
+            cx.spawn(async move |this, cx| {
+                let target = id.clone();
+                let (messages, approval) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let messages = client.messages(&target).ok();
+                        let approval = client.pending_approval(&target).ok().flatten();
+                        (messages, approval)
+                    })
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.active_session.as_deref() == Some(id.as_str()) {
+                        if let Some(messages) = messages {
+                            app.messages = messages;
+                        }
+                        app.pending_approval = approval;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
     }
 
-    /// Abre (ou troca) o stream SSE da sessão.
+    /// Abre (ou troca) o stream SSE da sessão com reconexão automática via `Last-Event-ID`.
     fn open_stream(&mut self, session: String, cx: &mut Context<Self>) {
         if self.stream_session.as_deref() == Some(session.as_str()) {
             return;
         }
+        self.stream_stop.store(true, Ordering::Relaxed);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.stream_stop = stop.clone();
         self.stream_session = Some(session.clone());
         self.live_text.clear();
+        self.tool_events.clear();
 
         let buffer = Arc::new(Mutex::new(Vec::new()));
         self.events = buffer.clone();
         let client = self.host.clone();
         let session_for_thread = session.clone();
         std::thread::spawn(move || {
-            let _ = client.stream_events(&session_for_thread, |event| {
-                if let Ok(mut queue) = buffer.lock() {
-                    queue.push(event);
+            let mut last_id: Option<u64> = None;
+            while !stop.load(Ordering::Relaxed) {
+                let _ = client.stream_events_after(&session_for_thread, last_id, |event| {
+                    if event.id > 0 {
+                        last_id = Some(event.id);
+                    }
+                    if let Ok(mut queue) = buffer.lock() {
+                        queue.push(event);
+                    }
+                });
+                if stop.load(Ordering::Relaxed) {
+                    break;
                 }
-            });
+                std::thread::sleep(Duration::from_millis(350));
+            }
         });
 
+        let watched_session = session;
         cx.spawn(async move |this, cx| {
+            let mut tick_count: u8 = 0;
             loop {
-                Timer::after(Duration::from_millis(120)).await;
-                let drained = this
+                Timer::after(Duration::from_millis(25)).await;
+                tick_count = tick_count.wrapping_add(1);
+                let still_active = this
+                    .read_with(cx, |app: &Playground, _| {
+                        app.stream_session.as_deref() == Some(watched_session.as_str())
+                    })
+                    .unwrap_or(false);
+                if !still_active {
+                    break;
+                }
+                let (drained, is_sending) = this
                     .read_with(cx, |app: &Playground, _| {
                         let mut queue =
                             app.events.lock().unwrap_or_else(|error| error.into_inner());
-                        std::mem::take(&mut *queue)
+                        (std::mem::take(&mut *queue), app.sending)
                     })
-                    .unwrap_or_default();
+                    .unwrap_or((Vec::new(), false));
                 if drained.is_empty() {
+                    if is_sending && tick_count % 4 == 0 {
+                        let _ = this.update(cx, |_app, cx| {
+                            cx.notify();
+                        });
+                    }
                     continue;
                 }
                 let _ = this.update(cx, |app, cx| {
+                    let mut refresh_messages = false;
+                    let mut refresh_approval = false;
+                    let mut finished_stats: Option<TurnStats> = None;
                     for event in drained {
                         match event.kind.as_str() {
+                            "agent.started" => {
+                                app.sending = true;
+                                app.live_text.clear();
+                                app.tool_events.clear();
+                                app.turn_started_at = Some(Instant::now());
+                                app.turn_first_token_at = None;
+                                app.turn_tool_count = 0;
+                            }
                             "assistant.delta" => {
+                                if !app.sending {
+                                    continue;
+                                }
                                 if let Some(text) =
                                     event.data.get("text").and_then(|value| value.as_str())
                                 {
+                                    if app.turn_first_token_at.is_none() && !text.is_empty() {
+                                        app.turn_first_token_at = Some(Instant::now());
+                                    }
                                     app.live_text.push_str(text);
+                                    crate::ui::conversation::scroll_if_following();
                                 }
                             }
-                            "agent.done" => {
-                                if !app.live_text.is_empty() {
-                                    app.live_text.push('\n');
-                                }
+                            "agent.done" | "agent.finished" => {
+                                let duration_ms = app
+                                    .turn_started_at
+                                    .map(|started| started.elapsed().as_millis() as u64)
+                                    .unwrap_or(0);
+                                let ttft_ms = app.turn_started_at.and_then(|started| {
+                                    app.turn_first_token_at.map(|first| {
+                                        first.saturating_duration_since(started).as_millis() as u64
+                                    })
+                                });
+                                let stats = TurnStats {
+                                    duration_ms,
+                                    ttft_ms,
+                                    output_tokens: estimate_tokens(&app.live_text),
+                                    tool_calls: app.turn_tool_count,
+                                    model: app.active_model_label(),
+                                };
+                                app.last_turn_stats = Some(stats.clone());
+                                finished_stats = Some(stats);
+                                app.sending = false;
+                                app.turn_started_at = None;
+                                refresh_messages = true;
                             }
                             "agent.error" => {
+                                app.sending = false;
+                                app.turn_started_at = None;
                                 let message = event
                                     .data
                                     .get("message")
                                     .and_then(|value| value.as_str())
                                     .unwrap_or("erro desconhecido");
-                                app.message = Some(format!("O agente falhou: {}", message));
+                                app.notify_toast(format!("O agente falhou: {}", message), cx);
                             }
-                            _ => {}
+                            "approval.requested" | "approval.resolved" => {
+                                refresh_approval = true;
+                            }
+                            other => {
+                                if other.contains("tool") && app.sending {
+                                    if other.contains("call") {
+                                        app.turn_tool_count += 1;
+                                    }
+                                    app.tool_events.push(event);
+                                    const TOOL_EVENTS_LIMIT: usize = 200;
+                                    if app.tool_events.len() > TOOL_EVENTS_LIMIT {
+                                        let excess = app.tool_events.len() - TOOL_EVENTS_LIMIT;
+                                        app.tool_events.drain(..excess);
+                                    }
+                                    crate::ui::conversation::scroll_if_following();
+                                }
+                            }
                         }
+                    }
+                    if refresh_approval {
+                        let client = app.host.clone();
+                        let session_id = watched_session.clone();
+                        let expected_session = watched_session.clone();
+                        cx.spawn(async move |this, cx| {
+                            let approval = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    client.pending_approval(&session_id).ok().flatten()
+                                })
+                                .await;
+                            let _ = this.update(cx, |app, cx| {
+                                if app.active_session.as_deref() == Some(expected_session.as_str())
+                                {
+                                    app.pending_approval = approval;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    if refresh_messages {
+                        let client = app.host.clone();
+                        let session_id = watched_session.clone();
+                        let expected_session = watched_session.clone();
+                        let stats_for_msg = finished_stats;
+                        cx.spawn(async move |this, cx| {
+                            let msgs = cx
+                                .background_executor()
+                                .spawn(async move { client.messages(&session_id).ok() })
+                                .await;
+                            let _ = this.update(cx, |app, cx| {
+                                if app.active_session.as_deref() == Some(expected_session.as_str())
+                                {
+                                    if let Some(msgs) = msgs {
+                                        if let Some(mut stats) = stats_for_msg
+                                            && let Some(idx) =
+                                                msgs.iter().rposition(|m| m.role == "assistant")
+                                        {
+                                            if stats.output_tokens == 0 {
+                                                stats.output_tokens =
+                                                    estimate_tokens(&msgs[idx].text);
+                                            }
+                                            app.last_turn_stats = Some(stats.clone());
+                                            app.turn_stats.insert(idx, stats);
+                                        }
+                                        app.messages = msgs;
+                                        app.live_text.clear();
+                                        app.tool_events.clear();
+                                    }
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
                     }
                     cx.notify();
                 });
             }
+        })
+        .detach();
+    }
+
+    /// Interrompe a geração em curso na sessão ativa.
+    pub fn cancel_generation(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.active_session.clone() else {
+            self.sending = false;
+            self.turn_started_at = None;
+            cx.notify();
+            return;
+        };
+        self.sending = false;
+        self.turn_started_at = None;
+        let client = self.host.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.cancel(&session) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                let msg = match result {
+                    Ok(()) => "Geração interrompida.".to_string(),
+                    Err(error) => format!("Falha ao interromper: {}", error),
+                };
+                app.notify_toast(msg, cx);
+            });
         })
         .detach();
     }
@@ -1077,13 +1552,12 @@ impl Playground {
         match crate::terminal::spawn_shell(None) {
             Ok(handle) => {
                 self.terminal = Some(handle);
-                self.message = Some("Terminal iniciado.".to_string());
+                self.notify_toast("Terminal iniciado.", cx);
             }
             Err(error) => {
-                self.message = Some(format!("Falha ao iniciar o terminal: {}", error));
+                self.notify_toast(format!("Falha ao iniciar o terminal: {}", error), cx);
             }
         }
-        cx.notify();
     }
 
     /// Envia a linha digitada no terminal.
@@ -1136,26 +1610,40 @@ impl Playground {
         }
         if let Some(status) = status {
             if self.message.as_deref() != Some(status.as_str()) {
-                self.message = Some(status);
-                cx.notify();
+                self.notify_toast(status, cx);
             }
         }
     }
 
-    /// Envia o texto do compositor para a sessão ativa.
+    /// Envia o texto do compositor para a sessão ativa (ou cria uma automaticamente).
     pub fn send_draft(&mut self, cx: &mut Context<Self>) {
         let text = self.draft.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || self.sending {
             return;
         }
         let Some(session) = self.active_session.clone() else {
-            self.message = Some("Selecione uma sessão antes de enviar.".to_string());
-            cx.notify();
+            self.create_session_and_send(text, cx);
             return;
         };
 
         self.draft.clear();
+        self.live_text.clear();
+        self.tool_events.clear();
+        self.model_picker_open = false;
+        self.context_popover_open = false;
         self.sending = true;
+        self.turn_started_at = Some(Instant::now());
+        self.turn_first_token_at = None;
+        self.turn_tool_count = 0;
+        // Mostra a mensagem imediatamente na timeline antes do round-trip HTTP.
+        self.messages.push(HostMessage {
+            role: "user".to_string(),
+            text: text.clone(),
+        });
+        crate::ui::conversation::scroll_to_bottom();
+        self.open_stream(session.clone(), cx);
+        cx.notify();
+
         let client = self.host.clone();
         let send_model = self.selected_model.clone();
         cx.spawn(async move |this, cx| {
@@ -1168,27 +1656,168 @@ impl Playground {
                     send_client.send_message(&send_session, &send_text, send_model.as_deref())
                 })
                 .await;
-            let messages = cx
+            if let Err(error) = result {
+                let _ = this.update(cx, |app, cx| {
+                    app.sending = false;
+                    app.turn_started_at = None;
+                    if app
+                        .messages
+                        .last()
+                        .is_some_and(|last| last.role == "user" && last.text == text)
+                    {
+                        app.messages.pop();
+                    }
+                    app.draft = text.clone();
+                    app.notify_toast(format!("Falha ao enviar: {}", error), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Carrega a listagem da raiz ou de um subdiretório do workspace no host.
+    pub fn load_workspace_dir(&mut self, dir: Option<String>, cx: &mut Context<Self>) {
+        if dir.is_none() {
+            self.workspace_files_loaded = true;
+            self.workspace_files_error = None;
+        }
+        let client = self.host.clone();
+        cx.spawn(async move |this, cx| {
+            let dir_for_req = dir.clone();
+            let result = cx
                 .background_executor()
-                .spawn(async move { client.messages(&session) })
+                .spawn(async move { client.workspace_files(dir_for_req.as_deref(), Some(1)) })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                app.sending = false;
                 match result {
-                    Ok(()) => {
-                        if let Ok(messages) = messages {
-                            app.messages = messages;
+                    Ok(mut listing) => {
+                        crate::ui::files::sort_entries(&mut listing.entries);
+                        match dir {
+                            None => {
+                                app.workspace_files = listing.entries;
+                                app.workspace_files_error = None;
+                            }
+                            Some(path) => {
+                                app.workspace_dir_children.insert(path, listing.entries);
+                            }
                         }
                     }
                     Err(error) => {
-                        app.draft = text.clone();
-                        app.message = Some(format!("Falha ao enviar: {}", error));
+                        if dir.is_none() {
+                            app.workspace_files_error = Some(error);
+                        } else {
+                            app.notify_toast(format!("Falha ao listar diretório: {}", error), cx);
+                        }
                     }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Expande ou recolhe um diretório na árvore de arquivos da rightbar.
+    pub fn toggle_workspace_dir(&mut self, dir: String, cx: &mut Context<Self>) {
+        if !self.workspace_expanded_dirs.remove(&dir) {
+            self.workspace_expanded_dirs.insert(dir.clone());
+            if !self.workspace_dir_children.contains_key(&dir) {
+                self.load_workspace_dir(Some(dir), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Abre a prévia de um arquivo do workspace na aba `Arquivos`.
+    pub fn open_workspace_file(&mut self, path: String, cx: &mut Context<Self>) {
+        self.workspace_preview_error = None;
+        let client = self.host.clone();
+        cx.spawn(async move |this, cx| {
+            let target = path.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.workspace_file(&target) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(file) => {
+                        app.workspace_preview = Some(file);
+                        app.workspace_preview_error = None;
+                    }
+                    Err(error) => {
+                        app.workspace_preview_error =
+                            Some(format!("Não foi possível abrir `{}`: {}", path, error));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Fecha a prévia de arquivo e volta para a árvore do workspace.
+    pub fn close_workspace_file(&mut self, cx: &mut Context<Self>) {
+        self.workspace_preview = None;
+        self.workspace_preview_error = None;
+        cx.notify();
+    }
+
+    /// Executa busca textual nos arquivos do workspace (`GET /workspace/search`).
+    pub fn search_workspace(&mut self, cx: &mut Context<Self>) {
+        let query = self.workspace_search.trim().to_string();
+        if query.is_empty() {
+            self.workspace_search_results = None;
+            cx.notify();
+            return;
+        }
+        let client = self.host.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.workspace_search(&query, None, Some(60)) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(matches) => {
+                        app.workspace_search_results = Some(matches);
+                    }
+                    Err(error) => {
+                        app.notify_toast(format!("Falha na busca: {}", error), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Insere uma menção `@caminho` no compositor e foca o campo.
+    pub fn insert_mention_into_composer(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let token = crate::ui::composer::format_mention_token(path);
+        if !self.draft.is_empty() && !self.draft.ends_with([' ', '\n']) {
+            self.draft.push(' ');
+        }
+        self.draft.push_str(&token);
+        self.section = Section::Conversation;
+        self.focus.focus(window);
+        cx.notify();
+    }
+
+    /// Abre ou fecha o diálogo de referência rápida de atalhos (`Ctrl+/`).
+    pub fn toggle_shortcuts_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shortcuts_open = !self.shortcuts_open;
+        if self.shortcuts_open {
+            self.model_picker_open = false;
+            self.shortcuts_search.clear();
+            self.shortcuts_search_focus.focus(window);
+        } else {
+            self.shortcuts_search.clear();
+        }
+        cx.notify();
     }
 }
 
@@ -1198,13 +1827,134 @@ impl Render for Playground {
         if (self.layout.viewport_width - width).abs() > 1.0 {
             self.layout.set_viewport_width(width);
         }
+        // Persiste o tema junto do layout: trocas em runtime gravam no boot
+        // do próximo ciclo de persistência, mas nunca durante o arrasto ativo.
+        let mode_index = crate::theme::mode().index();
+        if self.layout.theme_mode != mode_index {
+            self.layout.theme_mode = mode_index;
+            self.layout.dirty = true;
+        }
+        if self.drag.is_none() {
+            self.layout.persist();
+        }
 
+        let palette = crate::theme::palette();
         div()
             .flex()
             .size_full()
-            .bg(solid(color::CANVAS))
-            .text_color(solid(color::INK))
-            .child(crate::ui::shell::frame(self, cx))
+            .bg(palette.bg_base)
+            .text_color(palette.label_primary)
+            .key_context("Root")
+            .on_key_down(cx.listener(Self::on_root_key))
+            .child(crate::ui::shell::frame(self, window, cx))
+    }
+}
+
+impl Playground {
+    /// Atalhos globais e arbitração de Escape em camadas (estilo Apple).
+    fn on_root_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        let accel = modifiers.control || modifiers.platform;
+        let key = event.keystroke.key.as_str();
+
+        if accel {
+            match key {
+                "n" => {
+                    cx.stop_propagation();
+                    self.create_session(cx);
+                    self.focus.focus(window);
+                    return;
+                }
+                "b" => {
+                    cx.stop_propagation();
+                    self.layout.toggle_sidebar();
+                    cx.notify();
+                    return;
+                }
+                "j" | "\\" => {
+                    cx.stop_propagation();
+                    if self.layout.rightbar_shown {
+                        self.layout.close_rightbar();
+                    } else {
+                        self.layout
+                            .open_rightbar(crate::ui::layout::RightbarMode::Normal);
+                    }
+                    cx.notify();
+                    return;
+                }
+                "," => {
+                    cx.stop_propagation();
+                    self.section = if self.section == Section::Settings {
+                        Section::Conversation
+                    } else {
+                        Section::Settings
+                    };
+                    cx.notify();
+                    return;
+                }
+                "k" => {
+                    cx.stop_propagation();
+                    if self.layout.is_narrow() {
+                        self.layout.narrow_expanded = true;
+                    } else if self.layout.sidebar == 0.0 {
+                        self.layout.toggle_sidebar();
+                    }
+                    self.sidebar_search_focus.focus(window);
+                    cx.notify();
+                    return;
+                }
+                "/" => {
+                    cx.stop_propagation();
+                    self.toggle_shortcuts_dialog(window, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if key == "escape" {
+            if self.shortcuts_open {
+                self.shortcuts_open = false;
+                self.shortcuts_search.clear();
+                cx.stop_propagation();
+                cx.notify();
+            } else if self.context_popover_open {
+                self.context_popover_open = false;
+                cx.stop_propagation();
+                cx.notify();
+            } else if self.model_picker_open {
+                self.model_picker_open = false;
+                cx.stop_propagation();
+                cx.notify();
+            } else if self.layout.narrow_expanded {
+                self.layout.narrow_expanded = false;
+                cx.stop_propagation();
+                cx.notify();
+            } else if self.layout.rightbar_fullscreen {
+                self.layout
+                    .open_rightbar(crate::ui::layout::RightbarMode::Normal);
+                cx.stop_propagation();
+                cx.notify();
+            } else if self.layout.rightbar_shown && crate::ui::shell::columns(self).rightbar == 0.0
+            {
+                self.layout.close_rightbar();
+                cx.stop_propagation();
+                cx.notify();
+            } else if self.sending || !self.live_text.is_empty() {
+                let now = std::time::Instant::now();
+                let confirmed = self
+                    .last_escape_at
+                    .is_some_and(|prev| now.duration_since(prev) <= Duration::from_millis(1500));
+                if confirmed {
+                    self.last_escape_at = None;
+                    self.cancel_generation(cx);
+                } else {
+                    self.last_escape_at = Some(now);
+                    self.notify_toast("Pressione Esc novamente para interromper.", cx);
+                }
+                cx.stop_propagation();
+            }
+        }
     }
 }
 
@@ -1213,21 +1963,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn navigation_includes_the_harness_section() {
-        assert!(Section::ALL.contains(&Section::Harness));
-        assert_eq!(Section::Harness.label(), "Harness");
+    fn conversation_is_the_default_section() {
+        assert_eq!(Section::default_section(), Section::Conversation);
+        assert!(!Section::Conversation.is_global());
     }
 
     #[test]
-    fn navigation_includes_the_approvals_and_the_new_sections() {
-        assert!(Section::ALL.contains(&Section::Approvals));
-        assert_eq!(Section::Approvals.label(), "Aprovações");
-        assert!(Section::ALL.contains(&Section::Schedule));
-        assert_eq!(Section::Schedule.label(), "Agenda");
-        assert!(Section::ALL.contains(&Section::Deliverables));
-        assert_eq!(Section::Deliverables.label(), "Entregáveis");
-        assert_eq!(Section::ALL.last(), Some(&Section::Deliverables));
-        assert_eq!(Section::ALL.len(), 17);
+    fn navigation_lists_the_dsh_panels_in_order() {
+        assert_eq!(
+            Section::ALL,
+            [
+                Section::Conversation,
+                Section::Proxy,
+                Section::Automation,
+                Section::Plugins,
+                Section::Settings,
+            ]
+        );
+        assert_eq!(Section::Proxy.label(), "Proxy");
+        assert_eq!(Section::Automation.label(), "Automação");
+        assert_eq!(Section::Plugins.label(), "Plugins");
+        assert_eq!(Section::Settings.label(), "Configurações");
+    }
+
+    #[test]
+    fn global_panels_replace_the_conversation() {
+        for section in Section::ALL {
+            if section == Section::Conversation {
+                continue;
+            }
+            assert!(section.is_global());
+        }
     }
 
     #[test]
@@ -1237,5 +2003,35 @@ mod tests {
         let count = labels.len();
         labels.dedup();
         assert_eq!(labels.len(), count);
+    }
+
+    #[test]
+    fn drag_target_width_uses_initial_anchor_without_drift() {
+        let sidebar_drag = DragState {
+            kind: DragKind::Sidebar,
+            start_x: gpui::px(280.0),
+            start_width: 280.0,
+        };
+        assert_eq!(drag_target_width(sidebar_drag, gpui::px(340.0)), 340.0);
+        assert_eq!(drag_target_width(sidebar_drag, gpui::px(250.0)), 250.0);
+
+        let rightbar_drag = DragState {
+            kind: DragKind::Rightbar,
+            start_x: gpui::px(900.0),
+            start_width: 380.0,
+        };
+        // Arrastar para a esquerda aumenta o painel direito.
+        assert_eq!(drag_target_width(rightbar_drag, gpui::px(820.0)), 460.0);
+        // Arrastar para a direita diminui o painel direito.
+        assert_eq!(drag_target_width(rightbar_drag, gpui::px(950.0)), 330.0);
+    }
+
+    #[test]
+    fn estimate_tokens_handles_empty_and_utf8_text() {
+        assert_eq!(estimate_tokens(""), 0);
+        assert_eq!(estimate_tokens("a"), 1);
+        assert_eq!(estimate_tokens("abcd"), 1);
+        assert_eq!(estimate_tokens("abcde"), 2);
+        assert_eq!(estimate_tokens("ação"), 1);
     }
 }

@@ -3,7 +3,7 @@ use gpui::{Context, Div, StatefulInteractiveElement, div, px};
 
 use crate::api::models::{PlannerGoal, PlannerState, PlannerStep, PlannerTodo};
 use crate::app::Playground;
-use crate::theme::{color, solid};
+use crate::theme::palette;
 use crate::ui::widgets::{Tone, badge, panel};
 
 /// Rótulo e tom do status de uma tarefa ou passo.
@@ -71,32 +71,35 @@ pub fn current_goal(state: &PlannerState) -> Option<&PlannerGoal> {
 
 /// Anel de foco visível para os itens acionáveis da seção.
 fn focused(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
+    let p = palette();
     style
-        .border_color(solid(color::ACCENT))
-        .bg(crate::theme::with_alpha(color::ACCENT, 0.12))
+        .border_color(p.state_business_primary)
+        .bg(p.interactive_bg_hover)
 }
 
 fn loading(message: &str) -> Div {
     div()
         .py(px(12.))
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(palette().label_caption)
         .child(message.to_string())
 }
 
 fn empty_state(message: &str) -> Div {
+    let p = palette();
     div()
         .px(px(12.))
         .py(px(14.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
+        .border_color(p.border_l2)
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(p.label_caption)
         .child(message.to_string())
 }
 
 fn error_state(message: &str) -> Div {
+    let p = palette();
     div()
         .flex()
         .flex_col()
@@ -105,19 +108,20 @@ fn error_state(message: &str) -> Div {
         .py(px(12.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::DANGER_SURFACE))
+        .border_color(p.border_l2)
+        .bg(p.state_error_wash)
         .child(badge("Erro", Tone::Error))
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(message.to_string()),
         )
 }
 
 /// Aviso de consulta falha sobre um snapshot ainda válido.
 fn stale_notice(error: &str) -> Div {
+    let p = palette();
     div()
         .flex()
         .items_center()
@@ -126,13 +130,13 @@ fn stale_notice(error: &str) -> Div {
         .py(px(9.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::DANGER_SURFACE))
+        .border_color(p.border_l2)
+        .bg(p.state_error_wash)
         .child(badge("Atualização falhou", Tone::Error))
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(format!("Exibindo o último estado válido. {}", error)),
         )
 }
@@ -142,19 +146,20 @@ fn progress_bar(pct: f64) -> Div {
     const CELLS: usize = 10;
     let filled = (pct / 100.0 * CELLS as f64).floor() as usize;
     let partial = (pct / 100.0 * CELLS as f64) - filled as f64;
+    let p = palette();
     div()
         .flex()
         .items_center()
         .gap(px(3.))
         .children((0..CELLS).map(|index| {
             let background = if index < filled {
-                color::HEAT_3
+                p.state_business_primary
             } else if index == filled && partial > 0.01 {
-                color::HEAT_2
+                p.label_tertiary
             } else {
-                color::HEAT_0
+                p.bg_layer_3
             };
-            div().size(px(8.)).rounded(px(3.)).bg(solid(background))
+            div().size(px(8.)).rounded(px(3.)).bg(background)
         }))
 }
 
@@ -168,6 +173,7 @@ fn metrics_list(goal: &PlannerGoal) -> Div {
         .flex_col()
         .gap(px(6.))
         .children(goal.metrics.iter().map(|metric| {
+            let p = palette();
             let unit = metric.unit.clone().unwrap_or_default();
             div()
                 .flex()
@@ -177,18 +183,18 @@ fn metrics_list(goal: &PlannerGoal) -> Div {
                 .px(px(10.))
                 .py(px(7.))
                 .rounded(px(7.))
-                .bg(solid(color::CANVAS))
+                .bg(p.bg_base)
                 .child(
                     div()
                         .text_sm()
-                        .text_color(solid(color::MUTED))
+                        .text_color(p.label_caption)
                         .child(metric.name.clone()),
                 )
                 .child(
                     div()
                         .text_sm()
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(solid(color::INK))
+                        .text_color(p.label_primary)
                         .child(format!(
                             "{} / {}{}",
                             format_number(metric.current),
@@ -241,6 +247,7 @@ pub fn render(app: &Playground, cx: &mut Context<Playground>) -> Div {
 fn current_goal_panel(state: &PlannerState) -> Div {
     let content = match current_goal(state) {
         Some(goal) => {
+            let p = palette();
             let (status_text, status_tone) = status_label(&goal.status);
             let pct = progress_pct(goal.progress);
             div()
@@ -251,13 +258,13 @@ fn current_goal_panel(state: &PlannerState) -> Div {
                 .py(px(12.))
                 .rounded(px(8.))
                 .border_1()
-                .border_color(solid(color::ACCENT))
-                .bg(solid(color::CONTROL))
+                .border_color(p.state_business_primary)
+                .bg(p.bg_layer_2)
                 .child(
                     div()
                         .text_lg()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(solid(color::INK))
+                        .text_color(p.label_primary)
                         .child(goal.objective.clone()),
                 )
                 .child(
@@ -312,6 +319,7 @@ fn other_goals_panel(app: &Playground, state: &PlannerState, cx: &mut Context<Pl
                 let toggle_key_click = toggle_key.clone();
                 let (status_text, status_tone) = status_label(&goal.status);
                 let pct = progress_pct(goal.progress);
+                let p = palette();
                 div()
                     .flex()
                     .flex_col()
@@ -320,12 +328,13 @@ fn other_goals_panel(app: &Playground, state: &PlannerState, cx: &mut Context<Pl
                     .py(px(10.))
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(solid(color::LINE))
-                    .bg(solid(color::CONTROL))
+                    .border_color(p.border_l2)
+                    .bg(p.bg_layer_2)
                     .cursor_pointer()
                     .id(("plan-goal", index))
                     .tab_index(0)
                     .focus(focused)
+                    .hover(|style| style.bg(palette().interactive_bg_hover))
                     .on_click(cx.listener(move |app, _event, _window, cx| {
                         app.toggle_plan_item(toggle_key_click.clone(), cx);
                     }))
@@ -347,7 +356,7 @@ fn other_goals_panel(app: &Playground, state: &PlannerState, cx: &mut Context<Pl
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(solid(color::INK))
+                                    .text_color(p.label_primary)
                                     .child(goal.objective.clone()),
                             )
                             .child(
@@ -366,7 +375,7 @@ fn other_goals_panel(app: &Playground, state: &PlannerState, cx: &mut Context<Pl
                                 .flex_col()
                                 .gap(px(6.))
                                 .text_xs()
-                                .text_color(solid(color::MUTED))
+                                .text_color(palette().label_caption)
                                 .child(if goal.criteria.is_empty() {
                                     "Sem critérios publicados.".to_string()
                                 } else {
@@ -403,6 +412,7 @@ fn plan_panel(app: &Playground, state: &PlannerState, cx: &mut Context<Playgroun
                 let toggle_key_click = toggle_key.clone();
                 let is_current = current == Some(index);
                 let (status_text, status_tone) = status_label(&step.status);
+                let p = palette();
                 div()
                     .flex()
                     .flex_col()
@@ -411,20 +421,21 @@ fn plan_panel(app: &Playground, state: &PlannerState, cx: &mut Context<Playgroun
                     .py(px(10.))
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(solid(if is_current {
-                        color::ACCENT
+                    .border_color(if is_current {
+                        p.state_business_primary
                     } else {
-                        color::LINE
-                    }))
-                    .bg(solid(if is_current {
-                        color::CONTROL
+                        p.border_l2
+                    })
+                    .bg(if is_current {
+                        p.bg_layer_2
                     } else {
-                        color::PANEL
-                    }))
+                        p.card_fill
+                    })
                     .cursor_pointer()
                     .id(("plan-step", index))
                     .tab_index(0)
                     .focus(focused)
+                    .hover(|style| style.bg(palette().interactive_bg_hover))
                     .on_click(cx.listener(move |app, _event, _window, cx| {
                         app.toggle_plan_item(toggle_key_click.clone(), cx);
                     }))
@@ -448,10 +459,10 @@ fn plan_panel(app: &Playground, state: &PlannerState, cx: &mut Context<Playgroun
                                     .justify_center()
                                     .size(px(22.))
                                     .rounded(px(4.))
-                                    .bg(solid(color::HEAT_0))
+                                    .bg(p.bg_layer_3)
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(solid(color::MUTED))
+                                    .text_color(p.label_caption)
                                     .child(format!("{}", index + 1)),
                             )
                             .child(
@@ -463,13 +474,13 @@ fn plan_panel(app: &Playground, state: &PlannerState, cx: &mut Context<Playgroun
                                     } else {
                                         gpui::FontWeight::MEDIUM
                                     })
-                                    .text_color(solid(color::INK))
+                                    .text_color(p.label_primary)
                                     .child(step.title.clone()),
                             )
                             .child(badge(status_text, status_tone)),
                     )
                     .when(expanded, |this| {
-                        this.child(div().text_xs().text_color(solid(color::MUTED)).child(
+                        this.child(div().text_xs().text_color(palette().label_caption).child(
                             if step.notes.is_empty() {
                                 "Sem notas neste passo.".to_string()
                             } else {
@@ -521,6 +532,7 @@ fn task_row(
     let toggle_key_click = toggle_key.clone();
     let (status_text, status_tone) = status_label(&todo.status);
     let (priority_text, priority_tone) = priority_label(&todo.priority);
+    let p = palette();
 
     div()
         .flex()
@@ -530,16 +542,17 @@ fn task_row(
         .py(px(10.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(if todo.status == "blocked" {
-            color::DANGER_SURFACE
+        .border_color(p.border_l2)
+        .bg(if todo.status == "blocked" {
+            p.state_error_wash
         } else {
-            color::CONTROL
-        }))
+            p.bg_layer_2
+        })
         .cursor_pointer()
         .id(("plan-todo", index))
         .tab_index(0)
         .focus(focused)
+        .hover(|style| style.bg(palette().interactive_bg_hover))
         .on_click(cx.listener(move |app, _event, _window, cx| {
             app.toggle_plan_item(toggle_key_click.clone(), cx);
         }))
@@ -567,7 +580,7 @@ fn task_row(
                         .flex_1()
                         .text_sm()
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(solid(color::INK))
+                        .text_color(p.label_primary)
                         .child(todo.title.clone()),
                 )
                 .child(badge(status_text, status_tone))
@@ -581,7 +594,7 @@ fn task_row(
                     .gap(px(4.))
                     .pl(px(16.))
                     .text_xs()
-                    .text_color(solid(color::MUTED))
+                    .text_color(palette().label_caption)
                     .child(
                         todo.description
                             .clone()

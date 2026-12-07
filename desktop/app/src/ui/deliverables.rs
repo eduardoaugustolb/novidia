@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Context, Div, div, px};
 
 use crate::app::Playground;
-use crate::theme::{color, solid};
+use crate::theme::palette;
 use crate::ui::widgets::{Tone, badge, panel};
 
 /// Rótulo do arquivo entregável, com reserva para caminhos vazios.
@@ -27,23 +27,25 @@ fn loading(message: &str) -> Div {
     div()
         .py(px(12.))
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(palette().label_caption)
         .child(message.to_string())
 }
 
 fn empty_state(message: &str) -> Div {
+    let p = palette();
     div()
         .px(px(12.))
         .py(px(14.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
+        .border_color(p.border_l2)
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(p.label_caption)
         .child(message.to_string())
 }
 
 fn error_state(message: &str) -> Div {
+    let p = palette();
     div()
         .flex()
         .flex_col()
@@ -52,19 +54,20 @@ fn error_state(message: &str) -> Div {
         .py(px(12.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::DANGER_SURFACE))
+        .border_color(p.border_l2)
+        .bg(p.state_error_wash)
         .child(badge("Erro", Tone::Error))
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(message.to_string()),
         )
 }
 
 /// Aviso de consulta falha sobre um retrato ainda válido.
 fn stale_notice(error: &str) -> Div {
+    let p = palette();
     div()
         .flex()
         .items_center()
@@ -73,13 +76,13 @@ fn stale_notice(error: &str) -> Div {
         .py(px(9.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::DANGER_SURFACE))
+        .border_color(p.border_l2)
+        .bg(p.state_error_wash)
         .child(badge("Atualização falhou", Tone::Error))
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(format!("Exibindo o último estado válido. {}", error)),
         )
 }
@@ -128,6 +131,7 @@ pub fn render(app: &Playground, _cx: &mut Context<Playground>) -> Div {
                 .flex_col()
                 .gap(px(8.))
                 .children(deliverables.iter().map(|deliverable| {
+                    let p = palette();
                     div()
                         .flex()
                         .flex_col()
@@ -136,19 +140,19 @@ pub fn render(app: &Playground, _cx: &mut Context<Playground>) -> Div {
                         .py(px(10.))
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(solid(color::LINE))
-                        .bg(solid(color::CONTROL))
+                        .border_color(p.border_l2)
+                        .bg(p.bg_layer_2)
                         .child(
                             div()
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(solid(color::INK))
+                                .text_color(p.label_primary)
                                 .child(path_label(&deliverable.path)),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(solid(color::MUTED))
+                                .text_color(p.label_caption)
                                 .child(description_label(deliverable.description.as_deref())),
                         )
                 })),

@@ -3,7 +3,7 @@ use gpui::{Context, Div, StatefulInteractiveElement, div, px};
 
 use crate::api::models::ScheduleRule;
 use crate::app::Playground;
-use crate::theme::{color, solid};
+use crate::theme::palette;
 use crate::ui::widgets::{Tone, badge, panel};
 
 /// Rótulo e tom do status de uma tarefa agendada.
@@ -109,32 +109,35 @@ pub fn short(text: &str, max_chars: usize) -> String {
 
 /// Anel de foco visível para os itens acionáveis da seção.
 fn focused(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
+    let p = palette();
     style
-        .border_color(solid(color::ACCENT))
-        .bg(crate::theme::with_alpha(color::ACCENT, 0.12))
+        .border_color(p.state_business_primary)
+        .bg(p.interactive_bg_hover)
 }
 
 fn loading(message: &str) -> Div {
     div()
         .py(px(12.))
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(palette().label_caption)
         .child(message.to_string())
 }
 
 fn empty_state(message: &str) -> Div {
+    let p = palette();
     div()
         .px(px(12.))
         .py(px(14.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
+        .border_color(p.border_l2)
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(p.label_caption)
         .child(message.to_string())
 }
 
 fn error_state(message: &str) -> Div {
+    let p = palette();
     div()
         .flex()
         .flex_col()
@@ -143,19 +146,20 @@ fn error_state(message: &str) -> Div {
         .py(px(12.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::DANGER_SURFACE))
+        .border_color(p.border_l2)
+        .bg(p.state_error_wash)
         .child(badge("Erro", Tone::Error))
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(message.to_string()),
         )
 }
 
 /// Aviso de consulta falha sobre um retrato ainda válido.
 fn stale_notice(error: &str) -> Div {
+    let p = palette();
     div()
         .flex()
         .items_center()
@@ -164,13 +168,13 @@ fn stale_notice(error: &str) -> Div {
         .py(px(9.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::DANGER_SURFACE))
+        .border_color(p.border_l2)
+        .bg(p.state_error_wash)
         .child(badge("Atualização falhou", Tone::Error))
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(format!("Exibindo o último estado válido. {}", error)),
         )
 }
@@ -241,6 +245,8 @@ fn schedule_card(
         _ => "—".to_string(),
     };
 
+    let p = palette();
+
     div()
         .flex()
         .flex_col()
@@ -249,12 +255,13 @@ fn schedule_card(
         .py(px(10.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::CONTROL))
+        .border_color(p.border_l2)
+        .bg(p.bg_layer_2)
         .cursor_pointer()
         .id(("schedule-item", index))
         .tab_index(0)
         .focus(focused)
+        .hover(|style| style.bg(palette().interactive_bg_hover))
         .on_click(cx.listener(move |app, _event, _window, cx| {
             app.toggle_schedule_item(toggle_key_click.clone(), cx);
         }))
@@ -276,12 +283,12 @@ fn schedule_card(
                         .flex_1()
                         .text_sm()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(solid(color::INK))
+                        .text_color(p.label_primary)
                         .child(title),
                 )
                 .child(badge(status_text, status_tone)),
         )
-        .child(div().text_xs().text_color(solid(color::MUTED)).child(
+        .child(div().text_xs().text_color(p.label_caption).child(
             if schedule.prompt.trim().is_empty() {
                 "Sem prompt publicado.".to_string()
             } else {
@@ -312,7 +319,7 @@ fn schedule_card(
                     .gap(px(4.))
                     .pl(px(16.))
                     .text_xs()
-                    .text_color(solid(color::MUTED))
+                    .text_color(palette().label_caption)
                     .child(if schedule.prompt.trim().is_empty() {
                         "Sem prompt publicado.".to_string()
                     } else {

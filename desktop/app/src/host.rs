@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::api::models;
@@ -11,6 +12,7 @@ pub struct HostClient {
     base: String,
     token: Option<String>,
     http: reqwest::blocking::Client,
+    stream_http: reqwest::blocking::Client,
 }
 
 #[derive(Debug, Clone)]
@@ -37,10 +39,92 @@ pub struct HostApproval {
 }
 
 /// Evento recebido do stream SSE do host.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HostEvent {
+    pub id: u64,
     pub kind: String,
     pub data: Value,
+}
+
+/// Faz o parse de uma linha `data: {...}` do stream SSE do host.
+pub fn parse_sse_data_line(line: &str) -> Option<HostEvent> {
+    let trimmed = line.trim_end();
+    let payload = trimmed.strip_prefix("data:")?;
+    let value = serde_json::from_str::<Value>(payload.trim()).ok()?;
+    let id = value.get("id").and_then(Value::as_u64).unwrap_or(0);
+    let kind = value
+        .get("type")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    let data = value.get("data").cloned().unwrap_or(Value::Null);
+    Some(HostEvent { id, kind, data })
+}
+
+/// Entrada de arquivo ou diretório retornada por `GET /workspace/files`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+    pub size: u64,
+    #[serde(rename = "modified_ms")]
+    pub modified_ms: u64,
+}
+
+/// Listagem de diretório retornada por `GET /workspace/files`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceListing {
+    pub path: String,
+    pub depth: usize,
+    pub entries: Vec<WorkspaceEntry>,
+}
+
+/// Conteúdo de arquivo retornado por `GET /workspace/file`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFile {
+    pub path: String,
+    pub content: String,
+    pub encoding: String,
+    pub truncated: bool,
+    pub size: u64,
+}
+
+/// Ocorrência de busca textual retornada por `GET /workspace/search`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceMatch {
+    pub path: String,
+    pub line: usize,
+    pub column: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceSearchResponse {
+    matches: Vec<WorkspaceMatch>,
+}
+
+/// Codifica um componente de query string em percent-encoding UTF-8 seguro.
+pub fn encode_query_component(input: &str) -> String {
+    let mut encoded = String::with_capacity(input.len());
+    for byte in input.as_bytes() {
+        let keep = matches!(
+            *byte,
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~'
+        );
+        if keep {
+            encoded.push(*byte as char);
+        } else {
+            encoded.push('%');
+            encoded.push_str(&format!("{:02X}", byte));
+        }
+    }
+    encoded
 }
 
 impl HostClient {
@@ -52,7 +136,16 @@ impl HostClient {
             .timeout(Duration::from_secs(10))
             .build()
             .expect("falha ao criar o cliente HTTP do host");
-        Self { base, token, http }
+        let stream_http = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .expect("falha ao criar o cliente SSE do host");
+        Self {
+            base,
+            token,
+            http,
+            stream_http,
+        }
     }
 
     pub fn base(&self) -> &str {
@@ -310,18 +403,90 @@ impl HostClient {
             .collect())
     }
 
+    /// Lista arquivos e diretórios do workspace do host (`GET /workspace/files`).
+    pub fn workspace_files(
+        &self,
+        path: Option<&str>,
+        depth: Option<usize>,
+    ) -> Result<WorkspaceListing, String> {
+        let mut params = Vec::new();
+        if let Some(path) = path.map(str::trim).filter(|value| !value.is_empty()) {
+            params.push(format!("path={}", encode_query_component(path)));
+        }
+        if let Some(depth) = depth {
+            params.push(format!("depth={}", depth));
+        }
+        let endpoint = if params.is_empty() {
+            "/workspace/files".to_string()
+        } else {
+            format!("/workspace/files?{}", params.join("&"))
+        };
+        let payload = self.request(reqwest::Method::GET, &endpoint, None)?;
+        serde_json::from_value(payload).map_err(|error| error.to_string())
+    }
+
+    /// Lê o conteúdo textual de um arquivo do workspace (`GET /workspace/file`).
+    pub fn workspace_file(&self, path: &str) -> Result<WorkspaceFile, String> {
+        let endpoint = format!("/workspace/file?path={}", encode_query_component(path));
+        let payload = self.request(reqwest::Method::GET, &endpoint, None)?;
+        serde_json::from_value(payload).map_err(|error| error.to_string())
+    }
+
+    /// Busca ocorrências textuais nos arquivos do workspace (`GET /workspace/search`).
+    pub fn workspace_search(
+        &self,
+        query: &str,
+        path: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<Vec<WorkspaceMatch>, String> {
+        let mut params = vec![format!("q={}", encode_query_component(query))];
+        if let Some(path) = path.map(str::trim).filter(|value| !value.is_empty()) {
+            params.push(format!("path={}", encode_query_component(path)));
+        }
+        if let Some(limit) = limit {
+            params.push(format!("limit={}", limit));
+        }
+        let endpoint = format!("/workspace/search?{}", params.join("&"));
+        let payload = self.request(reqwest::Method::GET, &endpoint, None)?;
+        let response: WorkspaceSearchResponse =
+            serde_json::from_value(payload).map_err(|error| error.to_string())?;
+        Ok(response.matches)
+    }
+
     /// Consome o stream SSE da sessão, chamando `on_event` para cada evento.
     ///
     /// A leitura é bloqueante: use em uma thread dedicada.
     pub fn stream_events(
         &self,
         session: &str,
+        on_event: impl FnMut(HostEvent),
+    ) -> Result<(), String> {
+        self.stream_events_after(session, None, on_event)
+    }
+
+    /// Consome o stream SSE da sessão a partir de `after_id` (`Last-Event-ID`).
+    ///
+    /// Usa um cliente dedicado sem timeout total de resposta para suportar
+    /// gerações e sessões longas sem queda a cada 10s.
+    pub fn stream_events_after(
+        &self,
+        session: &str,
+        after_id: Option<u64>,
         mut on_event: impl FnMut(HostEvent),
     ) -> Result<(), String> {
-        let url = format!("{}/sessions/{}/events", self.base, session);
-        let mut request = self.http.get(url);
+        let url = match after_id {
+            Some(cursor) => format!(
+                "{}/sessions/{}/events?lastEventId={}",
+                self.base, session, cursor
+            ),
+            None => format!("{}/sessions/{}/events", self.base, session),
+        };
+        let mut request = self.stream_http.get(url);
         if let Some(token) = &self.token {
             request = request.header("authorization", format!("Bearer {}", token));
+        }
+        if let Some(cursor) = after_id {
+            request = request.header("last-event-id", cursor.to_string());
         }
         let response = request.send().map_err(|error| error.to_string())?;
         let status = response.status();
@@ -339,20 +504,9 @@ impl HostClient {
             if read == 0 {
                 break;
             }
-            let trimmed = line.trim_end();
-            let Some(payload) = trimmed.strip_prefix("data:") else {
-                continue;
-            };
-            let Ok(value) = serde_json::from_str::<Value>(payload.trim()) else {
-                continue;
-            };
-            let kind = value
-                .get("type")
-                .and_then(|value| value.as_str())
-                .unwrap_or("")
-                .to_string();
-            let data = value.get("data").cloned().unwrap_or(Value::Null);
-            on_event(HostEvent { kind, data });
+            if let Some(event) = parse_sse_data_line(&line) {
+                on_event(event);
+            }
         }
         Ok(())
     }
@@ -417,4 +571,69 @@ pub fn endpoint_path() -> Option<std::path::PathBuf> {
             std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state"))
         })?;
     Some(base.join("novidia").join("host.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_query_component_escapes_reserved_and_utf8_bytes() {
+        assert_eq!(encode_query_component("src/main.rs"), "src%2Fmain.rs");
+        assert_eq!(encode_query_component("a b&c=1"), "a%20b%26c%3D1");
+        assert_eq!(encode_query_component("ação"), "a%C3%A7%C3%A3o");
+    }
+
+    #[test]
+    fn workspace_dtos_deserialize_host_contract() {
+        let listing_json = r#"{
+            "path": ".",
+            "depth": 1,
+            "entries": [
+                {"name": "src", "path": "src", "kind": "dir", "size": 0, "modified_ms": 1700000},
+                {"name": "Cargo.toml", "path": "Cargo.toml", "kind": "file", "size": 512, "modified_ms": 1700001}
+            ]
+        }"#;
+        let listing: WorkspaceListing =
+            serde_json::from_str(listing_json).expect("desserializa WorkspaceListing");
+        assert_eq!(listing.entries.len(), 2);
+        assert_eq!(listing.entries[0].kind, "dir");
+        assert_eq!(listing.entries[1].size, 512);
+        assert_eq!(listing.entries[1].modified_ms, 1700001);
+
+        let file_json = r#"{
+            "path": "README.md",
+            "content": "Olá",
+            "encoding": "utf8",
+            "truncated": false,
+            "size": 4
+        }"#;
+        let file: WorkspaceFile =
+            serde_json::from_str(file_json).expect("desserializa WorkspaceFile");
+        assert_eq!(file.path, "README.md");
+        assert!(!file.truncated);
+
+        let search_json = r#"{
+            "matches": [
+                {"path": "src/main.rs", "line": 12, "column": 5, "text": "fn main() {}"}
+            ]
+        }"#;
+        let search: WorkspaceSearchResponse =
+            serde_json::from_str(search_json).expect("desserializa WorkspaceSearchResponse");
+        assert_eq!(search.matches.len(), 1);
+        assert_eq!(search.matches[0].line, 12);
+    }
+
+    #[test]
+    fn parse_sse_data_line_extracts_id_kind_and_data() {
+        let line =
+            r#"data: {"id":42,"sessionId":"s1","type":"assistant.delta","data":{"text":"olá"}}"#;
+        let event = parse_sse_data_line(line).expect("evento válido");
+        assert_eq!(event.id, 42);
+        assert_eq!(event.kind, "assistant.delta");
+        assert_eq!(event.data["text"], "olá");
+
+        assert!(parse_sse_data_line("event: assistant.delta").is_none());
+        assert!(parse_sse_data_line("data: not-json").is_none());
+    }
 }

@@ -23,6 +23,15 @@ cargo build -p novidia-cli --bin novidia   # binário do harness
 
 ## Rodar
 
+Na raiz do repositório, o atalho [`run-app.sh`](../run-app.sh) compila, sobe o proxy e o host local automaticamente (se ainda não estiverem ativos) e abre a janela:
+
+```bash
+./run-app.sh             # inicia proxy + host + app
+./run-app.sh --ui-only   # abre apenas a interface gpUI
+```
+
+Para subir cada processo manualmente:
+
 ```bash
 # sobe o host local (HTTP + SSE) e grava o endpoint em $NOVIDIA_HOME/host.json
 NOVIDIA_HOME=/tmp/novidia-home \

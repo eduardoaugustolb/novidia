@@ -1,42 +1,280 @@
-use gpui::prelude::*;
-use gpui::{Context, Div, SharedString, div, px, uniform_list};
+use std::cell::RefCell;
 
-use crate::app::{Playground, Section};
-use crate::theme::{color, solid};
+use gpui::prelude::*;
+use gpui::{Context, Div, SharedString, StatefulInteractiveElement, div, px, uniform_list};
+
+use crate::app::Playground;
+use crate::theme::{palette, radius, type_size};
 use crate::ui::widgets::{
-    Tone, badge, button, bytes, cell, duration_ms, metric, number, panel, percent, table_header,
-    table_row,
+    Tone, badge, bytes, cell, duration_ms, metric, number, panel, percent, table_header, table_row,
 };
 
-/// Conteúdo da seção ativa.
-pub fn render(app: &Playground, cx: &mut Context<Playground>) -> Div {
-    let content = match app.section {
-        Section::Sessions => sessions(app, cx),
-        Section::Terminal => terminal(app, cx),
-        Section::Overview => overview(app),
-        Section::Telemetry => telemetry(app),
-        Section::Resources => resources(app, cx),
-        Section::Tools => tools(app),
-        Section::Profiles => profiles(app, cx),
-        Section::Models => models(app),
-        Section::Logs => logs(app),
-        Section::Config => config(app),
-        Section::Orchestrator => orchestrator(app),
-        Section::Benchmarks => benchmarks(app),
-        Section::Harness => crate::ui::harness::render(app, cx),
-        Section::Plan => crate::ui::plan::render(app, cx),
-        Section::Approvals => crate::ui::approvals::render(app, cx),
-        Section::Schedule => crate::ui::schedule::render(app, cx),
-        Section::Deliverables => crate::ui::deliverables::render(app, cx),
+/// Paleta ativa (respeita a troca de tema em runtime).
+fn pal() -> &'static crate::theme::Palette {
+    palette()
+}
+
+/// Abas do painel Proxy, na ordem do dashboard original.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProxyTab {
+    Activity,
+    Telemetry,
+    Resources,
+    Tools,
+    Profiles,
+    Models,
+    Logs,
+    Config,
+    Orchestrator,
+    Benchmarks,
+    Harness,
+}
+
+impl ProxyTab {
+    pub const ALL: [ProxyTab; 11] = [
+        ProxyTab::Activity,
+        ProxyTab::Telemetry,
+        ProxyTab::Resources,
+        ProxyTab::Tools,
+        ProxyTab::Profiles,
+        ProxyTab::Models,
+        ProxyTab::Logs,
+        ProxyTab::Config,
+        ProxyTab::Orchestrator,
+        ProxyTab::Benchmarks,
+        ProxyTab::Harness,
+    ];
+
+    /// Rótulo da aba (pt-BR).
+    pub fn label(self) -> &'static str {
+        match self {
+            ProxyTab::Activity => "Atividade",
+            ProxyTab::Telemetry => "Telemetria",
+            ProxyTab::Resources => "Recursos",
+            ProxyTab::Tools => "Ferramentas",
+            ProxyTab::Profiles => "Perfis",
+            ProxyTab::Models => "Modelos",
+            ProxyTab::Logs => "Logs",
+            ProxyTab::Config => "Configurações",
+            ProxyTab::Orchestrator => "Orquestrador",
+            ProxyTab::Benchmarks => "Benchmarks",
+            ProxyTab::Harness => "Harness",
+        }
+    }
+}
+
+thread_local! {
+    /// Aba ativa do painel Proxy. O gpUI renderiza na thread principal, então
+    /// um `thread_local!` é suficiente para o estado de apresentação.
+    static ACTIVE_TAB: RefCell<ProxyTab> = const { RefCell::new(ProxyTab::Activity) };
+}
+
+/// Lê a aba ativa do painel Proxy.
+fn active_tab() -> ProxyTab {
+    ACTIVE_TAB.with(|cell| *cell.borrow())
+}
+
+/// Define a aba ativa do painel Proxy.
+fn set_active_tab(tab: ProxyTab) {
+    ACTIVE_TAB.with(|cell| *cell.borrow_mut() = tab);
+}
+
+/// Painel Proxy completo: header com tab strip (abas de 13px com barra ativa
+/// azul de 2px, estilo dsh) e o conteúdo da aba ativa rolável.
+pub fn proxy_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .min_w_0()
+        .child(proxy_header(app, cx))
+        .child(
+            div()
+                .id("proxy-content")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(20.))
+                .pb(px(24.))
+                .child(proxy_content(app, cx)),
+        )
+}
+
+/// Header do painel Proxy: título, botão sidebar, subtítulo e tab strip rolável.
+fn proxy_header(app: &Playground, cx: &mut Context<Playground>) -> Div {
+    let active = active_tab();
+    let mut strip = div()
+        .id("proxy-tab-strip")
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .overflow_x_scroll();
+    for tab in ProxyTab::ALL {
+        let is_active = tab == active;
+        strip = strip.child(
+            div()
+                .id(SharedString::from(format!("proxy-tab-{:?}", tab)))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .flex_none()
+                .whitespace_nowrap()
+                .h(px(32.))
+                .px(px(10.))
+                .rounded_t(px(radius::SM))
+                .text_size(px(type_size::TABS))
+                .line_height(px(16.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if is_active {
+                    pal().label_primary
+                } else {
+                    pal().label_tertiary
+                })
+                .border_b_2()
+                .border_color(if is_active {
+                    pal().state_business_primary
+                } else {
+                    crate::theme::transparent(0x00000000)
+                })
+                .hover(|style| {
+                    style
+                        .bg(pal().interactive_bg_hover)
+                        .text_color(pal().label_primary)
+                })
+                .active(|style| style.bg(pal().interactive_bg_active))
+                .on_click(cx.listener(move |_app, _event, _window, cx| {
+                    set_active_tab(tab);
+                    cx.notify();
+                }))
+                .child(tab.label()),
+        );
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .px(px(20.))
+        .pt(px(16.))
+        .border_b_1()
+        .border_color(pal().border_l2)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(crate::ui::shell::sidebar_toggle_button(app, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(pal().label_primary)
+                                .child("Proxy"),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .text_color(pal().label_caption)
+                                .child(
+                                    "Consolidado do proxy NVIDIA: uso, telemetria e roteamento.",
+                                ),
+                        ),
+                ),
+        )
+        .child(strip)
+}
+
+/// Conteúdo da aba ativa do painel Proxy, reaproveitando as visões antigas.
+fn proxy_content(app: &Playground, cx: &mut Context<Playground>) -> Div {
+    let content = match active_tab() {
+        ProxyTab::Activity => overview(app),
+        ProxyTab::Telemetry => telemetry(app),
+        ProxyTab::Resources => resources(app, cx),
+        ProxyTab::Tools => tools(app),
+        ProxyTab::Profiles => profiles(app, cx),
+        ProxyTab::Models => models(app),
+        ProxyTab::Logs => logs(app),
+        ProxyTab::Config => config(app),
+        ProxyTab::Orchestrator => orchestrator(app),
+        ProxyTab::Benchmarks => benchmarks(app),
+        ProxyTab::Harness => crate::ui::harness::render(app, cx),
     };
-    div().flex_1().min_h_0().p(px(20.)).child(content)
+    div().flex_1().min_h_0().pt(px(20.)).child(content)
+}
+
+/// Painel real de Plugins e Extensões do harness (`ui-plugin-manager`):
+/// exibe bundles carregados (Skills, Servidores MCP e Ferramentas) em cards
+/// agrupados com badges de estado e expansão de detalhes.
+pub fn plugins_panel(app: &Playground, cx: &mut Context<Playground>) -> gpui::Stateful<Div> {
+    let p = pal();
+    let skills_count = app.harness_skills.as_ref().map(|v| v.len()).unwrap_or(0);
+    let servers_count = app.harness_servers.as_ref().map(|v| v.len()).unwrap_or(0);
+    let tools_count = app.harness_tools.as_ref().map(|v| v.len()).unwrap_or(0);
+    let total = skills_count + servers_count + tools_count;
+
+    let summary = metrics_row(vec![
+        metric("Bundles ativos", number(total as i64)),
+        metric("Skills", number(skills_count as i64)),
+        metric("Servidores MCP", number(servers_count as i64)),
+        metric("Ferramentas", number(tools_count as i64)),
+    ]);
+
+    let body: gpui::AnyElement = if !app.host_online
+        && app.harness_skills.is_none()
+        && app.harness_servers.is_none()
+        && app.harness_tools.is_none()
+    {
+        panel(
+            "Bundles do harness",
+            Some("Conecte ao host local para listar extensões instaladas".into()),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .py(px(8.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.label_secondary)
+                        .child("Host local offline."),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.label_caption)
+                        .child("Inicie `novidia serve` para carregar skills, servidores MCP e catálogo de ferramentas."),
+                ),
+        )
+        .into_any_element()
+    } else {
+        crate::ui::harness::render(app, cx).into_any_element()
+    };
+
+    div()
+        .id("plugins-scroll")
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .size_full()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p(px(20.))
+        .child(summary)
+        .child(body)
 }
 
 fn empty(message: impl Into<SharedString>) -> Div {
     div()
         .py(px(12.))
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(pal().label_caption)
         .child(message.into())
 }
 
@@ -46,10 +284,10 @@ fn metrics_row(items: Vec<Div>) -> Div {
         .flex_wrap()
         .gap(px(16.))
         .p(px(16.))
-        .rounded(px(13.))
+        .rounded(px(radius::XL))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::PANEL))
+        .border_color(pal().border_l4)
+        .bg(pal().card_fill)
         .children(items)
 }
 
@@ -143,8 +381,8 @@ fn overview(app: &Playground) -> Div {
                     .gap(px(12.))
                     .px(px(10.))
                     .py(px(8.))
-                    .rounded(px(7.))
-                    .bg(solid(color::CONTROL))
+                    .rounded(px(radius::SM))
+                    .bg(pal().bg_layer_2)
                     .child(
                         div()
                             .flex()
@@ -154,10 +392,10 @@ fn overview(app: &Playground) -> Div {
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(solid(color::INK))
+                                    .text_color(pal().label_primary)
                                     .child(account.id.clone()),
                             )
-                            .child(div().text_xs().text_color(solid(color::MUTED)).child(
+                            .child(div().text_xs().text_color(pal().label_caption).child(
                                 if account.is_api() {
                                     "API NVIDIA".to_string()
                                 } else {
@@ -167,7 +405,9 @@ fn overview(app: &Playground) -> Div {
                     )
                     .child(badge(state_label, tone))
             }))
-            .child(empty("Nenhuma conexão configurada."))
+            .when(state.accounts.is_empty(), |this| {
+                this.child(empty("Nenhuma conexão configurada."))
+            })
             .child(
                 div()
                     .flex()
@@ -342,8 +582,8 @@ fn tools(app: &Playground) -> Div {
                             .gap(px(12.))
                             .px(px(10.))
                             .py(px(7.))
-                            .rounded(px(7.))
-                            .bg(solid(color::CONTROL))
+                            .rounded(px(radius::SM))
+                            .bg(pal().bg_layer_2)
                             .child(
                                 div()
                                     .flex()
@@ -351,10 +591,10 @@ fn tools(app: &Playground) -> Div {
                                     .child(
                                         div()
                                             .text_sm()
-                                            .text_color(solid(color::INK))
+                                            .text_color(pal().label_primary)
                                             .child(item.name.clone()),
                                     )
-                                    .child(div().text_xs().text_color(solid(color::MUTED)).child(
+                                    .child(div().text_xs().text_color(pal().label_caption).child(
                                         format!(
                                             "{} tokens · {} por uso",
                                             number(item.tokens),
@@ -429,8 +669,8 @@ fn profiles(app: &Playground, cx: &mut Context<Playground>) -> Div {
             .gap(px(12.))
             .px(px(12.))
             .py(px(10.))
-            .rounded(px(7.))
-            .bg(solid(color::CONTROL))
+            .rounded(px(radius::SM))
+            .bg(pal().bg_layer_2)
             .child(
                 div()
                     .flex()
@@ -440,10 +680,10 @@ fn profiles(app: &Playground, cx: &mut Context<Playground>) -> Div {
                         div()
                             .text_sm()
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(solid(color::INK))
+                            .text_color(pal().label_primary)
                             .child(profile.clone()),
                     )
-                    .child(div().text_xs().text_color(solid(color::MUTED)).child(
+                    .child(div().text_xs().text_color(pal().label_caption).child(
                         if mascot.is_empty() {
                             "Perfil do Playground".to_string()
                         } else {
@@ -536,51 +776,55 @@ fn logs(app: &Playground) -> Div {
     panel(
         "Logs",
         Some("Operações recentes do proxy.".into()),
-        div().flex().flex_col().gap(px(6.)).child(uniform_list(
-            "playground-logs",
-            entries.len(),
-            move |range, _window, _cx| {
-                range
-                    .map(|index| {
-                        let entry = &entries[index];
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .px(px(10.))
-                            .py(px(6.))
-                            .rounded(px(7.))
-                            .bg(solid(color::CONTROL))
-                            .child(
-                                div()
-                                    .w(px(180.))
-                                    .text_xs()
-                                    .text_color(solid(color::MUTED))
-                                    .child(entry.at.to_string()),
-                            )
-                            .child(badge(
-                                match entry.level.as_str() {
-                                    "warn" => "Aviso",
-                                    "error" => "Erro",
-                                    _ => "Info",
-                                },
-                                match entry.level.as_str() {
-                                    "warn" => Tone::Waiting,
-                                    "error" => Tone::Error,
-                                    _ => Tone::Muted,
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_sm()
-                                    .text_color(solid(color::INK))
-                                    .child(entry.message.clone()),
-                            )
-                    })
-                    .collect()
-            },
-        )),
+        div().flex().flex_col().gap(px(6.)).h(px(420.)).child(
+            uniform_list(
+                "playground-logs",
+                entries.len(),
+                move |range, _window, _cx| {
+                    let p = pal();
+                    range
+                        .map(|index| {
+                            let entry = &entries[index];
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(12.))
+                                .px(px(10.))
+                                .py(px(6.))
+                                .rounded(px(radius::SM))
+                                .bg(p.bg_layer_2)
+                                .child(
+                                    div()
+                                        .w(px(180.))
+                                        .text_xs()
+                                        .text_color(p.label_caption)
+                                        .child(entry.at.to_string()),
+                                )
+                                .child(badge(
+                                    match entry.level.as_str() {
+                                        "warn" => "Aviso",
+                                        "error" => "Erro",
+                                        _ => "Info",
+                                    },
+                                    match entry.level.as_str() {
+                                        "warn" => Tone::Waiting,
+                                        "error" => Tone::Error,
+                                        _ => Tone::Muted,
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_sm()
+                                        .text_color(p.label_primary)
+                                        .child(entry.message.clone()),
+                                )
+                        })
+                        .collect()
+                },
+            )
+            .size_full(),
+        ),
     )
 }
 
@@ -613,19 +857,19 @@ fn config(app: &Playground) -> Div {
                     .gap(px(16.))
                     .px(px(10.))
                     .py(px(8.))
-                    .rounded(px(7.))
-                    .bg(solid(color::CONTROL))
+                    .rounded(px(radius::SM))
+                    .bg(pal().bg_layer_2)
                     .child(
                         div()
                             .text_sm()
-                            .text_color(solid(color::MUTED))
+                            .text_color(pal().label_caption)
                             .child(setting.label.clone()),
                     )
                     .child(
                         div()
                             .text_sm()
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(solid(color::INK))
+                            .text_color(pal().label_primary)
                             .child(value),
                     )
             })),
@@ -646,8 +890,8 @@ fn config(app: &Playground) -> Div {
                     .items_center()
                     .justify_between()
                     .gap(px(16.))
-                    .child(div().text_sm().text_color(solid(color::MUTED)).child(label))
-                    .child(div().text_sm().text_color(solid(color::INK)).child(value))
+                    .child(div().text_sm().text_color(pal().label_caption).child(label))
+                    .child(div().text_sm().text_color(pal().label_primary).child(value))
             })),
     );
 
@@ -657,343 +901,6 @@ fn config(app: &Playground) -> Div {
         .gap(px(14.))
         .child(settings)
         .child(runtime)
-}
-
-// ----------------------------------------------------------------- Sessões
-
-/// Seletor de modelo: cada opção mostra a janela de contexto como prévia.
-fn model_picker(app: &Playground, cx: &mut Context<Playground>) -> Div {
-    if app.models.is_empty() {
-        return div();
-    }
-    let selected = app.selected_model.clone();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .mt(px(4.))
-        .child(
-            div()
-                .text_xs()
-                .text_color(solid(color::MUTED))
-                .child("Modelo das próximas mensagens"),
-        )
-        .children(app.models.iter().map(|model| {
-            let id = model.id.clone();
-            let active = selected.as_deref() == Some(model.id.as_str());
-            let label = match model.context_length {
-                Some(context) => format!("{} · {}k", model.id, context / 1000),
-                None => model.id.clone(),
-            };
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .px(px(10.))
-                .py(px(7.))
-                .rounded(px(7.))
-                .border_1()
-                .border_color(if active {
-                    solid(color::ACCENT)
-                } else {
-                    solid(color::LINE)
-                })
-                .bg(if active {
-                    crate::theme::with_alpha(color::ACCENT, 0.14)
-                } else {
-                    solid(color::CONTROL)
-                })
-                .cursor_pointer()
-                .id(SharedString::from(format!("model-{id}")))
-                .on_click(cx.listener(move |app, _event, _window, cx| {
-                    app.select_model(Some(id.clone()), cx);
-                }))
-                .child(div().text_sm().text_color(solid(color::INK)).child(label))
-                .child(badge(
-                    if active { "em uso" } else { "disponível" }.to_string(),
-                    if active { Tone::Busy } else { Tone::Muted },
-                ))
-        }))
-}
-
-fn sessions(app: &Playground, cx: &mut Context<Playground>) -> Div {
-    let model_picker = model_picker(app, cx);
-    let list = panel(
-        "Sessões",
-        Some(format!("{} disponíveis", app.sessions.len()).into()),
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(button(
-                "Nova sessão",
-                true,
-                cx.listener(|app, _event, _window, cx| app.create_session(cx)),
-            ))
-            .child(model_picker)
-            .children(app.sessions.iter().map(|session| {
-                let id = session.id.clone();
-                let selected = app.active_session.as_deref() == Some(session.id.as_str());
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .px(px(12.))
-                    .py(px(10.))
-                    .rounded(px(7.))
-                    .bg(if selected {
-                        crate::theme::with_alpha(color::ACCENT, 0.14)
-                    } else {
-                        solid(color::CONTROL)
-                    })
-                    .cursor_pointer()
-                    .id(SharedString::from(session.id.clone()))
-                    .on_click(cx.listener(move |app, _event, _window, cx| {
-                        app.select_session(id.clone(), cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(solid(color::INK))
-                                    .child(session.title.clone()),
-                            )
-                            .child(div().text_xs().text_color(solid(color::MUTED)).child(
-                                if session.model.is_empty() {
-                                    session.id.clone()
-                                } else {
-                                    format!("{} · {}", session.model, session.id)
-                                },
-                            )),
-                    )
-                    .child(badge(
-                        session.status.clone(),
-                        if session.status == "running" {
-                            Tone::Busy
-                        } else {
-                            Tone::Muted
-                        },
-                    ))
-            })),
-    );
-
-    let conversation = panel(
-        "Conversa",
-        app.active_session
-            .clone()
-            .map(|id| format!("Sessão {}", id).into()),
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .children(app.messages.iter().map(|message| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .px(px(12.))
-                    .py(px(9.))
-                    .rounded(px(9.))
-                    .bg(solid(color::CONTROL))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(solid(color::MUTED))
-                            .child(message.role.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(solid(color::INK))
-                            .child(message.text.clone()),
-                    )
-            }))
-            .child(empty("Selecione uma sessão para ver a conversa.")),
-    );
-
-    let live = if app.live_text.trim().is_empty() {
-        div()
-    } else {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .px(px(12.))
-            .py(px(9.))
-            .rounded(px(9.))
-            .bg(crate::theme::with_alpha(color::ACCENT, 0.08))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(solid(color::MUTED))
-                    .child("assistant · ao vivo"),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(solid(color::INK))
-                    .child(app.live_text.clone()),
-            )
-    };
-
-    let approval = app.pending_approval.as_ref().map(|approval| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .px(px(14.))
-            .py(px(12.))
-            .rounded(px(9.))
-            .bg(solid(color::PANEL))
-            .border_1()
-            .border_color(solid(color::LINE))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(solid(color::INK))
-                            .child(format!("Tool aguarda aprovação: {}", approval.tool)),
-                    )
-                    .child(badge("Pendente", Tone::Busy)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(solid(color::MUTED))
-                    .child(approval.arguments.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(button(
-                        "Aprovar",
-                        true,
-                        cx.listener(|app, _event, _window, cx| app.resolve_approval(true, cx)),
-                    ))
-                    .child(button(
-                        "Recusar",
-                        false,
-                        cx.listener(|app, _event, _window, cx| app.resolve_approval(false, cx)),
-                    )),
-            )
-    });
-
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(14.))
-        .child(list)
-        .child(conversation)
-        .child(live)
-        .child(approval.unwrap_or_else(|| div()))
-        .child(crate::ui::composer::composer(app, cx))
-}
-
-// ----------------------------------------------------------------- Terminal
-
-/// Terminal local: saída do processo + campo de entrada.
-fn terminal(app: &Playground, cx: &mut Context<Playground>) -> Div {
-    let running = app.terminal.is_some();
-
-    let output = div()
-        .flex_1()
-        .min_h_0()
-        .px(px(12.))
-        .py(px(10.))
-        .rounded(px(8.))
-        .bg(solid(color::PANEL))
-        .border_1()
-        .border_color(solid(color::LINE))
-        .text_sm()
-        .text_color(solid(color::INK))
-        .child(if app.terminal_lines.is_empty() {
-            div()
-                .text_color(solid(color::MUTED))
-                .child("Inicie o terminal para abrir um shell local.")
-        } else {
-            div().children(
-                app.terminal_lines
-                    .iter()
-                    .map(|line| div().child(line.clone())),
-            )
-        });
-
-    let field = div()
-        .flex_1()
-        .min_w_0()
-        .px(px(12.))
-        .py(px(10.))
-        .rounded(px(8.))
-        .bg(solid(color::PANEL))
-        .border_1()
-        .border_color(solid(color::LINE))
-        .text_sm()
-        .text_color(solid(color::INK))
-        .child(if app.terminal_draft.is_empty() {
-            div().text_color(solid(color::MUTED)).child("$ ")
-        } else {
-            div().child(format!("$ {}", app.terminal_draft))
-        });
-
-    let actions = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(button(
-            if running {
-                "Terminal em execução"
-            } else {
-                "Iniciar terminal"
-            },
-            !running,
-            cx.listener(|app, _event, _window, cx| app.start_terminal(cx)),
-        ))
-        .child(button(
-            "Enviar",
-            running,
-            cx.listener(|app, _event, _window, cx| app.send_terminal_line(cx)),
-        ));
-
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .flex_1()
-                .min_h_0()
-                .child(output),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    field
-                        .track_focus(&app.terminal_focus.clone())
-                        .on_key_down(cx.listener(Playground::on_terminal_key)),
-                )
-                .child(actions),
-        )
 }
 
 // ----------------------------------------------------------- Orquestrador
@@ -1079,19 +986,19 @@ fn optional_tps(value: Option<f64>) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
-/// Intensidade monocromática de um score (0 a 100).
+/// Intensidade semântica de um score (0 a 100) adaptada ao tema ativo.
 fn score_heat(score: f64) -> gpui::Rgba {
+    let p = pal();
     let value = score.clamp(0.0, 100.0);
-    let hex = if value >= 85.0 {
-        color::HEAT_4
+    if value >= 85.0 {
+        p.state_success
     } else if value >= 70.0 {
-        color::HEAT_3
+        p.state_business_primary
     } else if value >= 50.0 {
-        color::HEAT_2
+        p.label_secondary
     } else {
-        color::HEAT_1
-    };
-    solid(hex)
+        p.label_caption
+    }
 }
 
 /// Linha rótulo/valor usada nos painéis de configuração.
@@ -1103,19 +1010,19 @@ fn config_row(label: impl Into<SharedString>, value: impl Into<SharedString>) ->
         .gap(px(16.))
         .px(px(10.))
         .py(px(8.))
-        .rounded(px(7.))
-        .bg(solid(color::CONTROL))
+        .rounded(px(radius::SM))
+        .bg(pal().bg_layer_2)
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::MUTED))
+                .text_color(pal().label_caption)
                 .child(label.into()),
         )
         .child(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(solid(color::INK))
+                .text_color(pal().label_primary)
                 .child(value.into()),
         )
 }

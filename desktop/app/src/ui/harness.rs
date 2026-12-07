@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Context, Div, StatefulInteractiveElement, div, px};
 
 use crate::app::Playground;
-use crate::theme::{color, solid};
+use crate::theme::palette;
 use crate::ui::widgets::{Tone, badge, panel};
 
 /// Rótulo e tom do status de um servidor MCP.
@@ -40,23 +40,25 @@ fn loading(message: &str) -> Div {
     div()
         .py(px(12.))
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(palette().label_caption)
         .child(message.to_string())
 }
 
 fn empty_state(message: &str) -> Div {
+    let p = palette();
     div()
         .px(px(12.))
         .py(px(14.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
+        .border_color(p.border_l2)
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(p.label_caption)
         .child(message.to_string())
 }
 
 fn error_state(message: &str) -> Div {
+    let p = palette();
     div()
         .flex()
         .flex_col()
@@ -65,22 +67,23 @@ fn error_state(message: &str) -> Div {
         .py(px(12.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::DANGER_SURFACE))
+        .border_color(p.border_l2)
+        .bg(p.state_error_wash)
         .child(badge("Erro", Tone::Error))
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(message.to_string()),
         )
 }
 
 /// Anel de foco visível para os itens acionáveis da seção.
 fn focused(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
+    let p = palette();
     style
-        .border_color(solid(color::ACCENT))
-        .bg(crate::theme::with_alpha(color::ACCENT, 0.12))
+        .border_color(p.state_business_primary)
+        .bg(p.interactive_bg_hover)
 }
 
 /// Seção Harness: skills, servidores MCP e catálogo de tools.
@@ -111,6 +114,7 @@ fn skills_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                     let expanded = app.harness_expanded.contains(&key);
                     let toggle_key = key.clone();
                     let toggle_key_click = toggle_key.clone();
+                    let p = palette();
                     div()
                         .flex()
                         .flex_col()
@@ -119,12 +123,13 @@ fn skills_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                         .py(px(10.))
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(solid(color::LINE))
-                        .bg(solid(color::CONTROL))
+                        .border_color(p.border_l2)
+                        .bg(p.bg_layer_2)
                         .cursor_pointer()
                         .id(("harness-skill", index))
                         .tab_index(0)
                         .focus(focused)
+                        .hover(|style| style.bg(palette().interactive_bg_hover))
                         .on_click(cx.listener(move |app, _event, _window, cx| {
                             app.toggle_harness_item(toggle_key_click.clone(), cx);
                         }))
@@ -153,13 +158,13 @@ fn skills_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                                             div()
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(solid(color::INK))
+                                                .text_color(p.label_primary)
                                                 .child(skill.name.clone()),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(solid(color::MUTED))
+                                                .text_color(p.label_caption)
                                                 .child(short(&skill.description, 120)),
                                         ),
                                 )
@@ -191,7 +196,7 @@ fn skills_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                                 ),
                         )
                         .when(expanded, |this| {
-                            this.child(div().text_xs().text_color(solid(color::MUTED)).child(
+                            this.child(div().text_xs().text_color(palette().label_caption).child(
                                 if skill.path.is_empty() {
                                     "Caminho não informado.".to_string()
                                 } else {
@@ -241,6 +246,7 @@ fn servers_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                     } else {
                         server.command.clone()
                     };
+                    let p = palette();
                     div()
                         .flex()
                         .flex_col()
@@ -249,12 +255,13 @@ fn servers_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                         .py(px(10.))
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(solid(color::LINE))
-                        .bg(solid(color::CONTROL))
+                        .border_color(p.border_l2)
+                        .bg(p.bg_layer_2)
                         .cursor_pointer()
                         .id(("harness-mcp", index))
                         .tab_index(0)
                         .focus(focused)
+                        .hover(|style| style.bg(palette().interactive_bg_hover))
                         .on_click(cx.listener(move |app, _event, _window, cx| {
                             app.toggle_harness_item(toggle_key_click.clone(), cx);
                         }))
@@ -283,18 +290,16 @@ fn servers_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                                             div()
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(solid(color::INK))
+                                                .text_color(p.label_primary)
                                                 .child(server.name.clone()),
                                         )
-                                        .child(
-                                            div().text_xs().text_color(solid(color::MUTED)).child(
-                                                if endpoint.is_empty() {
-                                                    "Endpoint não informado".to_string()
-                                                } else {
-                                                    endpoint
-                                                },
-                                            ),
-                                        ),
+                                        .child(div().text_xs().text_color(p.label_caption).child(
+                                            if endpoint.is_empty() {
+                                                "Endpoint não informado".to_string()
+                                            } else {
+                                                endpoint
+                                            },
+                                        )),
                                 )
                                 .child(
                                     div()
@@ -312,7 +317,7 @@ fn servers_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                                     .flex_col()
                                     .gap(px(4.))
                                     .text_xs()
-                                    .text_color(solid(color::MUTED))
+                                    .text_color(palette().label_caption)
                                     .child(if server.tools.is_empty() {
                                         "Nenhuma tool exposta.".to_string()
                                     } else {
@@ -354,6 +359,7 @@ fn tools_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                     let expanded = app.harness_expanded.contains(&key);
                     let toggle_key = key.clone();
                     let toggle_key_click = toggle_key.clone();
+                    let p = palette();
                     div()
                         .flex()
                         .flex_col()
@@ -362,12 +368,13 @@ fn tools_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                         .py(px(10.))
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(solid(color::LINE))
-                        .bg(solid(color::CONTROL))
+                        .border_color(p.border_l2)
+                        .bg(p.bg_layer_2)
                         .cursor_pointer()
                         .id(("harness-tool", index))
                         .tab_index(0)
                         .focus(focused)
+                        .hover(|style| style.bg(palette().interactive_bg_hover))
                         .on_click(cx.listener(move |app, _event, _window, cx| {
                             app.toggle_harness_item(toggle_key_click.clone(), cx);
                         }))
@@ -396,13 +403,13 @@ fn tools_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                                             div()
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(solid(color::INK))
+                                                .text_color(p.label_primary)
                                                 .child(tool.name.clone()),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(solid(color::MUTED))
+                                                .text_color(p.label_caption)
                                                 .child(short(&tool.description, 120)),
                                         ),
                                 )
@@ -416,7 +423,7 @@ fn tools_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                                 )),
                         )
                         .when(expanded, |this| {
-                            this.child(div().text_xs().text_color(solid(color::MUTED)).child(
+                            this.child(div().text_xs().text_color(palette().label_caption).child(
                                 if tool.description.trim().is_empty() {
                                     "Sem descrição publicada.".to_string()
                                 } else {

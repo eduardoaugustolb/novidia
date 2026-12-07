@@ -3,7 +3,7 @@ use gpui::{Context, Div, ElementId, SharedString, StatefulInteractiveElement, di
 
 use crate::api::models::{AgentQuestion, AnswerItem, Approval, QuestionSet};
 use crate::app::{Playground, QuestionDraft};
-use crate::theme::{color, solid};
+use crate::theme::{color, palette};
 use crate::ui::widgets::{Tone, badge, button, panel};
 
 /// Estado de renderização de um retrato vindo do host.
@@ -31,10 +31,10 @@ pub fn focus_ring() -> FocusRing {
 }
 
 fn focused(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
-    let ring = focus_ring();
+    let p = palette();
     style
-        .border_color(solid(ring.border))
-        .bg(crate::theme::with_alpha(ring.border, ring.background_alpha))
+        .border_color(p.state_business_primary)
+        .bg(p.interactive_bg_hover)
 }
 
 /// Chave do handle de foco de um campo de texto livre.
@@ -155,23 +155,25 @@ fn loading(message: &str) -> Div {
     div()
         .py(px(12.))
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(palette().label_caption)
         .child(message.to_string())
 }
 
 fn empty_state(message: &str) -> Div {
+    let p = palette();
     div()
         .px(px(12.))
         .py(px(14.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
+        .border_color(p.border_l2)
         .text_sm()
-        .text_color(solid(color::MUTED))
+        .text_color(p.label_caption)
         .child(message.to_string())
 }
 
 fn error_state(message: &str) -> Div {
+    let p = palette();
     div()
         .flex()
         .flex_col()
@@ -180,19 +182,20 @@ fn error_state(message: &str) -> Div {
         .py(px(12.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::DANGER_SURFACE))
+        .border_color(p.border_l2)
+        .bg(p.state_error_wash)
         .child(badge("Erro", Tone::Error))
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(message.to_string()),
         )
 }
 
 /// Aviso de consulta falha sobre um retrato ainda válido.
 fn stale_notice(error: &str) -> Div {
+    let p = palette();
     div()
         .flex()
         .items_center()
@@ -201,13 +204,13 @@ fn stale_notice(error: &str) -> Div {
         .py(px(9.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::DANGER_SURFACE))
+        .border_color(p.border_l2)
+        .bg(p.state_error_wash)
         .child(badge("Atualização falhou", Tone::Error))
         .child(
             div()
                 .text_sm()
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(format!("Exibindo o último estado válido. {}", error)),
         )
 }
@@ -263,6 +266,7 @@ fn approvals_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
 }
 
 fn approval_card(approval: &Approval, index: usize, cx: &mut Context<Playground>) -> Div {
+    let p = palette();
     let approve_id = approval.id.clone();
     let reject_id = approval.id.clone();
     let arguments = approval_arguments(approval);
@@ -274,8 +278,8 @@ fn approval_card(approval: &Approval, index: usize, cx: &mut Context<Playground>
         .py(px(10.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::CONTROL))
+        .border_color(p.border_l2)
+        .bg(p.bg_layer_2)
         .child(
             div()
                 .flex()
@@ -291,13 +295,13 @@ fn approval_card(approval: &Approval, index: usize, cx: &mut Context<Playground>
                             div()
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(solid(color::INK))
+                                .text_color(p.label_primary)
                                 .child(approval_tool_label(approval)),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(solid(color::MUTED))
+                                .text_color(p.label_caption)
                                 .child(approval_session_label(approval)),
                         ),
                 )
@@ -309,9 +313,9 @@ fn approval_card(approval: &Approval, index: usize, cx: &mut Context<Playground>
                     .px(px(10.))
                     .py(px(8.))
                     .rounded(px(7.))
-                    .bg(solid(color::PANEL))
+                    .bg(p.markdown_code_block)
                     .text_xs()
-                    .text_color(solid(color::MUTED))
+                    .text_color(p.label_caption)
                     .child(arguments.clone()),
             )
         })
@@ -384,6 +388,7 @@ fn question_set_card(app: &Playground, set: &QuestionSet, cx: &mut Context<Playg
                 .is_empty()
     });
     let set_id = set.id.clone();
+    let p = palette();
 
     div()
         .flex()
@@ -393,8 +398,8 @@ fn question_set_card(app: &Playground, set: &QuestionSet, cx: &mut Context<Playg
         .py(px(12.))
         .rounded(px(8.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::CONTROL))
+        .border_color(p.border_l2)
+        .bg(p.bg_layer_2)
         .child(
             div()
                 .flex()
@@ -405,7 +410,7 @@ fn question_set_card(app: &Playground, set: &QuestionSet, cx: &mut Context<Playg
                     div()
                         .text_sm()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(solid(color::INK))
+                        .text_color(p.label_primary)
                         .child(format!("Perguntas da sessão {}", set.session_id)),
                 )
                 .child(badge(
@@ -426,17 +431,17 @@ fn question_set_card(app: &Playground, set: &QuestionSet, cx: &mut Context<Playg
                 .px(px(10.))
                 .py(px(9.))
                 .rounded(px(7.))
-                .bg(solid(color::PANEL))
+                .bg(p.card_fill)
                 .child(
                     div()
                         .text_xs()
-                        .text_color(solid(color::MUTED))
+                        .text_color(p.label_caption)
                         .child("Prévia da resposta"),
                 )
                 .child(
                     div()
                         .text_sm()
-                        .text_color(solid(color::INK))
+                        .text_color(p.label_primary)
                         .child(preview_text(
                             &answers
                                 .iter()
@@ -485,6 +490,7 @@ fn question_block(
     let custom = answer.custom.clone();
     let set_id = set.id.clone();
     let multi_select = question.multi_select;
+    let p = palette();
 
     div()
         .flex()
@@ -493,7 +499,7 @@ fn question_block(
         .px(px(10.))
         .py(px(10.))
         .rounded(px(7.))
-        .bg(solid(color::PANEL))
+        .bg(p.card_fill)
         .child(
             div()
                 .flex()
@@ -503,7 +509,7 @@ fn question_block(
                     div()
                         .text_xs()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(solid(color::MUTED))
+                        .text_color(p.label_caption)
                         .child(question_header(question)),
                 )
                 .child(badge(
@@ -519,7 +525,7 @@ fn question_block(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(solid(color::INK))
+                .text_color(p.label_primary)
                 .child(question.question.clone()),
         )
         .children(
@@ -535,6 +541,7 @@ fn question_block(
                     let key_set = set_id.clone();
                     let key_question = question.id.clone();
                     let key_option = option.clone();
+                    let p = palette();
                     div()
                         .flex()
                         .items_center()
@@ -543,15 +550,15 @@ fn question_block(
                         .py(px(7.))
                         .rounded(px(7.))
                         .border_1()
-                        .border_color(solid(if is_selected {
-                            color::ACCENT
+                        .border_color(if is_selected {
+                            p.state_business_primary
                         } else {
-                            color::LINE
-                        }))
+                            p.border_l2
+                        })
                         .bg(if is_selected {
-                            crate::theme::with_alpha(color::ACCENT, 0.14)
+                            p.sidebar_nav_item_active
                         } else {
-                            solid(color::CONTROL)
+                            p.bg_layer_2
                         })
                         .cursor_pointer()
                         .id(ElementId::from(SharedString::from(format!(
@@ -560,6 +567,7 @@ fn question_block(
                         ))))
                         .tab_index(0)
                         .focus(focused)
+                        .hover(|style| style.bg(palette().interactive_bg_hover))
                         .on_click(cx.listener(move |app, _event, _window, cx| {
                             app.toggle_question_option(
                                 &click_set,
@@ -589,17 +597,17 @@ fn question_block(
                             div()
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(solid(if is_selected {
-                                    color::INK
+                                .text_color(if is_selected {
+                                    p.label_primary
                                 } else {
-                                    color::MUTED
-                                }))
+                                    p.label_caption
+                                })
                                 .child(if is_selected { "[x]" } else { "[ ]" }),
                         )
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(solid(color::INK))
+                                .text_color(p.label_primary)
                                 .child(option.clone()),
                         )
                 }),
@@ -623,6 +631,7 @@ fn custom_field(
     let field_id = set.id.clone();
     let field_question = question.id.clone();
 
+    let p = palette();
     let field = div()
         .flex_1()
         .min_w_0()
@@ -630,13 +639,13 @@ fn custom_field(
         .py(px(8.))
         .rounded(px(7.))
         .border_1()
-        .border_color(solid(color::LINE))
-        .bg(solid(color::CONTROL))
+        .border_color(p.border_l2)
+        .bg(p.bg_layer_2)
         .text_sm()
-        .text_color(solid(color::INK))
+        .text_color(p.label_primary)
         .child(if custom.trim().is_empty() {
             div()
-                .text_color(solid(color::MUTED))
+                .text_color(p.label_caption)
                 .child(custom_placeholder(question))
         } else {
             div().child(custom.to_string())
@@ -669,7 +678,7 @@ fn custom_field(
         .child(
             div()
                 .text_xs()
-                .text_color(solid(color::MUTED))
+                .text_color(palette().label_caption)
                 .child("Resposta livre"),
         )
         .child(field)
