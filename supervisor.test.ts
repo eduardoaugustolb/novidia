@@ -31,6 +31,18 @@ function startMockCore(
         }
         return Response.json({ config: { strategy: "balanced" }, tag });
       }
+      if (pathname === "/dashboard/vision") {
+        if (request.method === "POST") {
+          const body = await request.json() as Record<string, unknown>;
+          return Response.json({ ok: true, echo: body, tag });
+        }
+        return Response.json({ config: { strategy: "fastest" }, tag });
+      }
+      if (pathname === "/dashboard/vision/stream") {
+        return new Response("event: snapshot\ndata: {\"config\":{\"strategy\":\"fastest\"}}\n\n", {
+          headers: { "content-type": "text/event-stream" },
+        });
+      }
       if (pathname === "/dashboard/chats/chat_1") {
         return Response.json({ id: "chat_1", status: "completed", tag });
       }
@@ -459,6 +471,26 @@ test("encaminha GET e POST de /dashboard/orchestrator pelo supervisor", async ()
     const chatStream = await fetch(front.url.href + "dashboard/chats/chat_1/stream");
     expect(chatStream.status).toBe(200);
     expect(await chatStream.text()).toContain("event: snapshot");
+
+    const visionGet = await fetch(front.url.href + "dashboard/vision");
+    expect(visionGet.status).toBe(200);
+    expect(await visionGet.json()).toEqual({ config: { strategy: "fastest" }, tag: "orch" });
+
+    const visionPost = await fetch(front.url.href + "dashboard/vision", {
+      method: "POST",
+      headers: { origin: front.url.origin, "content-type": "application/json" },
+      body: JSON.stringify({ action: "configure", config: { strategy: "round_robin" } }),
+    });
+    expect(visionPost.status).toBe(200);
+    expect(await visionPost.json()).toEqual({
+      ok: true,
+      echo: { action: "configure", config: { strategy: "round_robin" } },
+      tag: "orch",
+    });
+
+    const visionStream = await fetch(front.url.href + "dashboard/vision/stream");
+    expect(visionStream.status).toBe(200);
+    expect(await visionStream.text()).toContain("event: snapshot");
   } finally {
     await supervisor.close();
     await front.stop(true);

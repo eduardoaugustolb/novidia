@@ -1,5 +1,5 @@
 import { apiHeaders, apiProxy } from "../../identity";
-import { adapters, type Model } from "../../models";
+import { adapters, visionAdapters, type Model, type VisionModelId } from "../../models";
 import { integer, readEnvironmentSetting, type SettingsReader } from "../config";
 import { abortError, UpstreamError } from "../failures";
 import { SseParser } from "../sse";
@@ -10,7 +10,8 @@ const requestsPerMinute = 40;
 const minuteMs = 60_000;
 const requestsByKey = new Map<bigint, number[]>();
 
-async function* predictNvidiaApi(
+async function* invokeNvidiaEndpoint(
+  endpoint: string, includeUsage: boolean,
   name: string, key: string, fingerprint: bigint, payload: Json, signal: AbortSignal,
   settings: SettingsReader = readEnvironmentSetting,
 ): AsyncGenerator<Step, void, void> {
@@ -40,21 +41,26 @@ async function* predictNvidiaApi(
       });
     }
     arm(integer(settings("PLAYGROUND_FIRST_BYTE_TIMEOUT"), 300_000));
+    const bodyPayload = includeUsage && !payload.stream_options
+      ? { ...payload, stream_options: { include_usage: true } }
+      : payload;
+    const streaming = payload.stream !== false;
     const init: RequestInit & { proxy?: string } = {
       method: "POST",
-      headers: { authorization: "Bearer " + key, "content-type": "application/json", accept: "text/event-stream", ...identityHeaders },
-      // Sem `include_usage` a API não manda o chunk final de tokens e o painel
-      // fica sem contagem real de uso.
-      body: JSON.stringify(payload.stream_options
-        ? payload
-        : { ...payload, stream_options: { include_usage: true } }),
+      headers: {
+        authorization: "Bearer " + key,
+        "content-type": "application/json",
+        accept: streaming ? "text/event-stream" : "application/json",
+        ...identityHeaders,
+      },
+      body: JSON.stringify(bodyPayload),
       redirect: "error",
       signal: controller,
     };
     if (proxy) init.proxy = proxy;
     requests.push(Date.now());
     requestsByKey.set(fingerprint, requests);
-    response = await fetch(nvidiaApi + "/chat/completions", init);
+    response = await fetch(endpoint, init);
     const upstreamWaitMs = Date.now() - tStart;
     yield {
       kind: "timing",
@@ -67,7 +73,26 @@ async function* predictNvidiaApi(
     const retryAfter = response.headers.get("retry-after");
     const headers: Record<string, string> = retryAfter === null ? {} : { "retry-after": retryAfter };
     if (!response.ok) throw new UpstreamError(response.status, "A API da NVIDIA recusou a requisição (HTTP " + response.status + ").", headers);
-    if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      const data = await response.json();
+      if (data?.error) throw new UpstreamError(502, String(data.error?.message ?? "A API da NVIDIA retornou erro."));
+      yield { kind: "meta", status: response.status, headers };
+      const choice = data?.choices?.[0];
+      const text = choice?.message?.content ?? choice?.text ?? "";
+      yield {
+        kind: "event",
+        event: {
+          id: data?.id,
+          created: data?.created,
+          model: data?.model,
+          choices: [{ index: 0, delta: { content: text }, finish_reason: choice?.finish_reason ?? "stop" }],
+          ...(data?.usage ? { usage: data.usage } : {}),
+        },
+      };
+      return;
+    }
+    if (!response.body || !contentType.includes("text/event-stream")) {
       throw new UpstreamError(502, "A API da NVIDIA retornou uma resposta fora do formato SSE.");
     }
     const parser = new SseParser();
@@ -126,7 +151,13 @@ export async function loadNvidiaApiSources(env = process.env): Promise<NvidiaApi
       const fingerprint = Bun.hash(key);
       return {
         kind: "nvidia-api" as const, account: name, models, fingerprint: fingerprint.toString(36),
-        predict: (payload: Json, signal: AbortSignal, settings?: SettingsReader) => predictNvidiaApi(name, key, fingerprint, payload, signal, settings),
+        predict: (payload: Json, signal: AbortSignal, settings?: SettingsReader) =>
+          invokeNvidiaEndpoint(nvidiaApi + "/chat/completions", true, name, key, fingerprint, payload, signal, settings),
+        predictVision: (visionModel: VisionModelId, payload: Json, signal: AbortSignal, settings?: SettingsReader) => {
+          const spec = visionAdapters[visionModel];
+          const isChat = spec.endpoint === nvidiaApi + "/chat/completions";
+          return invokeNvidiaEndpoint(spec.endpoint, isChat, name, key, fingerprint, payload, signal, settings);
+        },
       };
     } catch {
       console.error("API NVIDIA: falha ao consultar catálogo para " + name + ".");

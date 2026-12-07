@@ -1,5 +1,5 @@
 import type { BrowserContext } from "playwright";
-import type { Model } from "../models";
+import type { AnyModel, Model, VisionModelId } from "../models";
 import type { SettingsReader } from "./config";
 
 export type Json = Record<string, any>;
@@ -25,7 +25,7 @@ export type Step =
   | { kind: "timing"; timing: Partial<TimingBreakdown> };
 
 export type Predict = (
-  context: BrowserContext, model: Model, input: Json, signal: AbortSignal, settings?: SettingsReader,
+  context: BrowserContext, model: AnyModel, input: Json, signal: AbortSignal, settings?: SettingsReader,
 ) => AsyncGenerator<Step, void, void>;
 
 export type BrowserSource = {
@@ -40,6 +40,7 @@ export type NvidiaApiSource = {
   /** Impressão da chave, para detectar rotação sem expor o segredo. */
   fingerprint?: string;
   predict: (input: Json, signal: AbortSignal, settings?: SettingsReader) => AsyncGenerator<Step, void, void>;
+  predictVision?: (model: VisionModelId, input: Json, signal: AbortSignal, settings?: SettingsReader) => AsyncGenerator<Step, void, void>;
 };
 export type ContextSource = BrowserContext | BrowserSource | NvidiaApiSource;
 

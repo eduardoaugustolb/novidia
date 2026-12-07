@@ -617,11 +617,11 @@ export function createSupervisor(options: SupervisorOptions) {
       );
     }
 
-    if (["/dashboard/accounts", "/dashboard/settings", "/dashboard/orchestrator", "/dashboard/benchmarks"].includes(pathname) && request.method === "POST" && !active) {
+    if (["/dashboard/accounts", "/dashboard/settings", "/dashboard/orchestrator", "/dashboard/benchmarks", "/dashboard/vision"].includes(pathname) && request.method === "POST" && !active) {
       return jsonError(false, 409, "Reinício do proxy em andamento. Tente novamente em instantes.");
     }
 
-    if (request.method === "GET" && (pathname === "/dashboard/logs" || pathname === "/dashboard/telemetry" || pathname === "/dashboard/resources" || pathname === "/dashboard/orchestrator" || pathname === "/dashboard/benchmarks" || pathname.startsWith("/dashboard/chats/"))) {
+    if (request.method === "GET" && (pathname === "/dashboard/logs" || pathname === "/dashboard/telemetry" || pathname === "/dashboard/resources" || pathname === "/dashboard/orchestrator" || pathname === "/dashboard/benchmarks" || pathname === "/dashboard/vision" || pathname === "/dashboard/vision/stream" || pathname.startsWith("/dashboard/chats/"))) {
       const immediate = active ?? draining;
       if (immediate) {
         try {

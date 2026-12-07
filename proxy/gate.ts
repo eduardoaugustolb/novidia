@@ -1,4 +1,4 @@
-import { adapters, type Model } from "../models";
+import { adapters, type AnyModel, type Model } from "../models";
 import { abortError, BusyError, ModelCircuitError, UpstreamError, sleep, type Failure } from "./failures";
 import { defaultTransportOrder, type TransportMode, type TransportOrder } from "./config";
 
@@ -25,20 +25,20 @@ export class Gate {
   private active = 0;
   private accounts: {
     active: number;
-    perModel: Map<Model, number>;
+    perModel: Map<AnyModel, number>;
     paused?: boolean;
     exclusive?: boolean;
     tier: number;
     latency?: number;
-    ratings: Map<Model, Rating>;
+    ratings: Map<AnyModel, Rating>;
     revision: number;
     until: number;
     degradedUntil: number;
     failures: number;
   }[];
-  private circuits = new Map<Model, { failedAt: number; until: number; probing: boolean }>();
+  private circuits = new Map<AnyModel, { failedAt: number; until: number; probing: boolean }>();
   private next = 0;
-  private picks = new Map<Model, number>();
+  private picks = new Map<AnyModel, number>();
   private queue = new Set<Waiter>();
   /** Contas retiradas que ainda têm geração em andamento. */
   private retiring = new Set<number>();
@@ -52,7 +52,7 @@ export class Gate {
     private capacity: number,
     private maxWait: number,
     exclusive: boolean[],
-    private supports: (index: number, model: Model) => boolean,
+    private supports: (index: number, model: AnyModel) => boolean,
     private accountConcurrency?: number,
     private retired?: (index: number) => void,
   ) {
@@ -137,7 +137,7 @@ export class Gate {
   }
 
   private findAvailableAccount(
-    model: Model,
+    model: AnyModel,
     exclude?: ReadonlySet<number>,
     preferredTiers?: readonly (number | null)[],
     ignoreGlobalLimit = false,
@@ -174,7 +174,7 @@ export class Gate {
     this.wake();
   }
 
-  record(index: number, model: Model, ms?: number, msPerToken?: number) {
+  record(index: number, model: AnyModel, ms?: number, msPerToken?: number) {
     const account = this.accounts[index];
     const rating: Rating = account.ratings.get(model) ?? { success: 1 };
     rating.success = rating.success * 0.8 + (ms === undefined ? 0 : 0.2);
@@ -201,7 +201,7 @@ export class Gate {
     account.degradedUntil = Math.max(account.degradedUntil, Date.now() + penalty);
   }
 
-  private pick(candidates: number[], model: Model) {
+  private pick(candidates: number[], model: AnyModel) {
     if (candidates.length === 1) return candidates[0];
     const untried = candidates.find(index => !this.accounts[index].ratings.has(model));
     if (untried !== undefined) return untried;
@@ -241,7 +241,7 @@ export class Gate {
     return best;
   }
 
-  private markPicked(index: number, model: Model) {
+  private markPicked(index: number, model: AnyModel) {
     const picks = (this.picks.get(model) ?? 0) + 1;
     this.picks.set(model, picks);
     const ratings = this.accounts[index].ratings;
@@ -250,7 +250,7 @@ export class Gate {
     ratings.set(model, rating);
   }
 
-  circuitError(model: Model, phase: "dispatch" | "active" | "probe" = "dispatch") {
+  circuitError(model: AnyModel, phase: "dispatch" | "active" | "probe" = "dispatch") {
     const circuit = this.circuits.get(model);
     if (!circuit?.until || phase === "probe") return;
     const remaining = circuit.until - Date.now();
@@ -259,7 +259,7 @@ export class Gate {
     }
   }
 
-  recordModelOutcome(model: Model, ok: boolean, recoveryProbe: boolean) {
+  recordModelOutcome(model: AnyModel, ok: boolean, recoveryProbe: boolean) {
     const circuit = this.circuits.get(model);
     if (ok) {
       if (recoveryProbe || !circuit?.until) this.circuits.delete(model);
@@ -284,7 +284,7 @@ export class Gate {
     return this.accounts.length === 1 && !this.accounts[index].exclusive ? Infinity : 1;
   }
 
-  private hasSlot(index: number, model: Model) {
+  private hasSlot(index: number, model: AnyModel) {
     const account = this.accounts[index];
     return !account.paused && Date.now() >= account.until
       && this.transportEnabled(account.tier === 1)
@@ -294,7 +294,7 @@ export class Gate {
   }
 
   /** Consulta somente-leitura usada pelo orquestrador para checar vaga imediata sem alterar o ponteiro. */
-  hasAvailableSlot(model: Model) {
+  hasAvailableSlot(model: AnyModel) {
     if (this.active >= this.capacityLimit || this.circuitError(model)) return false;
     for (let index = 0; index < this.accounts.length; index++) {
       if (this.hasSlot(index, model)) return true;
@@ -334,7 +334,7 @@ export class Gate {
     return Number.isFinite(soonest) ? soonest : 0;
   }
 
-  private cooldownLeft(model?: Model) {
+  private cooldownLeft(model?: AnyModel) {
     const now = Date.now();
     let activeEnabled = 0;
     let soonest = Infinity;
@@ -388,7 +388,7 @@ export class Gate {
     }
   }
 
-  private transferSlot(fromIndex: number, model: Model, exclude: ReadonlySet<number>, preferTier?: number, onlyTier = false): number | null {
+  private transferSlot(fromIndex: number, model: AnyModel, exclude: ReadonlySet<number>, preferTier?: number, onlyTier = false): number | null {
     const preferredTiers = preferTier !== undefined ? (onlyTier ? [preferTier] : [preferTier, preferTier === 1 ? 0 : 1]) : undefined;
     const nextIndex = this.findAvailableAccount(model, exclude, preferredTiers, true);
     if (nextIndex === -1 || nextIndex === fromIndex) return null;
@@ -407,7 +407,7 @@ export class Gate {
     return nextIndex;
   }
 
-  async enter(model: Model, signal: AbortSignal): Promise<GateLease> {
+  async enter(model: AnyModel, signal: AbortSignal): Promise<GateLease> {
     const deadline = Date.now() + this.maxWait;
     let index: number;
     for (;;) {

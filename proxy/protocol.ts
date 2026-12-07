@@ -23,6 +23,29 @@ function textBlock(block: Json): string {
   return block.text;
 }
 
+function claudeImageBlock(block: Json): Json {
+  const source = object(block.source, "image.source");
+  if (source.type === "base64") {
+    if (typeof source.media_type !== "string" || !source.media_type.trim() || typeof source.data !== "string" || !source.data.trim()) {
+      throw new Error("Bloco de imagem base64 inválido.");
+    }
+    return {
+      type: "image_url",
+      image_url: { url: `data:${source.media_type.trim()};base64,${source.data.trim()}` },
+    };
+  }
+  if (source.type === "url") {
+    if (typeof source.url !== "string" || !source.url.trim()) {
+      throw new Error("URL de imagem inválida.");
+    }
+    return {
+      type: "image_url",
+      image_url: { url: source.url.trim() },
+    };
+  }
+  throw new Error("Fonte de imagem não suportada.");
+}
+
 export function openAIRequest(input: Json): Json {
   const { reasoning, include, prompt_cache_key, ...result } = input;
   if (reasoning === undefined) return result;
@@ -58,7 +81,10 @@ export function claudeRequest(input: Json): Json {
     if (role !== "assistant" && role !== "user") throw new Error("role inválido.");
     const parts = blocks(content);
     const text: string[] = [];
+    const contentParts: Json[] = [];
+    let hasImage = false;
     const calls: Json[] = [];
+    const toolImages: Json[] = [];
     for (const part of parts) {
       if (part.type === "tool_use" && role === "assistant") {
         calls.push({
@@ -67,19 +93,37 @@ export function claudeRequest(input: Json): Json {
         });
       } else if (part.type === "tool_result" && role === "user") {
         if (typeof part.tool_use_id !== "string") throw new Error("tool_use_id inválido.");
-        const output = part.content === undefined ? "" : blocks(part.content).map(textBlock).join("\n");
+        const toolBlocks = part.content === undefined ? [] : blocks(part.content);
+        const toolText: string[] = [];
+        for (const sub of toolBlocks) {
+          if (sub.type === "image") toolImages.push(claudeImageBlock(sub));
+          else toolText.push(textBlock(sub));
+        }
+        const output = toolText.join("\n");
         result.messages.push({
           role: "tool", tool_call_id: part.tool_use_id,
           content: part.is_error ? "Error: " + output : output,
         });
+      } else if (part.type === "image") {
+        hasImage = true;
+        contentParts.push(claudeImageBlock(part));
       } else {
-        text.push(textBlock(part));
+        const line = textBlock(part);
+        text.push(line);
+        contentParts.push({ type: "text", text: line });
       }
     }
-    if (text.length || calls.length) {
+    if (text.length || hasImage || calls.length) {
       result.messages.push({
-        role, content: text.length ? text.join("\n") : null,
+        role,
+        content: hasImage ? contentParts : (text.length ? text.join("\n") : null),
         ...(calls.length ? { tool_calls: calls } : {}),
+      });
+    }
+    if (toolImages.length) {
+      result.messages.push({
+        role: "user",
+        content: [{ type: "text", text: "Imagens retornadas pela ferramenta:" }, ...toolImages],
       });
     }
   }

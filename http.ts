@@ -1,6 +1,9 @@
 import type { BrowserContext } from "playwright";
-import { adapters, allModels, defaultModel, isOrchestratorModel, orchestratorModel, selectRequestedModel, type Model, type RequestedModel } from "./models";
-import { createContextLengthLookup } from "./model-metadata";
+import {
+  adapters, allModels, defaultModel, isOrchestratorModel, isVisionModelId, orchestratorModel, selectRequestedModel,
+  type AnyModel, type Model, type RequestedModel, type VisionModelId,
+} from "./models";
+import { createModelMetadataLookup, type ModelMetadata } from "./model-metadata";
 import type { openDashboardState } from "./dashboard-state";
 import { estimateTokens, type ItemKind, type TelemetryRun } from "./telemetry";
 import { createResourceMonitor, type RuntimeAccountSnapshot, type RuntimePoolSnapshot } from "./resources";
@@ -16,6 +19,7 @@ import { Gate } from "./proxy/gate";
 import { loadKeyInventory, planKeySync, type KeyInventory } from "./proxy/keys";
 import { createLiveChatStore, type LiveChatStreamEvent } from "./proxy/live-chats";
 import { createOrchestrator, type OrchestratorConfig, type OrchestratorDecisionReason } from "./proxy/orchestrator";
+import { createVisionManager, hasImagesInMessages, type VisionConfig, type VisionSnapshot } from "./proxy/vision";
 import { ClaudeStream, claudeMessage, claudeRequest, errorFrame, errorResponse, failureHeaders, object, openAIRequest, streamFailure, streamHeaders } from "./proxy/protocol";
 import {
   closeSpares, createBrowser, generate, hasWarmPage, warmPage, warmPoolCapacity,
@@ -46,6 +50,8 @@ export type HandlerOptions = {
   onListening?: (server: { port: number; url: URL }) => void;
   /** Configuração inicial do orquestrador (usada em testes e integrações). */
   orchestrator?: Partial<OrchestratorConfig>;
+  /** Configuração inicial do sistema de visão (usada em testes e integrações). */
+  vision?: Partial<VisionConfig>;
 };
 
 const encoder = new TextEncoder();
@@ -77,7 +83,13 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     sources.map(isNvidiaApi),
     (index, model) => {
       const source = sources[index];
-      return !removed.has(index) && (!isNvidiaApi(source) || source.models.includes(model));
+      if (removed.has(index)) return false;
+      if (isNvidiaApi(source)) {
+        return isVisionModelId(model)
+          ? (Boolean(source.predictVision) || source.models.includes(model as any))
+          : source.models.includes(model as Model);
+      }
+      return model !== "google/paligemma";
     },
     options.accountConcurrency ?? (process.env.PLAYGROUND_ACCOUNT_CONCURRENCY
       ? integer(process.env.PLAYGROUND_ACCOUNT_CONCURRENCY, 1) : undefined),
@@ -86,8 +98,8 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
   );
   const policy = { ...defaults, ...options.retry };
   const keySources = options.keySources ?? (() => loadKeyInventory());
-  const contextLength = createContextLengthLookup();
-  const logs: { id: number; at: number; level: "info" | "warn" | "error"; message: string; account?: string; model?: Model }[] = [];
+  const metadataLookup = createModelMetadataLookup();
+  const logs: { id: number; at: number; level: "info" | "warn" | "error"; message: string; account?: string; model?: AnyModel }[] = [];
   const telemetryStore = dashboard?.state;
   const initialLimits = gate.limits();
   const maxTimer = 2_147_483_647;
@@ -129,6 +141,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
   function readSetting(id: Parameters<SettingsReader>[0]) {
     return Object.hasOwn(saved, id) ? String(saved[id]) : readEnvironmentSetting(id);
   }
+  let vision: ReturnType<typeof createVisionManager> | undefined;
   const applySettings = (changes: Record<string, SettingValue>) => {
     Object.assign(values, changes);
     gate.configure({
@@ -138,6 +151,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       queue: Number(values.queue),
       queueTimeout: Number(values.queueTimeout),
     }, values.priority as TransportOrder, values.transportMode as TransportMode);
+    vision?.notify();
   };
   applySettings(saved);
   const settings = () => fields.map(field => ({ ...field, value: values[field.id] }));
@@ -159,7 +173,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
   /* Chamadas de ferramenta pendentes: ligam o pedido do modelo ao resultado que volta. */
   const pendingCalls = new Map<string, PendingToolCall>();
   let logSequence = 0;
-  const log = (level: typeof logs[number]["level"], message: string, account?: string, model?: Model) => {
+  const log = (level: typeof logs[number]["level"], message: string, account?: string, model?: AnyModel) => {
     if (!dashboard) return;
     logs.push({ id: ++logSequence, at: Date.now(), level, message, account, model });
     if (logs.length > 150) logs.shift();
@@ -190,9 +204,15 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     announce(accountId(index));
     void browsers[index]?.rotate();
   };
-  const modelAvailable = (model: Model) => sources.some((source, index) =>
-    !removed.has(index) && gate.transportEnabled(isNvidiaApi(source))
-    && (!isNvidiaApi(source) || source.models.includes(model)));
+  const modelAvailable = (model: AnyModel) => sources.some((source, index) => {
+    if (removed.has(index) || !gate.transportEnabled(isNvidiaApi(source))) return false;
+    if (isNvidiaApi(source)) {
+      return isVisionModelId(model)
+        ? (Boolean(source.predictVision) || source.models.includes(model as any))
+        : source.models.includes(model as Model);
+    }
+    return model !== "google/paligemma";
+  });
   log("info", "Proxy iniciado com " + sources.length + " conexões.");
 
   const prewarmNext = (activeIndex: number, model: Model) => {
@@ -227,10 +247,13 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     async upstream(index, model, payload, signal) {
       const source = sources[index];
       if (isNvidiaApi(source)) {
+        if (isVisionModelId(model) && source.predictVision) {
+          return { steps: source.predictVision(model, payload, signal, readSetting) };
+        }
         return { steps: source.predict(payload, signal, readSetting) };
       }
       const lease = await browsers[index]!.acquire();
-      prewarmNext(index, model);
+      prewarmNext(index, model as Model);
       const inner = predict(lease.context, model, payload, signal, readSetting);
       const steps = (async function* () {
         try {
@@ -350,6 +373,57 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
   readSetting);
 
   const orchestrator = createOrchestrator({ state: dashboard?.state, initialConfig: options.orchestrator });
+  vision = createVisionManager({
+    state: dashboard?.state,
+    initialConfig: options.vision,
+    isAvailable: model => modelAvailable(model),
+  });
+  const visionManager = vision;
+  visionManager.setInvoker(async (visionModel, payload, signal) => {
+    const started = Date.now();
+    const lease = await gate.enter(visionModel, signal);
+    let captured: RunMetrics | undefined;
+    try {
+      const completion = await run(lease, visionModel, payload, signal, null, undefined, {
+        policy: fastFailoverPolicy,
+        maxAccountSwitches: 2,
+        skipTelemetry: true,
+        skipLiveChat: true,
+        onComplete: metrics => { captured = metrics; },
+      });
+      const message = completion.choices?.[0]?.message;
+      const text = String(message?.content ?? "").trim() || String(message?.reasoning_content ?? "").trim();
+      return {
+        text,
+        ttftMs: captured?.ttftMs,
+        durationMs: captured?.durationMs ?? (Date.now() - started),
+        account: captured?.account ?? accountId(lease.index),
+        transport: captured?.transport ?? (isNvidiaApi(sources[lease.index]) ? "nvidia-api" : "playground"),
+      };
+    } finally {
+      lease.release();
+    }
+  });
+  async function lookupModelMetadata(model: Model, force = false): Promise<ModelMetadata> {
+    const meta = await metadataLookup(adapters[model].page, { force });
+    visionManager.updateTargetMetadata(model, meta);
+    return meta;
+  }
+  async function applyVisionIfNeeded(model: Model, basePayload: Json, signal: AbortSignal): Promise<Json> {
+    if (!hasImagesInMessages(basePayload.messages)) return basePayload;
+    if (!visionManager.getConfig().enabled) return basePayload;
+    const policy = visionManager.getModelPolicy(model);
+    let supportsVision: boolean | undefined;
+    if (policy === "auto") {
+      supportsVision = (await lookupModelMetadata(model)).supportsVision;
+    }
+    if (!visionManager.needsBridge(model, supportsVision)) return basePayload;
+    const bridged = await visionManager.bridgeMessages(model, basePayload.messages, signal);
+    if (bridged.describedImages > 0) {
+      log("info", `Visão descreveu ${bridged.describedImages} imagem(ns) (${bridged.cacheHits} cache, ${bridged.totalVisionMs} ms)`, undefined, model);
+    }
+    return { ...basePayload, messages: bridged.messages };
+  }
   let benchmarkRunning = false;
   const availableModelsList = () => allModels.filter(model => modelAvailable(model));
   const fastFailoverPolicy: Partial<typeof defaults> = {
@@ -766,6 +840,66 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     return errorResponse(false, 400, "Ação inválida.");
   };
 
+  const handleVisionAction = async (input: Json): Promise<Response> => {
+    const action = input.action;
+    if (action === "configure") {
+      try {
+        visionManager.configure(input.config ?? input);
+        log("info", "Configuração de visão atualizada");
+        return Response.json({ ok: true, vision: visionManager.snapshot() }, { headers: { "cache-control": "no-store" } });
+      } catch (error) {
+        return errorResponse(false, 400, error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (action === "benchmark") {
+      try {
+        let requested: VisionModelId[] | undefined;
+        if (input.models !== undefined) {
+          if (!Array.isArray(input.models)) return errorResponse(false, 400, "Lista de modelos de visão inválida.");
+          requested = [];
+          for (const item of input.models) {
+            if (!isVisionModelId(item)) return errorResponse(false, 400, "Modelo de visão inválido: " + String(item));
+            requested.push(item);
+          }
+        }
+        const results = await visionManager.benchmark(requested, {
+          imageUrl: typeof input.imageUrl === "string" ? input.imageUrl : undefined,
+          prompt: typeof input.prompt === "string" ? input.prompt : undefined,
+          signal: adminLifecycle.signal,
+        });
+        log("info", "Teste de latência de visão concluído (" + results.length + " modelos)");
+        return Response.json({ ok: true, results, vision: visionManager.snapshot() }, { headers: { "cache-control": "no-store" } });
+      } catch (error) {
+        const status = error instanceof UpstreamError ? error.status : 502;
+        return errorResponse(false, status, error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (action === "reset_metrics") {
+      visionManager.resetMetrics();
+      log("info", "Métricas de visão zeradas");
+      return Response.json({ ok: true, vision: visionManager.snapshot() }, { headers: { "cache-control": "no-store" } });
+    }
+    if (action === "reset_circuit") {
+      if (input.model !== undefined && !isVisionModelId(input.model)) {
+        return errorResponse(false, 400, "Modelo de visão inválido.");
+      }
+      visionManager.resetCircuit(input.model as VisionModelId | undefined);
+      log("info", "Circuito de visão reaberto", undefined, input.model as VisionModelId | undefined);
+      return Response.json({ ok: true, vision: visionManager.snapshot() }, { headers: { "cache-control": "no-store" } });
+    }
+    if (action === "clear_cache") {
+      visionManager.clearCache();
+      log("info", "Cache de descrições de visão limpo");
+      return Response.json({ ok: true, vision: visionManager.snapshot() }, { headers: { "cache-control": "no-store" } });
+    }
+    if (action === "refresh_metadata") {
+      await Promise.all(allModels.map(model => lookupModelMetadata(model, true)));
+      log("info", "Detalhes dos modelos atualizados via NVIDIA");
+      return Response.json({ ok: true, vision: visionManager.snapshot() }, { headers: { "cache-control": "no-store" } });
+    }
+    return errorResponse(false, 400, "Ação inválida.");
+  };
+
   const resources = dashboard ? createResourceMonitor({ runtime: runtimeSnapshot }) : undefined;
   const supervisorToken = process.env.PLAYGROUND_SUPERVISOR_TOKEN?.trim() || "";
 
@@ -919,6 +1053,60 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       catch { return errorResponse(false, 400, "Ação inválida."); }
       return handleOrchestratorAction(input);
     }
+    if (dashboard && request.method === "GET" && pathname === "/dashboard/vision") {
+      return Response.json(visionManager.snapshot(), { headers: { "cache-control": "no-store" } });
+    }
+    if (dashboard && request.method === "GET" && pathname === "/dashboard/vision/stream") {
+      let cleanup: (() => void) | undefined;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          let closed = false;
+          let heartbeat: ReturnType<typeof setInterval> | undefined;
+          let unsubscribe: (() => void) | undefined;
+          const finishStream = () => {
+            if (closed) return;
+            closed = true;
+            if (heartbeat) clearInterval(heartbeat);
+            request.signal.removeEventListener("abort", finishStream);
+            unsubscribe?.();
+            try { controller.close(); } catch { /* já fechado */ }
+          };
+          cleanup = finishStream;
+          const write = (text: string) => {
+            if (closed) return false;
+            try {
+              controller.enqueue(encoder.encode(text));
+              return true;
+            } catch {
+              finishStream();
+              return false;
+            }
+          };
+          const emitSnapshot = (snap: VisionSnapshot) => {
+            write("event: snapshot\ndata: " + JSON.stringify(snap) + "\n\n");
+          };
+          emitSnapshot(visionManager.snapshot());
+          unsubscribe = visionManager.subscribe(emitSnapshot);
+          heartbeat = setInterval(() => { write(": ping\n\n"); }, 15_000);
+          (heartbeat as any).unref?.();
+          request.signal.addEventListener("abort", finishStream, { once: true });
+          if (request.signal.aborted) finishStream();
+        },
+        cancel() {
+          cleanup?.();
+        },
+      });
+      return new Response(body, { headers: streamHeaders });
+    }
+    if (dashboard && request.method === "POST" && pathname === "/dashboard/vision") {
+      if (request.headers.get("origin") !== publicOrigin || request.headers.get("content-type") !== "application/json") {
+        return errorResponse(false, 403, "Use o dashboard local.");
+      }
+      let input: Json;
+      try { input = object(await request.json(), "vision"); }
+      catch { return errorResponse(false, 400, "Ação inválida."); }
+      return handleVisionAction(input);
+    }
     if (dashboard && request.method === "POST" && pathname === "/dashboard/resources") {
       if (request.headers.get("origin") !== publicOrigin || request.headers.get("content-type") !== "application/json") {
         return errorResponse(false, 403, "Use o dashboard local.");
@@ -984,6 +1172,12 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
         catch { return errorResponse(false, 400, "Ação inválida."); }
         return handleBenchmarksAction(payload);
       }
+      if (action === "vision") {
+        let payload: Json;
+        try { payload = object(input.payload, "vision"); }
+        catch { return errorResponse(false, 400, "Ação inválida."); }
+        return handleVisionAction(payload);
+      }
       const validName = (value: unknown) => typeof value === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
       if (!["add", "rename", "remove", "validate", "mascot", "sync"].includes(action)
         || (action !== "sync" && !validName(id))
@@ -1026,6 +1220,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           for (const source of plan.add) log("info", "Chave da API adicionada", source.account);
           for (const name of removedNames) log("info", "Chave da API removida", name);
           for (const name of retiring) log("info", "Chave da API sai do rodízio ao terminar", name);
+          visionManager.notify();
           return Response.json({
             ok: true,
             added: plan.add.map(source => source.account),
@@ -1069,6 +1264,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           add: "Sessão reconhecida", rename: "Perfil renomeado", remove: "Perfil removido",
           validate: result.authenticated ? "Sessão válida" : "Login necessário",
         } as Record<string, string>)[action], action === "rename" ? name : id);
+        visionManager.notify();
         return Response.json(result);
       } catch (error) {
         return errorResponse(false, 409, error instanceof Error ? error.message : String(error));
@@ -1087,9 +1283,23 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     if (request.method === "GET" && ["/v1/models", "/api.json"].includes(pathname)) {
       const catalog = values.transportMode === "both" ? Object.entries(adapters)
         : Object.entries(adapters).filter(([id]) => modelAvailable(id as Model));
-      const concrete = await Promise.all(catalog.map(async ([id, adapter]) => ({
-        id, object: "model", owned_by: id.split("/")[0], created: 0, context_length: await contextLength(adapter.page),
-      })));
+      const concrete = await Promise.all(catalog.map(async ([id]) => {
+        const modelId = id as Model;
+        const meta = await lookupModelMetadata(modelId);
+        return {
+          id,
+          object: "model",
+          owned_by: id.split("/")[0],
+          created: 0,
+          context_length: meta.contextLength,
+          ...(meta.parameters !== undefined ? { parameters: meta.parameters } : {}),
+          ...(meta.inputModalities !== undefined ? { input_modalities: meta.inputModalities } : {}),
+          ...(meta.outputModalities !== undefined ? { output_modalities: meta.outputModalities } : {}),
+          ...(meta.supportsVision !== undefined ? { supports_vision: meta.supportsVision } : {}),
+          vision_policy: visionManager.getModelPolicy(modelId),
+          vision_effective: visionManager.needsBridge(modelId, meta.supportsVision) ? "bridge" : "native",
+        };
+      }));
       const orchModels = orchestrator.getConfig().models.filter(id => modelAvailable(id));
       const orchConcrete = concrete.filter(item => orchModels.includes(item.id as Model));
       const orchLengths = orchConcrete.map(item => item.context_length).filter((n): n is number => typeof n === "number" && n > 0);
@@ -1207,9 +1417,10 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           const { candidate, payload } = preparedCandidates[i];
           const hasFallback = i < preparedCandidates.length - 1;
           try {
+            const effectivePayload = await applyVisionIfNeeded(candidate.model, payload, request.signal);
             const { completion } = await runOrchestratedAttempt(
               candidate.model,
-              payload,
+              effectivePayload,
               request.signal,
               {
                 policy: hasFallback ? fastFailoverPolicy : undefined,
@@ -1297,9 +1508,10 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
                   send(type, data);
                 }) : undefined;
                 try {
+                  const effectivePayload = await applyVisionIfNeeded(candidate.model, payload, signal);
                   const { completion } = await runOrchestratedAttempt(
                     candidate.model,
-                    payload,
+                    effectivePayload,
                     signal,
                     {
                       policy: hasFallback ? fastFailoverPolicy : undefined,
@@ -1397,8 +1609,8 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     // Um pedido idêntico que ainda está em voo (ou acabou de terminar) é reusado:
     // cobre a retentativa depois do timeout do cliente sem entrar de novo na fila.
     const route = values.transportMode === "both" ? `both:${values.priority}` : String(values.transportMode);
-    const key = flights.key(model, payload, route);
-    const acquireFlight = async (signal: AbortSignal) => {
+    const acquireFlightFor = async (effectivePayload: Json, signal: AbortSignal) => {
+      const key = flights.key(model, effectivePayload, route);
       let flight = flights.find(key);
       if (!flight) {
         const startWait = Date.now();
@@ -1409,15 +1621,16 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           lease.release();
           flight = raced;
         } else {
-          flight = flights.create(key, lease, model, payload, queueMs);
+          flight = flights.create(key, lease, model, effectivePayload, queueMs);
         }
       }
-      return flight;
+      return { flight, key };
     };
 
     if (!input.stream) {
       try {
-        const current = await acquireFlight(request.signal);
+        const effectivePayload = await applyVisionIfNeeded(model, payload, request.signal);
+        const { flight: current, key } = await acquireFlightFor(effectivePayload, request.signal);
         flights.attach(current, false);
         try {
           await flights.wait(current, request.signal);
@@ -1428,6 +1641,9 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           flights.detach(current, key, false);
         }
       } catch (error) {
+        if (request.signal.aborted) {
+          return generationError(499, "O cliente cancelou a requisição.");
+        }
         if (error instanceof BusyError) {
           return generationError(429, error.message, { "retry-after": String(error.retryAfter) });
         }
@@ -1459,9 +1675,13 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           else write(": ping\n\n");
         }, 15_000);
         void (async () => {
-          let current: Awaited<ReturnType<typeof acquireFlight>> | undefined;
+          let current: Awaited<ReturnType<typeof acquireFlightFor>>["flight"] | undefined;
+          let key: string | undefined;
           try {
-            current = await acquireFlight(signal);
+            const effectivePayload = await applyVisionIfNeeded(model, payload, signal);
+            const acquired = await acquireFlightFor(effectivePayload, signal);
+            current = acquired.flight;
+            key = acquired.key;
             flights.attach(current, true);
             if (claude) {
               const stream = new ClaudeStream(model, send);
@@ -1480,7 +1700,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
             clearInterval(heartbeat);
             closed = true;
             try { controller.close(); } catch { /* já fechado */ }
-            if (current) flights.detach(current, key, true);
+            if (current && key) flights.detach(current, key, true);
           }
         })();
       },
@@ -1496,7 +1716,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
   return {
     handler,
     configuration,
-    warmMetadata: () => Promise.all(Object.values(adapters).map(adapter => contextLength(adapter.page))),
+    warmMetadata: () => Promise.all(allModels.map(model => lookupModelMetadata(model))),
     /* Aquece só até o teto global no boot: mantém a resposta rápida sem abrir todas as contas. */
     warm: () => {
       if (!gate.transportEnabled(false) || (gate.transportEnabled(true) && values.priority === "api"

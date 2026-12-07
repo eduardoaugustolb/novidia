@@ -1,5 +1,5 @@
 import type { openDashboardState } from "../dashboard-state";
-import type { Model } from "../models";
+import type { AnyModel, Model } from "../models";
 import { analyzeRequest, classifyName, estimateTokens, scaleToMeasured, type ItemKind, type NamedItem } from "../telemetry";
 import { GLM_DEFAULT_MIN_OUTPUT_TOKENS } from "./config";
 import { abortError, ModelCircuitError, OrchestratorTimeoutError, OutputBudgetError, UpstreamError, classify, defaults, retryDelay, sleep, type Failure } from "./failures";
@@ -8,10 +8,10 @@ import type { LiveChatStore } from "./live-chats";
 import { Completion } from "./protocol";
 import type { Json, Step, TimingBreakdown } from "./types";
 
-export type PendingToolCall = { name: string; kind: ItemKind; model: Model; account: string; at: number };
+export type PendingToolCall = { name: string; kind: ItemKind; model: AnyModel; account: string; at: number };
 
 export type RunMetrics = {
-  model: Model;
+  model: AnyModel;
   account: string;
   transport: "nvidia-api" | "playground";
   ttftMs?: number;
@@ -25,11 +25,13 @@ export type RunOptions = {
   policy?: Partial<Record<Failure, { tries: number; base: number }>>;
   maxAccountSwitches?: number;
   queueMs?: number;
+  skipTelemetry?: boolean;
+  skipLiveChat?: boolean;
   onFirstEvent?: (ttftMs: number) => void;
   onEvent?: () => void;
   onComplete?: (metrics: RunMetrics) => void;
   onFailure?: (info: {
-    model: Model;
+    model: AnyModel;
     account: string;
     transport: "nvidia-api" | "playground";
     failure: Failure;
@@ -44,7 +46,7 @@ type GenerationOptions = {
   accountId: (index: number) => string;
   gate: Pick<Gate, "cooldown" | "penalize" | "record" | "waitForCooldown"> & Partial<Pick<Gate, "circuitError" | "recordModelOutcome" | "revision">>;
   liveChats?: LiveChatStore;
-  log: (level: "info" | "warn" | "error", message: string, account?: string, model?: Model) => void;
+  log: (level: "info" | "warn" | "error", message: string, account?: string, model?: AnyModel) => void;
   pendingCalls: Map<string, PendingToolCall>;
   policy: typeof defaults;
   state?: ReturnType<typeof openDashboardState>;
@@ -52,7 +54,7 @@ type GenerationOptions = {
   /** Troca a máscara após um stall local no Playground. */
   rotateDevice?: (index: number) => void | Promise<void>;
   transport: (index: number) => "nvidia-api" | "playground";
-  upstream: (index: number, model: Model, payload: Json, signal: AbortSignal) => Promise<{
+  upstream: (index: number, model: AnyModel, payload: Json, signal: AbortSignal) => Promise<{
     steps: AsyncGenerator<Step, void, void>;
   }>;
 };
@@ -65,20 +67,20 @@ function describe(event: Json): string {
 export function createRunner({ accountId, gate, liveChats, log, pendingCalls, policy, rotateDevice, state, showGlmReasoning, transport, upstream }: GenerationOptions) {
   /** Executa uma tentativa completa, empurrando cada chunk para `sink`. */
   return async function run(
-    lease: GateLease, model: Model, payload: Json, signal: AbortSignal,
+    lease: GateLease, model: AnyModel, payload: Json, signal: AbortSignal,
     sink: ((event: Json) => boolean) | null, reset?: () => void, runOptions?: RunOptions,
   ) {
     const started = Date.now();
     const activePolicy = runOptions?.policy ? { ...policy, ...runOptions.policy } : policy;
     const maxSwitches = runOptions?.maxAccountSwitches ?? 6;
     const tried = new Set<number>([lease.index]);
-    const chatId = liveChats?.start({
+    const chatId = runOptions?.skipLiveChat ? undefined : liveChats?.start({
       account: accountId(lease.index),
       transport: transport(lease.index),
-      model,
+      model: model as Model,
       messages: payload.messages,
     });
-    log("info", "Geração iniciada", accountId(lease.index), model);
+    log("info", runOptions?.skipTelemetry ? "Visão iniciada" : "Geração iniciada", accountId(lease.index), model);
     let sameAccountAttempt = 0;
     let switches = 0;
     let retriedOutput = false;
@@ -234,7 +236,7 @@ export function createRunner({ accountId, gate, liveChats, log, pendingCalls, po
           }
         }
 
-        if (state) {
+        if (state && !runOptions?.skipTelemetry) {
           try { state.record(model, account, tokens, elapsed); }
           catch (error) {
             log("error", "Falha ao registrar uso", account, model);

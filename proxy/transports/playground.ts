@@ -1,5 +1,5 @@
 import type { BrowserContext, Page, Request } from "playwright";
-import { adapters, type Model } from "../../models";
+import { playgroundPageForModel, type AnyModel } from "../../models";
 import { integer, readEnvironmentSetting, type SettingsReader } from "../config";
 import { abortError, UpstreamError } from "../failures";
 import { SseParser } from "../sse";
@@ -125,7 +125,7 @@ function problemText(raw: string) {
  * ------------------------------------------------------------------ */
 
 type Spare = {
-  model: Model;
+  model: AnyModel;
   page: Promise<Page>;
   timer?: ReturnType<typeof setTimeout>;
   taken?: boolean;
@@ -251,7 +251,9 @@ export function closeSpares(context: BrowserContext) {
  * `PLAYGROUND_WARM_POOL`. Uma página pode ser reaproveitada entre modelos;
  * páginas concorrentes são criadas sob demanda.
  */
-export function warmPage(context: BrowserContext, model: Model, target?: number, settings: SettingsReader = readEnvironmentSetting) {
+export function warmPage(context: BrowserContext, model: AnyModel, target?: number, settings: SettingsReader = readEnvironmentSetting) {
+  const pageUrl = playgroundPageForModel(model);
+  if (!pageUrl) return;
   target ??= spareTarget(settings);
   watchContext(context);
   const list = spareMap(context);
@@ -276,7 +278,7 @@ export function warmPage(context: BrowserContext, model: Model, target?: number,
     const opened = await context.newPage();
     try {
       await opened.addInitScript({ content: "(" + TAP + ")(null);" });
-      await opened.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      await opened.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await waitPageReady(opened);
       return opened;
     } catch (error) {
@@ -304,7 +306,7 @@ export function warmPage(context: BrowserContext, model: Model, target?: number,
 }
 
 function recyclePage(
-  context: BrowserContext, model: Model, page: Page, settings: SettingsReader = readEnvironmentSetting,
+  context: BrowserContext, model: AnyModel, page: Page, settings: SettingsReader = readEnvironmentSetting,
 ): boolean {
   const target = spareTarget(settings);
   const poolLimit = warmPoolCapacity(settings);
@@ -360,7 +362,9 @@ function recyclePage(
   return true;
 }
 
-async function takePage(context: BrowserContext, model: Model): Promise<{ page: Page; warm: boolean; recycled: boolean }> {
+async function takePage(context: BrowserContext, model: AnyModel): Promise<{ page: Page; warm: boolean; recycled: boolean }> {
+  const pageUrl = playgroundPageForModel(model);
+  if (!pageUrl) throw new UpstreamError(502, "O modelo " + model + " não possui página do Playground.");
   const list = spareMap(context);
   const index = list.findIndex(spare => spare.model === model);
   const spare = list[index >= 0 ? index : 0];
@@ -373,7 +377,7 @@ async function takePage(context: BrowserContext, model: Model): Promise<{ page: 
       if (!page.isClosed()) {
         let recycled = Boolean(spare.recycled);
         if (spare.model !== model) {
-          await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
+          await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
           await waitPageReady(page);
           recycled = false;
         }
@@ -387,7 +391,7 @@ async function takePage(context: BrowserContext, model: Model): Promise<{ page: 
 }
 
 export async function* generate(
-  context: BrowserContext, model: Model, input: Json, signal: AbortSignal, settings: SettingsReader = readEnvironmentSetting,
+  context: BrowserContext, model: AnyModel, input: Json, signal: AbortSignal, settings: SettingsReader = readEnvironmentSetting,
 ): AsyncGenerator<Step, void, void> {
   if (signal.aborted) throw abortError(signal);
   const tStart = Date.now();
@@ -514,8 +518,10 @@ export async function* generate(
     });
 
     if (!warm) {
+      const pageUrl = playgroundPageForModel(model);
+      if (!pageUrl) throw new UpstreamError(502, "O modelo " + model + " não possui página do Playground.");
       await page.addInitScript({ content: "(" + TAP + ")(null);" });
-      await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
     }
     if (typeof (page as any).locator === "function") {
       canRecycle = (await page.locator('button[aria-label="Reset"]').count().catch(() => 0)) > 0;

@@ -15,6 +15,34 @@ export const adapters = {
 } satisfies Record<string, Adapter>;
 export type Model = keyof typeof adapters;
 export const allModels = Object.keys(adapters) as Model[];
+
+export const visionAdapters = {
+  "google/paligemma": {
+    label: "Google PaliGemma",
+    transport: "nvidia-api" as const,
+    endpoint: "https://ai.api.nvidia.com/v1/vlm/google/paligemma",
+    maxBase64Chars: 180_000,
+  },
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {
+    label: "NVIDIA Nemotron 3 Nano Omni 30B",
+    transport: "both" as const,
+    endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
+    page: "https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning/playground",
+  },
+} as const;
+export type VisionModelId = keyof typeof visionAdapters;
+export const allVisionModels = Object.keys(visionAdapters) as VisionModelId[];
+export type AnyModel = Model | VisionModelId;
+
+export function isVisionModelId(value: unknown): value is VisionModelId {
+  return typeof value === "string" && Object.hasOwn(visionAdapters, value);
+}
+
+export function playgroundPageForModel(model: string): string | undefined {
+  if (Object.hasOwn(adapters, model)) return adapters[model as Model].page;
+  if (model === "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning") return visionAdapters[model].page;
+  return undefined;
+}
 export const orchestratorModel = "orchestrator" as const;
 export type RequestedModel = Model | typeof orchestratorModel;
 export const defaultModel: Model = "moonshotai/kimi-k3.1-pro";
