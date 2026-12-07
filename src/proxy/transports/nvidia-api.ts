@@ -1,7 +1,7 @@
 import { apiHeaders, apiProxy } from "../../identity";
 import { adapters, visionAdapters, type Model, type VisionModelId } from "../../models";
 import { integer, readEnvironmentSetting, type SettingsReader } from "../config";
-import { abortError, UpstreamError } from "../failures";
+import { abortError, isClientValidationMessage, UpstreamError } from "../failures";
 import { SseParser } from "../sse";
 import type { Json, NvidiaApiSource, Step } from "../types";
 
@@ -76,7 +76,10 @@ async function* invokeNvidiaEndpoint(
     const contentType = response.headers.get("content-type") ?? "";
     if (contentType.includes("application/json")) {
       const data = await response.json();
-      if (data?.error) throw new UpstreamError(502, String(data.error?.message ?? "A API da NVIDIA retornou erro."));
+      if (data?.error) {
+        const msg = String(data.error?.message ?? "A API da NVIDIA retornou erro.");
+        throw new UpstreamError(isClientValidationMessage(msg) ? 400 : 502, msg);
+      }
       yield { kind: "meta", status: response.status, headers };
       const choice = data?.choices?.[0];
       const text = choice?.message?.content ?? choice?.text ?? "";
@@ -105,7 +108,12 @@ async function* invokeNvidiaEndpoint(
       if (chunk.done) break;
       arm(stallMs);
       for (const event of parser.push(decoder.decode(chunk.value, { stream: true }))) {
-        if (event?.error) throw new UpstreamError(502, "A API da NVIDIA interrompeu o stream com erro.");
+        if (event?.error) {
+          const msg = typeof event.error?.message === "string" && event.error.message.trim()
+            ? event.error.message.trim()
+            : "A API da NVIDIA interrompeu o stream com erro.";
+          throw new UpstreamError(isClientValidationMessage(msg) ? 400 : 502, msg);
+        }
         yield { kind: "event", event };
       }
     }

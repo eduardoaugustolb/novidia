@@ -6,7 +6,7 @@ import { chromium, type BrowserContext } from "playwright";
 import { openDashboardState } from "../src/dashboard-state";
 import { createHandler, type Dashboard, type NvidiaApiSource, type Step } from "../src/http";
 import { parseModelMetadata } from "../src/model-metadata";
-import { allModels, allVisionModels, type AnyModel, type VisionModelId } from "../src/models";
+import { allModels, allVisionModels, isVisionModelId, type AnyModel, type VisionModelId } from "../src/models";
 import { claudeRequest } from "../src/proxy/protocol";
 import { createVisionManager, SAMPLE_BENCHMARK_IMAGE_DATA_URL } from "../src/proxy/vision";
 
@@ -143,15 +143,21 @@ test("rodízio inteligente por latência escolhe o modelo mais rápido, faz fail
           nowMs += 80;
           return { text: "Descrição rápida do PaliGemma", ttftMs: 35, durationMs: 80, account: "NVIDIA_API_KEY", transport: "nvidia-api" };
         }
-        nowMs += 420;
-        return { text: "Descrição detalhada do Nemotron", ttftMs: 180, durationMs: 420, account: "pg1", transport: "playground" };
+        if (model === "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning") {
+          nowMs += 420;
+          return { text: "Descrição detalhada do Nemotron", ttftMs: 180, durationMs: 420, account: "pg1", transport: "playground" };
+        }
+        nowMs += 600;
+        return { text: "Descrição detalhada do Mistral", ttftMs: 240, durationMs: 600, account: "pg1", transport: "playground" };
       },
     });
 
-    // Sonda inicial mede ambos os modelos (PaliGemma 80ms, Nemotron 420ms).
-    const first = await manager.describeSingleImage(smallImageDataUrl, "O que há?", new AbortController().signal, { targetModel: "z-ai/glm-5.3-flash" });
-    const second = await manager.describeSingleImage(smallImageDataUrl, "O que há?", new AbortController().signal, { targetModel: "z-ai/glm-5.3-flash" });
-    expect(new Set([first.visionModel, second.visionModel])).toEqual(new Set(allVisionModels));
+    // Sonda inicial mede todos os modelos de visão (PaliGemma 80ms, Nemotron 420ms, Mistral 600ms).
+    const probed = [];
+    for (let i = 0; i < allVisionModels.length; i++) {
+      probed.push(await manager.describeSingleImage(smallImageDataUrl, "O que há?", new AbortController().signal, { targetModel: "z-ai/glm-5.3-flash" }));
+    }
+    expect(new Set(probed.map(item => item.visionModel))).toEqual(new Set(allVisionModels));
 
     // Com ambos medidos e estratégia "fastest", PaliGemma (80ms) vence as próximas chamadas.
     const third = await manager.describeSingleImage(smallImageDataUrl, "Tela", new AbortController().signal);
@@ -221,7 +227,7 @@ test("ponte de visão descreve imagens automaticamente para modelos sem visão n
     const handler = createHandler(
       [{ account: "pg1", launch: async () => ({} as BrowserContext) }, apiSource],
       async function* (_ctx, model, payload) {
-        if (model === "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning") {
+        if (isVisionModelId(model)) {
           visionCalls.push({ model, payload });
           yield* sseReply("Captura via Playground: erro HTTP 500");
           return;
@@ -297,7 +303,7 @@ test("ponte de visão descreve imagens automaticamente para modelos sem visão n
       image_url: { url: smallImageDataUrl },
     });
 
-    // 4. Override manual no dashboard para "bridge" força visão mesmo quando details diz Image.
+    // 4. A política bridge respeita o suporte nativo declarado nos metadados.
     const cfgRes = await handler(new Request(origin + "/dashboard/vision", {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
@@ -321,8 +327,8 @@ test("ponte de visão descreve imagens automaticamente para modelos sem visão n
       }),
     }));
     expect(forcedRes.status).toBe(200);
-    expect(visionCalls).toHaveLength(2);
-    expect(typeof chatCalls.at(-1)!.payload.messages[0].content).toBe("string");
+    expect(visionCalls).toHaveLength(1);
+    expect(Array.isArray(chatCalls.at(-1)!.payload.messages[0].content)).toBe(true);
 
     // /v1/models expõe metadados extraídos e política efetiva de visão.
     const modelsList = await (await handler(new Request(origin + "/v1/models"))).json();
@@ -337,7 +343,7 @@ test("ponte de visão descreve imagens automaticamente para modelos sem visão n
       id: "moonshotai/kimi-k3.1-pro",
       supports_vision: true,
       vision_policy: "bridge",
-      vision_effective: "bridge",
+      vision_effective: "native",
     }));
 
     // 5. Sem API key (somente Playground), Nemotron atende pelo Playground.
@@ -375,6 +381,12 @@ test("ponte de visão descreve imagens automaticamente para modelos sem visão n
 
 test("endpoints /dashboard/vision, SSE /dashboard/vision/stream, benchmark, persistência e cancelamento", async () => {
   const { dashboard, state } = makeDashboard();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => new Response(
+    '<script>self.__next_f.push('
+    + JSON.stringify([1, JSON.stringify({ specifications: { inputModalities: ["Text"] } })])
+    + ')</script>',
+  ), { preconnect: originalFetch.preconnect });
   let abortedVision = false;
   const visionStarted = Promise.withResolvers<void>();
   const visionHold = Promise.withResolvers<void>();
@@ -486,6 +498,7 @@ test("endpoints /dashboard/vision, SSE /dashboard/vision/stream, benchmark, pers
     expect(restored.getConfig().nemotronReasoningBudget).toBe(512);
     expect(restored.snapshot().summary.total_calls).toBeGreaterThanOrEqual(1);
   } finally {
+    globalThis.fetch = originalFetch;
     state.close();
   }
 });
@@ -573,3 +586,221 @@ test("dashboard Visão atualiza em tempo real via SSE e permite editar política
     state.close();
   }
 }, 25_000);
+
+test("MiniMax mantém as oito imagens mais recentes sem acionar a ponte", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => new Response(
+    '<script>self.__next_f.push('
+    + JSON.stringify([1, JSON.stringify({
+      specifications: {
+        contextLength: 262144,
+        parameters: "320B",
+        inputModalities: ["Text", "Image"],
+        outputModalities: ["Text"],
+      },
+    })])
+    + ')</script>',
+  ), { preconnect: originalFetch.preconnect });
+
+  const { dashboard, state } = makeDashboard();
+  const visionCalls: number[] = [];
+  const chatCalls: Array<{ model: string; messages: any[] }> = [];
+  try {
+    const handler = createHandler(
+      [{ account: "dinomar", launch: async () => ({} as BrowserContext) }],
+      async function* (_ctx, reqModel, payload) {
+        if (isVisionModelId(reqModel)) {
+          visionCalls.push(visionCalls.length + 1);
+          yield* sseReply(`Descrição ${visionCalls.length}`);
+          return;
+        }
+        chatCalls.push({ model: reqModel, messages: payload.messages });
+        yield* sseReply("OK minimax");
+      },
+      { vision: { exploreEvery: 0, cacheEnabled: false } },
+      dashboard,
+    );
+
+    const images = Array.from({ length: 15 }, (_, idx) => ({
+      type: "image_url",
+      image_url: { url: `https://example.com/img-${idx + 1}.png` },
+    }));
+    const res = await handler(new Request(origin + "/v1/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({
+        model: "minimaxai/minimax-m3.1-flash",
+        messages: [
+          { role: "user", content: [{ type: "text", text: "Histórico" }, ...images.slice(0, 10)] },
+          { role: "assistant", tool_calls: ["read", "list"].map(id => ({
+            id, type: "function", function: { name: id, arguments: "{}" },
+          })) },
+          { role: "tool", tool_call_id: "read", content: [{ type: "text", text: "Capturas" }, ...images.slice(10)] },
+          { role: "tool", tool_call_id: "list", content: "Arquivos listados." },
+        ],
+      }),
+    }));
+
+    expect(res.status).toBe(200);
+    expect(visionCalls).toHaveLength(0);
+    expect(chatCalls).toHaveLength(1);
+    const messages = chatCalls[0]!.messages;
+    expect(messages[0].content[0]).toEqual({ type: "text", text: "Histórico" });
+    expect(messages[0].content.slice(1, 8)).toEqual(Array(7).fill({
+      type: "text", text: "[Imagem anterior omitida pelo limite de imagens do MiniMax]",
+    }));
+    expect(messages[0].content.slice(8)).toEqual(images.slice(7, 10));
+    expect(messages[1].tool_calls.map((call: { id: string }) => call.id)).toEqual(["read", "list"]);
+    expect(messages.slice(2)).toEqual([
+      { role: "tool", tool_call_id: "read", content: "Capturas" },
+      { role: "tool", tool_call_id: "list", content: "Arquivos listados." },
+      { role: "user", content: [{ type: "text", text: "Imagens retornadas pelas ferramentas:" }, ...images.slice(10)] },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    state.close();
+  }
+});
+
+test("devolve o erro de limite de imagens de um modelo com visão nativa", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => new Response(
+    '<script>self.__next_f.push('
+    + JSON.stringify([1, JSON.stringify({
+      specifications: {
+        contextLength: 262144,
+        parameters: "320B",
+        inputModalities: ["Text", "Image"],
+        outputModalities: ["Text"],
+      },
+    })])
+    + ')</script>',
+  ), { preconnect: originalFetch.preconnect });
+
+  const { dashboard, state } = makeDashboard();
+  const attemptsByAccount: string[] = [];
+  const visionCalls: string[] = [];
+  try {
+    const handler = createHandler(
+      [
+        { account: "dinomar", launch: async () => ({ account: "dinomar" } as unknown as BrowserContext) },
+        { account: "dudx", launch: async () => ({ account: "dudx" } as unknown as BrowserContext) },
+      ],
+      async function* (ctx, reqModel, payload) {
+        if (isVisionModelId(reqModel)) {
+          visionCalls.push(reqModel);
+          yield* sseReply("Descrição automática");
+          return;
+        }
+        attemptsByAccount.push((ctx as unknown as { account: string }).account);
+        const imageCount = (payload.messages as any[]).reduce((acc, m) => (
+          acc + (Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "image_url").length : 0)
+        ), 0);
+        if (imageCount > 3) {
+          yield { kind: "meta", status: 200, headers: { "content-type": "text/event-stream" } };
+          yield { kind: "event", event: { error: { message: "At most 3 image(s) may be provided in one prompt" } } };
+          return;
+        }
+        yield* sseReply("OK após ajuste");
+      },
+      { vision: { exploreEvery: 0, cacheEnabled: false } },
+      dashboard,
+    );
+
+    const makeBody = (label: string) => JSON.stringify({
+      model: "moonshotai/kimi-k3.1-pro",
+      messages: [{
+        role: "user",
+        content: [
+          { type: "text", text: label },
+          ...Array.from({ length: 5 }, (_, idx) => ({
+            type: "image_url",
+            image_url: { url: `https://example.com/k-${idx + 1}.png` },
+          })),
+        ],
+      }],
+    });
+
+    const firstRes = await handler(new Request(origin + "/v1/chat/completions", {
+      method: "POST",
+      body: makeBody("Primeira"),
+    }));
+    expect(firstRes.status).toBe(400);
+    expect(await firstRes.text()).toContain("At most 3 image(s)");
+    expect(attemptsByAccount).toHaveLength(1);
+
+    const streamRes = await handler(new Request(origin + "/v1/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({ ...JSON.parse(makeBody("Streaming")), stream: true }),
+    }));
+    const wire = await streamRes.text();
+    expect(wire).toContain("At most 3 image(s)");
+    expect(wire).toContain("[DONE]");
+    expect(attemptsByAccount).toHaveLength(2);
+    expect(visionCalls).toHaveLength(0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    state.close();
+  }
+});
+
+test("minimaxai/minimax-m3.1-flash e mistralai/mistral-large-4-1t-a52b mantêm imagens nativas mesmo sem inputModalities Image no HTML", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => new Response(
+    '<script>self.__next_f.push('
+    + JSON.stringify([1, JSON.stringify({
+      specifications: {
+        contextLength: 262144,
+        parameters: "320B",
+        inputModalities: ["Text"],
+        outputModalities: ["Text"],
+      },
+    })])
+    + ')</script>',
+  ), { preconnect: originalFetch.preconnect });
+
+  const { dashboard, state } = makeDashboard();
+  let visionCalls = 0;
+  const chatCalls: Array<{ model: string; messages: any[] }> = [];
+  try {
+    const handler = createHandler(
+      [{ account: "dinomar", launch: async () => ({} as BrowserContext) }],
+      async function* (_ctx, reqModel, payload) {
+        if (reqModel === "google/paligemma" || reqModel === "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning") {
+          visionCalls += 1;
+          yield* sseReply("Descrição");
+          return;
+        }
+        chatCalls.push({ model: reqModel, messages: payload.messages });
+        yield* sseReply("OK nativo");
+      },
+      { vision: { exploreEvery: 0, cacheEnabled: false } },
+      dashboard,
+    );
+
+    for (const targetModel of ["minimaxai/minimax-m3.1-flash", "mistralai/mistral-large-4-1t-a52b"] as const) {
+      const res = await handler(new Request(origin + "/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({
+          model: targetModel,
+          messages: [{
+            role: "user",
+            content: [
+              { type: "text", text: "Descreva" },
+              { type: "image_url", image_url: { url: "https://example.com/foto.png" } },
+            ],
+          }],
+        }),
+      }));
+      expect(res.status).toBe(200);
+    }
+
+    expect(visionCalls).toBe(0);
+    expect(chatCalls).toHaveLength(2);
+    for (const call of chatCalls) {
+      expect(call.messages[0].content.some((part: any) => part.type === "image_url")).toBe(true);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    state.close();
+  }
+});

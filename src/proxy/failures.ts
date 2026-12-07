@@ -54,6 +54,17 @@ export const defaults: Record<Failure, { tries: number; base: number; cooldown42
   client: { tries: 1, base: 0 },         // 4xx que não é captcha/rate limit: repetir não ajuda
 };
 
+export function extractMaxImagesLimit(message: string): number | undefined {
+  const match = /\bAt most (\d+) image(?:\(s\)|s)? may be provided in one prompt\b/i.exec(message);
+  if (!match) return undefined;
+  const limit = Number(match[1]);
+  return Number.isSafeInteger(limit) && limit >= 0 ? limit : undefined;
+}
+
+export function isClientValidationMessage(message: string): boolean {
+  return extractMaxImagesLimit(message) !== undefined;
+}
+
 export function classify(error: unknown): Failure {
   if (error instanceof OrchestratorTimeoutError) return "stall";
   const status = error instanceof UpstreamError ? error.status : 0;
@@ -64,7 +75,7 @@ export function classify(error: unknown): Failure {
   if (/Aviso de uso pendente|aviso de privacidade|Acknowledge/i.test(message)) return "consent";
   if (/parou de enviar|não iniciou a geração|Timeout/i.test(message)) return "stall";
   if (/interrompeu|Target closed|has been closed|crash|browser|Navegador indisponível/i.test(message)) return "browser";
-  if (status >= 400 && status < 500) return "client";
+  if ((status >= 400 && status < 500) || isClientValidationMessage(message)) return "client";
   return "server";
 }
 

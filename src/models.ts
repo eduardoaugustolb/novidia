@@ -1,6 +1,8 @@
 export type Adapter = {
   /** Página do Playground que resolve o captcha e monta a requisição. */
   page: string;
+  /** Declaração explícita de suporte nativo a visão (fallback/override sobre `inputModalities`). */
+  supportsVision?: boolean;
 };
 
 /**
@@ -9,9 +11,16 @@ export type Adapter = {
  */
 export const adapters = {
   "moonshotai/kimi-k3.1-pro": { page: "https://build.nvidia.com/moonshotai/kimi-k3_1-pro/playground" },
-  "minimaxai/minimax-m3.1-flash": { page: "https://build.nvidia.com/minimaxai/minimax-m3.1-flash/playground" },
+  "minimaxai/minimax-m3.1-flash": {
+    page: "https://build.nvidia.com/minimaxai/minimax-m3.1-flash/playground",
+    supportsVision: true,
+  },
   "z-ai/glm-5.3-flash": { page: "https://build.nvidia.com/z-ai/glm-5-3-flash/playground" },
   "thinkingmachines/inkling-2-small": { page: "https://build.nvidia.com/thinkingmachines/inkling-2-small/playground" },
+  "mistralai/mistral-large-4-1t-a52b": {
+    page: "https://build.nvidia.com/mistralai/mistral-large-4-1t-a52b/playground",
+    supportsVision: true,
+  },
 } satisfies Record<string, Adapter>;
 export type Model = keyof typeof adapters;
 export const allModels = Object.keys(adapters) as Model[];
@@ -29,10 +38,23 @@ export const visionAdapters = {
     endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
     page: "https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning/playground",
   },
+  "mistralai/mistral-large-4-1t-a52b": {
+    label: "Mistral Large 4 1T",
+    transport: "both" as const,
+    endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
+    page: "https://build.nvidia.com/mistralai/mistral-large-4-1t-a52b/playground",
+  },
 } as const;
 export type VisionModelId = keyof typeof visionAdapters;
 export const allVisionModels = Object.keys(visionAdapters) as VisionModelId[];
 export type AnyModel = Model | VisionModelId;
+
+export function resolveSupportsVision(model: Model, metadataSupportsVision?: boolean): boolean | undefined {
+  const adapter = adapters[model] as Adapter;
+  if (adapter.supportsVision !== undefined) return adapter.supportsVision;
+  if (metadataSupportsVision !== undefined) return metadataSupportsVision;
+  return undefined;
+}
 
 export function isVisionModelId(value: unknown): value is VisionModelId {
   return typeof value === "string" && Object.hasOwn(visionAdapters, value);

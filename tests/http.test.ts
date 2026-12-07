@@ -788,3 +788,29 @@ test("mantém uma única página quente por perfil e reutiliza o renderer", asyn
     else process.env.PLAYGROUND_WARM_TTL = previousTtl;
   }
 });
+
+test("erro de limite de imagens em SSE 200 é classificado como cliente e não alterna de conta", async () => {
+  const attempts: string[] = [];
+  const handler = createHandler(
+    [
+      { account: "dinomar", launch: async () => ({ account: "dinomar" } as unknown as BrowserContext) },
+      { account: "dudx", launch: async () => ({ account: "dudx" } as unknown as BrowserContext) },
+    ],
+    async function* (context) {
+      attempts.push((context as unknown as { account: string }).account);
+      yield { kind: "meta", status: 200, headers: { "content-type": "text/event-stream" } };
+      yield { kind: "event", event: { error: { message: "At most 8 image(s) may be provided in one prompt" } } };
+    },
+    { vision: { enabled: false } },
+  );
+
+  const response = await post(handler, "chat/completions", {
+    model,
+    messages: [{ role: "user", content: "Olá" }],
+  });
+
+  expect(response.status).toBe(400);
+  const body = await response.json();
+  expect(body.error.message).toContain("At most 8 image(s) may be provided in one prompt");
+  expect(attempts).toEqual(["dinomar"]);
+});

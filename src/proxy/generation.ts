@@ -2,7 +2,7 @@ import type { openDashboardState } from "../dashboard-state";
 import type { AnyModel, Model } from "../models";
 import { analyzeRequest, classifyName, estimateTokens, scaleToMeasured, type ItemKind, type NamedItem } from "../telemetry";
 import { GLM_DEFAULT_MIN_OUTPUT_TOKENS } from "./config";
-import { abortError, ModelCircuitError, OrchestratorTimeoutError, OutputBudgetError, UpstreamError, classify, defaults, retryDelay, sleep, type Failure } from "./failures";
+import { abortError, isClientValidationMessage, ModelCircuitError, OrchestratorTimeoutError, OutputBudgetError, UpstreamError, classify, defaults, retryDelay, sleep, type Failure } from "./failures";
 import type { Gate, GateLease } from "./gate";
 import type { LiveChatStore } from "./live-chats";
 import { Completion } from "./protocol";
@@ -158,7 +158,7 @@ export function createRunner({ accountId, gate, liveChats, log, pendingCalls, po
         }
         if (signal.aborted) throw abortError(signal);
         if (status >= 400) throw new UpstreamError(status, detail || "O Playground recusou a requisição.", headers);
-        if (detail) throw new UpstreamError(502, detail, headers);
+        if (detail) throw new UpstreamError(isClientValidationMessage(detail) ? 400 : 502, detail, headers);
         if (!completion.complete()) throw new UpstreamError(502, "Resposta de geração incompleta.", headers);
         if (guardReasoning && !sent && completion.truncatedWithoutAnswer()) {
           const { max_completion_tokens, ...nextPayload } = payload;

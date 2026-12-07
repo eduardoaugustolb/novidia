@@ -75,6 +75,18 @@ const TAP = `(payloadJson) => {
       report({ type: "end" });
       return response;
     }
+    // O site pode abortar o fetch assim que recebe um erro HTTP.
+    if (!response.ok) {
+      try {
+        const text = await response.text();
+        report({ type: "data", text });
+        report({ type: "end" });
+        return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
+      } catch (error) {
+        report({ type: "fail" });
+        throw error;
+      }
+    }
     const pair = response.body.tee();
     (async () => {
       const reader = pair[1].getReader();
@@ -110,7 +122,14 @@ function problemText(raw: string) {
   if (!text) return "";
   try {
     const body = JSON.parse(text);
-    return String(body?.detail ?? body?.error?.message ?? body?.message ?? "").slice(0, 300);
+    const detail = body?.detail ?? body?.error?.message ?? body?.error ?? body?.message ?? body?.title;
+    if (Array.isArray(detail)) {
+      return detail
+        .filter(issue => typeof issue?.msg === "string")
+        .map(issue => Array.isArray(issue.loc) ? issue.loc.join(".") + ": " + issue.msg : issue.msg)
+        .join("; ").slice(0, 300);
+    }
+    return typeof detail === "string" ? detail.slice(0, 300) : "";
   } catch {
     return text.slice(0, 300);
   }

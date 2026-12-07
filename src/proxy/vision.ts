@@ -1,6 +1,6 @@
 import type { openDashboardState, VisionOutcomeRecord, VisionOutcomeRow } from "../dashboard-state";
 import {
-  adapters, allModels, allVisionModels, isVisionModelId, visionAdapters,
+  adapters, allModels, allVisionModels, isVisionModelId, resolveSupportsVision, visionAdapters,
   type Model, type VisionModelId,
 } from "../models";
 import type { ModelMetadata } from "../model-metadata";
@@ -315,15 +315,50 @@ export function extractImageUrl(part: unknown): string | undefined {
   return undefined;
 }
 
-export function hasImagesInMessages(messages: unknown): boolean {
-  if (!Array.isArray(messages)) return false;
+export function countImagesInMessages(messages: unknown): number {
+  if (!Array.isArray(messages)) return 0;
+  let count = 0;
   for (const msg of messages) {
     if (!msg || typeof msg !== "object" || !Array.isArray((msg as Json).content)) continue;
     for (const part of (msg as Json).content) {
-      if (extractImageUrl(part)) return true;
+      if (extractImageUrl(part)) count++;
     }
   }
-  return false;
+  return count;
+}
+
+export function moveToolImagesToUser(messages: Json[]): Json[] {
+  const normalized: Json[] = [];
+  let images: Json[] = [];
+  for (const [index, message] of messages.entries()) {
+    if (message?.role === "tool" && Array.isArray(message.content)) {
+      const remaining: Json[] = [];
+      for (const part of message.content) {
+        const url = extractImageUrl(part);
+        if (url) images.push({ type: "image_url", image_url: { url } });
+        else remaining.push(part);
+      }
+      const content = remaining.length === message.content.length ? message.content
+        : remaining.every(part => part?.type === "text" && typeof part.text === "string")
+          ? remaining.map(part => part.text).join("\n") || "Imagem anexada após os resultados das ferramentas."
+          : remaining;
+      normalized.push({ ...message, content });
+    } else {
+      normalized.push(message);
+    }
+    if (images.length && messages[index + 1]?.role !== "tool") {
+      normalized.push({
+        role: "user",
+        content: [{ type: "text", text: "Imagens retornadas pelas ferramentas:" }, ...images],
+      });
+      images = [];
+    }
+  }
+  return normalized;
+}
+
+export function hasImagesInMessages(messages: unknown): boolean {
+  return countImagesInMessages(messages) > 0;
 }
 
 function parseDataUrl(url: string): { mimeType: string; base64: string; approxBytes: number } | undefined {
@@ -966,11 +1001,11 @@ export function createVisionManager(options: {
   }
 
   function needsBridge(model: Model, supportsNativeVision: boolean | undefined): boolean {
-    if (!config.enabled) return false;
+    if (!config.enabled || supportsNativeVision === true) return false;
     const policy = getModelPolicy(model);
     if (policy === "native") return false;
     if (policy === "bridge") return true;
-    return supportsNativeVision !== true;
+    return supportsNativeVision === false;
   }
 
   async function bridgeMessages(
@@ -1034,6 +1069,7 @@ export function createVisionManager(options: {
       perPart.set(tasks[i]!.partIndex, results[i]!);
     }
 
+    const keepOriginal = config.keepOriginalImageWithDescription;
     const transformed = messages.map((msg, msgIndex) => {
       const replacements = byMsg.get(msgIndex);
       if (!replacements || !Array.isArray(msg.content)) return msg;
@@ -1049,7 +1085,7 @@ export function createVisionManager(options: {
           ? `[Descrição da imagem (${desc.visionModel}, cache)]`
           : `[Descrição da imagem (${desc.visionModel}, ${desc.durationMs}ms)]`;
         newParts.push({ type: "text", text: `${tag}\n${desc.description}` });
-        if (config.keepOriginalImageWithDescription) {
+        if (keepOriginal) {
           newParts.push(original);
         }
       }
@@ -1243,14 +1279,15 @@ export function createVisionManager(options: {
     const targetModels: TargetModelVisionSnapshot[] = allModels.map(model => {
       const meta = metadataByTarget.get(model);
       const policy = getModelPolicy(model);
-      const bridge = needsBridge(model, meta?.supportsVision);
+      const supportsVision = resolveSupportsVision(model, meta?.supportsVision);
+      const bridge = needsBridge(model, supportsVision);
       return {
         model,
         context_length: meta?.contextLength ?? null,
         parameters: meta?.parameters ?? null,
         input_modalities: meta?.inputModalities ?? [],
         output_modalities: meta?.outputModalities ?? [],
-        supports_vision: meta?.supportsVision ?? null,
+        supports_vision: supportsVision ?? null,
         policy,
         effective_mode: bridge ? "bridge" : "native",
       };

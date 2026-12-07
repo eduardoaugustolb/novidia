@@ -155,7 +155,9 @@ test("recicla aba hidratada via Reset entre requisições e fecha em caso de fal
               send.disabled = true;
             };
             send.onclick = async () => {
-              const response = await fetch("/v2/predict/test", { method: "POST", body: "{}" });
+              const controller = new AbortController();
+              const response = await fetch("/v2/predict/test", { method: "POST", body: "{}", signal: controller.signal });
+              if (!response.ok) { controller.abort(); return; }
               await response.text();
             };
           </script>
@@ -165,8 +167,17 @@ test("recicla aba hidratada via Reset entre requisições e fecha em caso de fal
       const payload = await request.json();
       const shouldFail = payload.messages[0].content === "fail";
       if (shouldFail) {
-        return new Response(JSON.stringify({ detail: "Upstream error" }), {
-          status: 500,
+        return new Response(new ReadableStream({
+          async start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"detail":'));
+            await Bun.sleep(100);
+            controller.enqueue(new TextEncoder().encode(JSON.stringify([{
+              loc: ["body", "messages", 0], msg: "Formato inválido", input: "conteúdo privado",
+            }]) + "}"));
+            controller.close();
+          },
+        }), {
+          status: 400,
           headers: { "content-type": "application/json" },
         });
       }
@@ -203,7 +214,8 @@ test("recicla aba hidratada via Reset entre requisições e fecha em caso de fal
     expect(resets).toBeGreaterThanOrEqual(1);
 
     const r3 = await askOnce("fail");
-    expect(r3.status).toBe(500);
+    expect(r3.status).toBe(400);
+    expect((await r3.json()).error.message).toBe("body.messages.0: Formato inválido");
     await Bun.sleep(50);
     expect(context.pages().length).toBe(0);
   } finally {
