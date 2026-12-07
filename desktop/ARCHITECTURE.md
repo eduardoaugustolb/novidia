@@ -149,7 +149,11 @@ Adapters prontos: OpenAI-compat, Anthropic-compat e o proxy NVIDIA local
 - Rotas: `POST /sessions`, `GET /sessions`, `GET /sessions/:id`,
   `GET /sessions/:id/events` (SSE com `Last-Event-ID` e heartbeat),
   `POST /sessions/:id/messages`, `POST /sessions/:id/cancel`, `GET /models`,
-  `POST /tools/:name/approve`, `POST /approvals/:id`, `GET /health` (público).
+  `POST /tools/:name/approve`, `POST /approvals/:id`, `GET /health` (público),
+  `GET /host/identity` e `POST /host/shutdown` (protegidos).
+- Proteção local no router: bloqueia cabeçalho `Host` não-loopback (anti-DNS
+  rebinding) e qualquer cabeçalho `Origin` cross-origin com `403 Forbidden`,
+  aplicando `x-content-type-options: nosniff` e `cache-control: no-store`.
 - Controladores adicionais:
   - Workspace confinado a `HostConfig::workspace_root`:
     `GET /workspace/files?path=&depth=`, `GET /workspace/file?path=`
@@ -194,8 +198,11 @@ Adapters prontos: OpenAI-compat, Anthropic-compat e o proxy NVIDIA local
   adapter LLM do proxy NVIDIA, agent loop, tools e catálogo de skills) e expõe
   `base_url()`, `credential()`, `port()`, `serve()`, `jobs()` e
   `write_endpoint(path)`.
-- O endpoint é gravado em `$NOVIDIA_HOME/host.json` no formato
-  `{ "url": ..., "token": ..., "pid": ... }`, consumido pelo app nativo gpUI.
+- O endpoint é gravado de forma atômica em `$NOVIDIA_HOME/host.json` (com
+  permissões `0700`/`0600` em Unix) no formato
+  `{ "url": ..., "token": ..., "pid": ..., "instanceId": ..., "protocolVersion": 1, "startedAt": ... }`,
+  consumido pelo app nativo gpUI; `remove_endpoint_if_owned` remove o arquivo
+  apenas quando `instanceId` corresponde à instância dona.
 - Cada sessão monta seu próprio registro de tools (`toolbridge::build_session_tools`):
   as tools de workspace de `novidia-tools` são adaptadas ao contrato de
   `novidia-agent` e as aprovações das tools destravam o mesmo
@@ -265,7 +272,8 @@ Adapters prontos: OpenAI-compat, Anthropic-compat e o proxy NVIDIA local
 
 ### app
 
-- gpUI 0.2.2 (crate `gpui`), sem Electron. Fala com o host via HTTP/SSE.
+- gpUI 0.2.2 (crate `gpui`), sem Electron. Fala com o host via HTTP/SSE com pool Keep-Alive compartilhado (`HostClient` e `api::Client`).
+- Binário único multi-modo (`novidia-app --internal-host`): quando não há um host saudável em `$NOVIDIA_HOME/host.json`, `BackendManager` adquire `$NOVIDIA_HOME/host.lock`, inicia o próprio executável como subprocesso isolado passando o bootstrap via `stdin` e mantém o pipe aberto como watchdog anti-órfão (além de `POST /host/shutdown` no encerramento). Se já houver um host saudável (ex.: `novidia serve`), conecta em modo anexado sem derrubá-lo ao fechar a janela.
 - O dashboard do proxy NVIDIA vira uma seção do shell (já implementada).
 - Seções: Sessões, Terminal, Atividade, Telemetria, Recursos, Ferramentas,
   Perfis, Modelos, Logs, Configurações, Orquestrador, Benchmarks, Harness,
@@ -295,4 +303,4 @@ Adapters prontos: OpenAI-compat, Anthropic-compat e o proxy NVIDIA local
 - Cada crate precisa de testes (`cargo test -p <crate>`) e compilar isoladamente.
 - Nenhum crate importa outro além dos declarados aqui (cordis ← todos; llm,
   session, agent ← cordis; agent ← llm + session; host ← agent + session + llm;
-  cli ← host; app ← nenhum, fala HTTP com host).
+  cli ← host; app ← host + runtime para o modo `--internal-host`, falando HTTP/SSE com o host em execução).

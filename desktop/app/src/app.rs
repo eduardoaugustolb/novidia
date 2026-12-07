@@ -11,9 +11,10 @@ use crate::api::{
     ModelInfo, Orchestrator, PlannerState, QuestionSet, Resources, Schedule, Skill, State,
     Telemetry, discover_origin,
 };
+use crate::backend::{BackendManager, BackendState};
 use crate::host::{
     HostApproval, HostClient, HostEvent, HostMessage, HostSession, WorkspaceEntry, WorkspaceFile,
-    WorkspaceMatch, discover_host,
+    WorkspaceMatch, discover_endpoint,
 };
 use crate::terminal::{TerminalCommand, TerminalHandle};
 use crate::ui::layout::LayoutState;
@@ -163,7 +164,10 @@ pub struct QuestionDraft {
 /// Entidade principal do app: guarda o estado do proxy e orquestra o polling.
 pub struct Playground {
     pub client: Client,
+    pub harness_api: Client,
     pub origin: String,
+    pub backend: Arc<BackendManager>,
+    pub backend_state: BackendState,
     pub section: Section,
     pub state: Option<State>,
     pub telemetry: Option<Telemetry>,
@@ -316,10 +320,21 @@ pub struct Playground {
 
 impl Playground {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        Self::new_with_backend(Arc::new(BackendManager::from_env()), cx)
+    }
+
+    pub fn new_with_backend(backend: Arc<BackendManager>, cx: &mut Context<Self>) -> Self {
         let origin = discover_origin();
+        let initial_endpoint = discover_endpoint();
         let mut playground = Self {
             client: Client::new(origin.clone()),
+            harness_api: Client::with_token(
+                initial_endpoint.base.clone(),
+                initial_endpoint.token.clone(),
+            ),
             origin,
+            backend,
+            backend_state: BackendState::Starting,
             section: Section::Conversation,
             state: None,
             telemetry: None,
@@ -355,7 +370,7 @@ impl Playground {
             message: None,
             busy: false,
             scope: None,
-            host: HostClient::new(discover_host()),
+            host: HostClient::from_endpoint(initial_endpoint),
             host_online: false,
             sessions: Vec::new(),
             messages: Vec::new(),
@@ -406,210 +421,400 @@ impl Playground {
         crate::theme::set_mode(crate::theme::ThemeMode::from_index(
             playground.layout.theme_mode,
         ));
+        playground.start_backend_supervisor(cx);
         playground.start_polling(cx);
         playground
     }
 
-    fn start_polling(&mut self, cx: &mut Context<Self>) {
-        let origin = self.origin.clone();
+    /// Conecta a um host existente ou inicia um processo isolado gerenciado,
+    /// monitorando sua saúde e reconectando automaticamente com backoff.
+    fn start_backend_supervisor(&mut self, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let host_client = self.host.clone();
+        let harness_api = self.harness_api.clone();
+
         cx.spawn(async move |this, cx| {
+            let mut attempt: u32 = 0;
             loop {
-                let state = {
-                    let origin = origin.clone();
-                    cx.background_executor()
-                        .spawn(async move { Client::new(origin).state() })
-                }
-                .await;
-                let telemetry = {
-                    let origin = origin.clone();
-                    cx.background_executor()
-                        .spawn(async move { Client::new(origin).telemetry() })
-                }
-                .await;
-                let logs = {
-                    let origin = origin.clone();
-                    cx.background_executor()
-                        .spawn(async move { Client::new(origin).logs() })
-                }
-                .await;
-                let models = {
-                    let origin = origin.clone();
-                    cx.background_executor()
-                        .spawn(async move { Client::new(origin).models() })
-                }
-                .await;
-                let orchestrator = {
-                    let origin = origin.clone();
-                    cx.background_executor()
-                        .spawn(async move { Client::new(origin).orchestrator() })
-                }
-                .await;
-                let benchmarks = {
-                    let origin = origin.clone();
-                    cx.background_executor()
-                        .spawn(async move { Client::new(origin).benchmarks() })
-                }
-                .await;
-                let wants_resources = this
-                    .read_with(cx, |app: &Playground, _| app.section == Section::Proxy)
+                let is_connected = this
+                    .read_with(cx, |app: &Playground, _| app.backend_state.is_connected())
                     .unwrap_or(false);
-                let wants_harness = this
-                    .read_with(cx, |app: &Playground, _| {
-                        app.section == Section::Proxy || app.section == Section::Plugins
-                    })
-                    .unwrap_or(false);
-                let wants_plan = this
-                    .read_with(cx, |app: &Playground, _| {
-                        app.layout.rightbar_shown && app.rightbar_tab == RightbarTab::Plan
-                    })
-                    .unwrap_or(false);
-                // As sessões alimentam a sidebar e a conversa, que é a tela
-                // padrão: o host é consultado em todos os ciclos.
-                let wants_sessions = true;
-                let wants_approvals = this
-                    .read_with(cx, |app: &Playground, _| {
-                        app.section == Section::Conversation
-                            || (app.layout.rightbar_shown
-                                && app.rightbar_tab == RightbarTab::Approvals)
-                    })
-                    .unwrap_or(false);
-                let wants_schedules = this
-                    .read_with(cx, |app: &Playground, _| app.section == Section::Automation)
-                    .unwrap_or(false);
-                let wants_deliverables = this
-                    .read_with(cx, |app: &Playground, _| {
-                        app.layout.rightbar_shown && app.rightbar_tab == RightbarTab::Deliverables
-                    })
-                    .unwrap_or(false);
-                let host = if wants_sessions {
-                    let client = HostClient::new(discover_host());
-                    let sessions = cx
+                if is_connected {
+                    let backend_check = Arc::clone(&backend);
+                    let host_check = host_client.clone();
+                    let alive = cx
                         .background_executor()
-                        .spawn(async move { client.sessions() })
+                        .spawn(async move {
+                            backend_check.check_managed_alive() && host_check.health().is_ok()
+                        })
                         .await;
-                    let active = this
-                        .read_with(cx, |app: &Playground, _| app.active_session.clone())
-                        .unwrap_or(None);
-                    let conversation = match active {
-                        Some(active) => {
-                            let client = HostClient::new(discover_host());
-                            let session = active.clone();
-                            let (messages, approval) = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    let messages = client.messages(&session).ok();
-                                    let approval = client.pending_approval(&session).ok().flatten();
-                                    (messages, approval)
-                                })
-                                .await;
-                            Some((messages, approval))
+                    if alive {
+                        Timer::after(Duration::from_secs(2)).await;
+                        continue;
+                    }
+                    attempt = 1;
+                    let _ = this.update(cx, |app, cx| {
+                        app.host_online = false;
+                        app.backend_state = BackendState::Reconnecting {
+                            attempt,
+                            error: "conexão com o host local interrompida".to_string(),
+                        };
+                        cx.notify();
+                    });
+                }
+
+                let backend_connect = Arc::clone(&backend);
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { backend_connect.ensure_connected() })
+                    .await;
+
+                match result {
+                    Ok((endpoint, ownership, identity)) => {
+                        attempt = 0;
+                        host_client.update_endpoint(endpoint.clone());
+                        harness_api.update_endpoint(endpoint.base.clone(), endpoint.token.clone());
+                        let _ = this.update(cx, |app, cx| {
+                            app.host_online = true;
+                            app.backend_state = BackendState::Connected {
+                                endpoint,
+                                ownership,
+                                identity,
+                            };
+                            if !app.workspace_files_loaded {
+                                app.load_workspace_dir(None, cx);
+                            }
+                            cx.notify();
+                        });
+                    }
+                    Err(error) => {
+                        attempt = attempt.saturating_add(1);
+                        let backoff_ms = match attempt {
+                            1 => 250,
+                            2 => 500,
+                            3 => 1000,
+                            4 => 2000,
+                            _ => 5000,
+                        };
+                        let state = if attempt >= 6 {
+                            BackendState::Failed {
+                                error: error.clone(),
+                            }
+                        } else {
+                            BackendState::Reconnecting {
+                                attempt,
+                                error: error.clone(),
+                            }
+                        };
+                        let _ = this.update(cx, |app, cx| {
+                            app.host_online = false;
+                            app.backend_state = state;
+                            cx.notify();
+                        });
+                        if attempt >= 6 {
+                            Timer::after(Duration::from_secs(10)).await;
+                        } else {
+                            Timer::after(Duration::from_millis(backoff_ms)).await;
                         }
-                        None => None,
-                    };
-                    Some((sessions, conversation))
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Força reconexão ou reinício imediato do backend local pela UI.
+    pub fn reconnect_backend(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.backend_state, BackendState::Starting) {
+            return;
+        }
+        self.backend_state = BackendState::Starting;
+        cx.notify();
+
+        let backend = Arc::clone(&self.backend);
+        let host_client = self.host.clone();
+        let harness_api = self.harness_api.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { backend.restart() })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok((endpoint, ownership, identity)) => {
+                        host_client.update_endpoint(endpoint.clone());
+                        harness_api.update_endpoint(endpoint.base.clone(), endpoint.token.clone());
+                        app.host_online = true;
+                        app.backend_state = BackendState::Connected {
+                            endpoint,
+                            ownership,
+                            identity,
+                        };
+                        app.notify_toast("Host local reconectado.", cx);
+                    }
+                    Err(error) => {
+                        app.host_online = false;
+                        app.backend_state = BackendState::Failed {
+                            error: error.clone(),
+                        };
+                        app.notify_toast(format!("Falha ao iniciar host: {error}"), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn start_polling(&mut self, cx: &mut Context<Self>) {
+        let proxy_client = self.client.clone();
+        let host_client = self.host.clone();
+        let harness_api = self.harness_api.clone();
+        cx.spawn(async move |this, cx| {
+            let mut proxy_offline_ticks: u32 = 0;
+            loop {
+                let check_proxy = proxy_offline_ticks == 0 || proxy_offline_ticks % 3 == 0;
+                let (
+                    wants_resources,
+                    wants_harness,
+                    wants_plan,
+                    wants_approvals,
+                    wants_schedules,
+                    wants_deliverables,
+                    host_ready,
+                    active_session,
+                ) = this
+                    .read_with(cx, |app: &Playground, _| {
+                        (
+                            app.section == Section::Proxy,
+                            app.section == Section::Proxy || app.section == Section::Plugins,
+                            app.layout.rightbar_shown && app.rightbar_tab == RightbarTab::Plan,
+                            app.section == Section::Conversation
+                                || (app.layout.rightbar_shown
+                                    && app.rightbar_tab == RightbarTab::Approvals),
+                            app.section == Section::Automation,
+                            app.layout.rightbar_shown
+                                && app.rightbar_tab == RightbarTab::Deliverables,
+                            app.backend_state.is_connected(),
+                            app.active_session.clone(),
+                        )
+                    })
+                    .unwrap_or((false, false, false, false, false, false, false, None));
+
+                // Dispara todas as chamadas independentes em paralelo no executor.
+                let state_task = if check_proxy {
+                    let c = proxy_client.clone();
+                    Some(cx.background_executor().spawn(async move { c.state() }))
                 } else {
                     None
                 };
-                let resources = if wants_resources {
-                    let client = Client::new(origin.clone());
+                let telemetry_task = if check_proxy && proxy_offline_ticks == 0 {
+                    let c = proxy_client.clone();
+                    Some(cx.background_executor().spawn(async move { c.telemetry() }))
+                } else {
+                    None
+                };
+                let logs_task = if check_proxy && proxy_offline_ticks == 0 {
+                    let c = proxy_client.clone();
+                    Some(cx.background_executor().spawn(async move { c.logs() }))
+                } else {
+                    None
+                };
+                let models_task = if check_proxy && proxy_offline_ticks == 0 {
+                    let c = proxy_client.clone();
+                    Some(cx.background_executor().spawn(async move { c.models() }))
+                } else {
+                    None
+                };
+                let orchestrator_task = if check_proxy && proxy_offline_ticks == 0 {
+                    let c = proxy_client.clone();
                     Some(
                         cx.background_executor()
-                            .spawn(async move { client.resources() })
-                            .await,
+                            .spawn(async move { c.orchestrator() }),
                     )
                 } else {
                     None
                 };
-                let plan = if wants_plan {
-                    let client = Client::harness();
+                let benchmarks_task = if check_proxy && proxy_offline_ticks == 0 {
+                    let c = proxy_client.clone();
                     Some(
                         cx.background_executor()
-                            .spawn(async move { client.planner_state() })
-                            .await,
+                            .spawn(async move { c.benchmarks() }),
                     )
                 } else {
                     None
                 };
-                let harness = if wants_harness {
-                    let client = Client::harness();
-                    let skills_client = client.clone();
-                    let servers_client = client.clone();
-                    let tools_client = client;
-                    let skills = cx
-                        .background_executor()
-                        .spawn(async move { skills_client.skills() });
-                    let servers = cx
-                        .background_executor()
-                        .spawn(async move { servers_client.mcp_servers() });
-                    let tools = cx
-                        .background_executor()
-                        .spawn(async move { tools_client.tools() });
-                    Some((skills.await, servers.await, tools.await))
+                let resources_task = if check_proxy && wants_resources && proxy_offline_ticks == 0 {
+                    let c = proxy_client.clone();
+                    Some(cx.background_executor().spawn(async move { c.resources() }))
                 } else {
                     None
                 };
-                let approvals = if wants_approvals {
-                    let client = Client::harness();
-                    let approvals_client = client.clone();
-                    let questions_client = client;
-                    let pending = cx
-                        .background_executor()
-                        .spawn(async move { approvals_client.approvals() });
-                    let asked = cx
-                        .background_executor()
-                        .spawn(async move { questions_client.questions() });
-                    Some((pending.await, asked.await))
+
+                let host_task = if host_ready {
+                    let hc = host_client.clone();
+                    Some(cx.background_executor().spawn(async move {
+                        let sessions = hc.sessions();
+                        let conversation = match active_session {
+                            Some(session) => {
+                                let messages = hc.messages(&session).ok();
+                                let approval = hc.pending_approval(&session).ok().flatten();
+                                Some((messages, approval))
+                            }
+                            None => None,
+                        };
+                        (sessions, conversation)
+                    }))
                 } else {
                     None
                 };
-                let schedules = if wants_schedules {
-                    let client = Client::harness();
+
+                let plan_task = if host_ready && wants_plan {
+                    let c = harness_api.clone();
                     Some(
                         cx.background_executor()
-                            .spawn(async move { client.schedules() })
-                            .await,
+                            .spawn(async move { c.planner_state() }),
                     )
                 } else {
                     None
                 };
-                let deliverables = if wants_deliverables {
-                    let client = Client::harness();
+                let harness_tasks = if host_ready && wants_harness {
+                    let c1 = harness_api.clone();
+                    let c2 = harness_api.clone();
+                    let c3 = harness_api.clone();
+                    Some((
+                        cx.background_executor().spawn(async move { c1.skills() }),
+                        cx.background_executor()
+                            .spawn(async move { c2.mcp_servers() }),
+                        cx.background_executor().spawn(async move { c3.tools() }),
+                    ))
+                } else {
+                    None
+                };
+                let approval_tasks = if host_ready && wants_approvals {
+                    let c1 = harness_api.clone();
+                    let c2 = harness_api.clone();
+                    Some((
+                        cx.background_executor()
+                            .spawn(async move { c1.approvals() }),
+                        cx.background_executor()
+                            .spawn(async move { c2.questions() }),
+                    ))
+                } else {
+                    None
+                };
+                let schedule_task = if host_ready && wants_schedules {
+                    let c = harness_api.clone();
+                    Some(cx.background_executor().spawn(async move { c.schedules() }))
+                } else {
+                    None
+                };
+                let deliverable_task = if host_ready && wants_deliverables {
+                    let c = harness_api.clone();
                     Some(
                         cx.background_executor()
-                            .spawn(async move { client.deliverables() })
-                            .await,
+                            .spawn(async move { c.deliverables() }),
                     )
                 } else {
                     None
                 };
 
-                let _ = this.update(cx, |app, cx| {
-                    app.online = state.is_ok();
-                    if let Ok(state) = state {
-                        app.state = Some(state);
+                let state = match state_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let telemetry = match telemetry_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let logs = match logs_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let models = match models_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let orchestrator = match orchestrator_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let benchmarks = match benchmarks_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let resources = match resources_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let host = match host_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let plan = match plan_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let harness = match harness_tasks {
+                    Some((s, srv, tls)) => Some((s.await, srv.await, tls.await)),
+                    None => None,
+                };
+                let approvals = match approval_tasks {
+                    Some((p, q)) => Some((p.await, q.await)),
+                    None => None,
+                };
+                let schedules = match schedule_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+                let deliverables = match deliverable_task {
+                    Some(t) => Some(t.await),
+                    None => None,
+                };
+
+                if let Some(ref st) = state {
+                    if st.is_ok() {
+                        proxy_offline_ticks = 0;
+                    } else {
+                        proxy_offline_ticks = proxy_offline_ticks.saturating_add(1);
                     }
-                    if let Ok(telemetry) = telemetry {
+                } else {
+                    proxy_offline_ticks = proxy_offline_ticks.saturating_add(1);
+                }
+
+                let _ = this.update(cx, |app, cx| {
+                    if let Some(state) = state {
+                        app.online = state.is_ok();
+                        if let Ok(state) = state {
+                            app.state = Some(state);
+                        }
+                    }
+                    if let Some(Ok(telemetry)) = telemetry {
                         app.telemetry = Some(telemetry);
                     }
-                    if let Ok(logs) = logs {
+                    if let Some(Ok(logs)) = logs {
                         app.logs = logs.logs;
                     }
-                    if let Ok(models) = models {
+                    if let Some(Ok(models)) = models {
                         app.models = models.data;
                     }
-                    match orchestrator {
-                        Ok(snapshot) => {
-                            app.orchestrator = Some(snapshot);
-                            app.orchestrator_error = None;
+                    if let Some(orchestrator) = orchestrator {
+                        match orchestrator {
+                            Ok(snapshot) => {
+                                app.orchestrator = Some(snapshot);
+                                app.orchestrator_error = None;
+                            }
+                            Err(error) => app.orchestrator_error = Some(error),
                         }
-                        Err(error) => app.orchestrator_error = Some(error),
                     }
-                    match benchmarks {
-                        Ok(snapshot) => {
-                            app.benchmarks = Some(snapshot);
-                            app.benchmarks_error = None;
+                    if let Some(benchmarks) = benchmarks {
+                        match benchmarks {
+                            Ok(snapshot) => {
+                                app.benchmarks = Some(snapshot);
+                                app.benchmarks_error = None;
+                            }
+                            Err(error) => app.benchmarks_error = Some(error),
                         }
-                        Err(error) => app.benchmarks_error = Some(error),
                     }
                     if let Some(Ok(resources)) = resources {
                         app.resources = Some(resources);
@@ -895,7 +1100,7 @@ impl Playground {
 
     /// Aprova ou recusa uma tool pendente publicada pelo host.
     pub fn resolve_tool_approval(&mut self, id: String, approved: bool, cx: &mut Context<Self>) {
-        let client = Client::harness();
+        let client = self.harness_api.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -1017,7 +1222,7 @@ impl Playground {
             return;
         }
 
-        let client = Client::harness();
+        let client = self.harness_api.clone();
         let set_id = set_id.to_string();
         let request_id = set_id.clone();
         cx.spawn(async move |this, cx| {

@@ -1,5 +1,7 @@
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use novidia_host::CREDENTIAL_HEADER;
 use serde_json::Value;
 
 use super::models::{
@@ -10,8 +12,7 @@ use super::models::{
 
 #[derive(Clone)]
 pub struct Client {
-    base: String,
-    token: Option<String>,
+    endpoint: Arc<RwLock<(String, Option<String>)>>,
     http: reqwest::blocking::Client,
 }
 
@@ -24,10 +25,17 @@ impl Client {
     pub fn with_token(base: impl Into<String>, token: Option<String>) -> Self {
         let base = base.into();
         let http = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(2))
             .timeout(Duration::from_secs(5))
+            .pool_max_idle_per_host(8)
+            .pool_idle_timeout(Duration::from_secs(60))
+            .tcp_nodelay(true)
             .build()
             .expect("falha ao criar o cliente HTTP");
-        Self { base, token, http }
+        Self {
+            endpoint: Arc::new(RwLock::new((base, token))),
+            http,
+        }
     }
 
     /// Cliente do host local do harness (URL e token do arquivo de endpoint).
@@ -36,8 +44,27 @@ impl Client {
         Self::with_token(endpoint.base, endpoint.token)
     }
 
-    pub fn base(&self) -> &str {
-        &self.base
+    pub fn base(&self) -> String {
+        self.endpoint
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .0
+            .clone()
+    }
+
+    pub fn update_endpoint(&self, base: impl Into<String>, token: Option<String>) {
+        let mut guard = self
+            .endpoint
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = (base.into(), token);
+    }
+
+    fn current_endpoint(&self) -> (String, Option<String>) {
+        self.endpoint
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub fn state(&self) -> Result<State, String> {
@@ -150,10 +177,13 @@ impl Client {
     }
 
     fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, String> {
-        let url = format!("{}{}", self.base, path);
+        let (base, token) = self.current_endpoint();
+        let url = format!("{}{}", base.trim_end_matches('/'), path);
         let mut request = self.http.get(&url);
-        if let Some(token) = &self.token {
-            request = request.header("authorization", format!("Bearer {}", token));
+        if let Some(token) = &token {
+            request = request
+                .header(CREDENTIAL_HEADER, token)
+                .header("authorization", format!("Bearer {}", token));
         }
         let response = request.send().map_err(|error| error.to_string())?;
         if !response.status().is_success() {
@@ -163,13 +193,15 @@ impl Client {
     }
 
     fn post<T: serde::de::DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T, String> {
-        let url = format!("{}{}", self.base, path);
+        let (base, _) = self.current_endpoint();
+        let origin = base.trim_end_matches('/');
+        let url = format!("{}{}", origin, path);
         let response = self
             .http
             .post(&url)
             // O proxy aceita escrita apenas de cliente local: o Origin precisa
             // ser exatamente a origem pública e o content-type não leva charset.
-            .header("origin", &self.base)
+            .header("origin", origin)
             .header("content-type", "application/json")
             .body(serde_json::to_vec(body).map_err(|error| error.to_string())?)
             .send()
@@ -187,19 +219,22 @@ impl Client {
         serde_json::from_value(payload).map_err(|error| error.to_string())
     }
 
-    /// POST autenticado do host local ( Bearer + JSON, sem checagem de origem).
+    /// POST autenticado do host local (Bearer + JSON, sem checagem de origem).
     fn post_authorized<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
         body: &Value,
     ) -> Result<T, String> {
-        let url = format!("{}{}", self.base, path);
+        let (base, token) = self.current_endpoint();
+        let url = format!("{}{}", base.trim_end_matches('/'), path);
         let mut request = self
             .http
             .post(&url)
             .header("content-type", "application/json");
-        if let Some(token) = &self.token {
-            request = request.header("authorization", format!("Bearer {}", token));
+        if let Some(token) = &token {
+            request = request
+                .header(CREDENTIAL_HEADER, token)
+                .header("authorization", format!("Bearer {}", token));
         }
         let response = request
             .body(serde_json::to_vec(body).map_err(|error| error.to_string())?)

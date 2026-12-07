@@ -6,25 +6,23 @@ DESKTOP_DIR="$REPO_DIR/desktop"
 
 UI_ONLY=0
 NO_BUILD=0
-HOST_PORT="${HOST_PORT:-8798}"
-DEFAULT_MODEL="${NOVIDIA_MODEL:-moonshotai/kimi-k3.1-pro}"
 PROXY_PORT="${PLAYGROUND_PORT:-8788}"
 PROXY_URL="${PROXY_URL:-http://127.0.0.1:$PROXY_PORT}"
+DEFAULT_MODEL="${NOVIDIA_MODEL:-moonshotai/kimi-k3.1-pro}"
 NOVIDIA_HOME="${NOVIDIA_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/novidia}"
 
 usage() {
   cat <<'EOF'
 Uso: ./run-app.sh [opções]
 
-Compila (se necessário), inicia o proxy NVIDIA e o host local caso não estejam
-em execução, e abre a interface nativa gpUI (novidia-app). Os processos iniciados
-por este script são encerrados automaticamente ao fechar a janela.
+Compila (se necessário), inicia o proxy NVIDIA caso não esteja em execução e
+abre a interface nativa gpUI (novidia-app), que inicia e supervisiona
+automaticamente o host local do harness em modo `--internal-host`.
 
 Opções:
-  --ui-only          Abre apenas o app gpUI sem iniciar proxy/host
-  --no-build         Pula o `cargo build` quando os binários já existem
-  --port <porta>     Porta do host local (padrão: 8798)
-  --model <modelo>   Modelo padrão do host (padrão: moonshotai/kimi-k3.1-pro)
+  --ui-only          Abre apenas o app gpUI sem iniciar o proxy NVIDIA
+  --no-build         Pula o `cargo build` quando o binário já existe
+  --model <modelo>   Modelo padrão repassado ao host gerenciado (NOVIDIA_MODEL)
   -h, --help         Exibe esta ajuda
 EOF
 }
@@ -38,11 +36,6 @@ while [[ $# -gt 0 ]]; do
     --no-build)
       NO_BUILD=1
       shift
-      ;;
-    --port)
-      [[ $# -ge 2 ]] || { echo "Falta valor para --port" >&2; exit 2; }
-      HOST_PORT="$2"
-      shift 2
       ;;
     --model)
       [[ $# -ge 2 ]] || { echo "Falta valor para --model" >&2; exit 2; }
@@ -101,15 +94,10 @@ wait_for_http() {
 }
 
 APP_BIN="$DESKTOP_DIR/target/debug/novidia-app"
-CLI_BIN="$DESKTOP_DIR/target/debug/novidia"
 
-if [[ $NO_BUILD -eq 0 ]] || [[ ! -x "$APP_BIN" ]] || [[ $UI_ONLY -eq 0 && ! -x "$CLI_BIN" ]]; then
-  echo "Compilando binários desktop..."
-  if [[ $UI_ONLY -eq 1 ]]; then
-    cargo build --manifest-path "$DESKTOP_DIR/Cargo.toml" -p novidia-app
-  else
-    cargo build --manifest-path "$DESKTOP_DIR/Cargo.toml" -p novidia-app -p novidia-cli --bin novidia-app --bin novidia
-  fi
+if [[ $NO_BUILD -eq 0 ]] || [[ ! -x "$APP_BIN" ]]; then
+  echo "Compilando novidia-app..."
+  cargo build --manifest-path "$DESKTOP_DIR/Cargo.toml" -p novidia-app --bin novidia-app
 fi
 
 mkdir -p "$NOVIDIA_HOME"
@@ -130,22 +118,6 @@ if [[ $UI_ONLY -eq 0 ]]; then
   else
     echo "Proxy NVIDIA já ativo em $PROXY_URL."
   fi
-
-  HOST_URL="http://127.0.0.1:$HOST_PORT"
-  if ! http_ok "$HOST_URL/health"; then
-    echo "Iniciando host local em $HOST_URL (modelo: $DEFAULT_MODEL, log: $NOVIDIA_HOME/host.log)..."
-    (
-      cd "$REPO_DIR"
-      NOVIDIA_HOME="$NOVIDIA_HOME" "$CLI_BIN" serve \
-        --port "$HOST_PORT" \
-        --model "$DEFAULT_MODEL" \
-        --base-url "$PROXY_URL"
-    ) >"$NOVIDIA_HOME/host.log" 2>&1 &
-    STARTED_PIDS+=($!)
-    wait_for_http "$HOST_URL/health" "host local" || true
-  else
-    echo "Host local já ativo em $HOST_URL."
-  fi
 fi
 
 if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
@@ -161,5 +133,5 @@ if [[ -z "${WAYLAND_DISPLAY:-}" ]] && [[ -d "$XDG_RUNTIME_DIR" ]]; then
   done
 fi
 
-echo "Abrindo novidia-app..."
-NOVIDIA_HOME="$NOVIDIA_HOME" "$APP_BIN"
+echo "Abrindo novidia-app (auto-start integrado do host local)..."
+NOVIDIA_HOME="$NOVIDIA_HOME" NOVIDIA_MODEL="$DEFAULT_MODEL" PLAYGROUND_PORT="$PROXY_PORT" "$APP_BIN"

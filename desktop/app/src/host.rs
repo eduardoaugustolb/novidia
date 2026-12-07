@@ -1,16 +1,17 @@
 use std::io::{BufRead, BufReader};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use novidia_host::{CREDENTIAL_HEADER, HostIdentity};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::api::models;
 
-/// Cliente do host local do harness (o processo `novidia serve`).
+/// Cliente do host local do harness (o processo `novidia serve` ou `--internal-host`).
 #[derive(Clone)]
 pub struct HostClient {
-    base: String,
-    token: Option<String>,
+    endpoint: Arc<RwLock<Endpoint>>,
     http: reqwest::blocking::Client,
     stream_http: reqwest::blocking::Client,
 }
@@ -129,27 +130,52 @@ pub fn encode_query_component(input: &str) -> String {
 
 impl HostClient {
     pub fn new(base: impl Into<String>) -> Self {
+        let mut endpoint = discover_endpoint();
         let base = base.into();
-        let endpoint = discover_endpoint();
-        let token = std::env::var("NOVIDIA_HOST_TOKEN").ok().or(endpoint.token);
+        if !base.is_empty() {
+            endpoint.base = base;
+        }
+        Self::from_endpoint(endpoint)
+    }
+
+    pub fn from_endpoint(endpoint: Endpoint) -> Self {
         let http = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(2))
             .timeout(Duration::from_secs(10))
+            .pool_max_idle_per_host(8)
+            .pool_idle_timeout(Duration::from_secs(60))
+            .tcp_nodelay(true)
             .build()
             .expect("falha ao criar o cliente HTTP do host");
         let stream_http = reqwest::blocking::Client::builder()
             .connect_timeout(Duration::from_secs(5))
+            .tcp_nodelay(true)
             .build()
             .expect("falha ao criar o cliente SSE do host");
         Self {
-            base,
-            token,
+            endpoint: Arc::new(RwLock::new(endpoint)),
             http,
             stream_http,
         }
     }
 
-    pub fn base(&self) -> &str {
-        &self.base
+    pub fn endpoint(&self) -> Endpoint {
+        self.endpoint
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn update_endpoint(&self, endpoint: Endpoint) {
+        let mut guard = self
+            .endpoint
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = endpoint;
+    }
+
+    pub fn base(&self) -> String {
+        self.endpoint().base
     }
 
     fn request(
@@ -158,10 +184,13 @@ impl HostClient {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, String> {
-        let url = format!("{}{}", self.base, path);
+        let endpoint = self.endpoint();
+        let url = format!("{}{}", endpoint.base.trim_end_matches('/'), path);
         let mut request = self.http.request(method, &url);
-        if let Some(token) = &self.token {
-            request = request.header("authorization", format!("Bearer {}", token));
+        if let Some(token) = &endpoint.token {
+            request = request
+                .header(CREDENTIAL_HEADER, token)
+                .header("authorization", format!("Bearer {}", token));
         }
         if let Some(body) = body {
             request = request
@@ -184,6 +213,16 @@ impl HostClient {
 
     pub fn health(&self) -> Result<(), String> {
         self.request(reqwest::Method::GET, "/health", None)
+            .map(|_| ())
+    }
+
+    pub fn identity(&self) -> Result<HostIdentity, String> {
+        let payload = self.request(reqwest::Method::GET, "/host/identity", None)?;
+        serde_json::from_value(payload).map_err(|error| error.to_string())
+    }
+
+    pub fn shutdown(&self) -> Result<(), String> {
+        self.request(reqwest::Method::POST, "/host/shutdown", None)
             .map(|_| ())
     }
 
@@ -474,16 +513,20 @@ impl HostClient {
         after_id: Option<u64>,
         mut on_event: impl FnMut(HostEvent),
     ) -> Result<(), String> {
+        let endpoint = self.endpoint();
+        let base = endpoint.base.trim_end_matches('/');
         let url = match after_id {
             Some(cursor) => format!(
                 "{}/sessions/{}/events?lastEventId={}",
-                self.base, session, cursor
+                base, session, cursor
             ),
-            None => format!("{}/sessions/{}/events", self.base, session),
+            None => format!("{}/sessions/{}/events", base, session),
         };
         let mut request = self.stream_http.get(url);
-        if let Some(token) = &self.token {
-            request = request.header("authorization", format!("Bearer {}", token));
+        if let Some(token) = &endpoint.token {
+            request = request
+                .header(CREDENTIAL_HEADER, token)
+                .header("authorization", format!("Bearer {}", token));
         }
         if let Some(cursor) = after_id {
             request = request.header("last-event-id", cursor.to_string());
@@ -518,11 +561,13 @@ pub fn discover_host() -> String {
     discover_endpoint().base
 }
 
-/// Endpoint do host local (URL + credencial opcional).
-#[derive(Debug, Clone)]
+/// Endpoint do host local (URL + credencial opcional + metadados).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     pub base: String,
     pub token: Option<String>,
+    pub pid: Option<u32>,
+    pub instance_id: Option<String>,
 }
 
 /// Lê o endpoint gravado pelo host (`{ "url": ..., "token": ... }`).
@@ -531,6 +576,8 @@ pub fn discover_endpoint() -> Endpoint {
         return Endpoint {
             base: url,
             token: std::env::var("NOVIDIA_HOST_TOKEN").ok(),
+            pid: None,
+            instance_id: None,
         };
     }
 
@@ -548,6 +595,14 @@ pub fn discover_endpoint() -> Endpoint {
                             .get("token")
                             .and_then(|value| value.as_str())
                             .map(|token| token.to_string()),
+                        pid: value
+                            .get("pid")
+                            .and_then(|value| value.as_u64())
+                            .map(|pid| pid as u32),
+                        instance_id: value
+                            .get("instanceId")
+                            .and_then(|value| value.as_str())
+                            .map(|id| id.to_string()),
                     };
                 }
             }
@@ -557,6 +612,8 @@ pub fn discover_endpoint() -> Endpoint {
     Endpoint {
         base: "http://127.0.0.1:8790".to_string(),
         token: std::env::var("NOVIDIA_HOST_TOKEN").ok(),
+        pid: None,
+        instance_id: None,
     }
 }
 

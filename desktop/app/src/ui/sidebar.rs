@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::app::{Playground, Section};
+use crate::backend::BackendState;
 use crate::host::HostSession;
 use crate::theme::{alpha_of, palette, radius, type_size};
 use crate::ui::icons::{self, IconKind};
@@ -1103,7 +1104,67 @@ fn session_item(
         )
 }
 
-/// Rodapé fixo com acesso rápido a Atalhos (`Ctrl /`) e Configurações (`Ctrl ,`).
+/// Linha discreta de saúde do host local (permite reconectar/reiniciar com clique ou teclado).
+fn backend_status_row(app: &Playground, cx: &mut Context<Playground>) -> Stateful<Div> {
+    let p = palette();
+    let (dot_color, action_label) = match &app.backend_state {
+        BackendState::Connected { .. } => (p.state_success, "Reiniciar"),
+        BackendState::Starting | BackendState::Attaching | BackendState::Reconnecting { .. } => {
+            (p.state_warn, "Aguardar")
+        }
+        BackendState::Failed { .. } => (p.state_error, "Reconectar"),
+    };
+    div()
+        .id("sidebar-backend-status")
+        .cursor_pointer()
+        .tab_index(0)
+        .focus(focused)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .h(px(30.))
+        .px(px(10.))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(Rgba {
+            a: 0.,
+            ..p.border_l2
+        })
+        .hover(|style| style.bg(palette().interactive_bg_hover))
+        .active(|style| style.bg(palette().interactive_bg_active))
+        .on_click(cx.listener(|app, _event, _window, cx| {
+            app.reconnect_backend(cx);
+        }))
+        .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _window, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "return" | "space") {
+                app.reconnect_backend(cx);
+            }
+        }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .min_w_0()
+                .child(div().size(px(7.)).rounded(px(99.)).bg(dot_color))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(type_size::CAPTION))
+                        .text_color(p.label_secondary)
+                        .child(app.backend_state.label()),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(p.label_tertiary)
+                .child(action_label),
+        )
+}
+
+/// Rodapé fixo com status do host, Atalhos (`Ctrl /`) e Configurações (`Ctrl ,`).
 fn footer(app: &Playground, cx: &mut Context<Playground>) -> Div {
     let active = app.section == Section::Settings;
     let p = palette();
@@ -1116,6 +1177,7 @@ fn footer(app: &Playground, cx: &mut Context<Playground>) -> Div {
         .mt(px(4.))
         .border_t_1()
         .border_color(p.border_l2)
+        .child(backend_status_row(app, cx))
         .child(
             div()
                 .id("sidebar-shortcuts")

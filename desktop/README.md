@@ -23,24 +23,28 @@ cargo build -p novidia-cli --bin novidia   # binário do harness
 
 ## Rodar
 
-Na raiz do repositório, o atalho [`run-app.sh`](../run-app.sh) compila, sobe o proxy e o host local automaticamente (se ainda não estiverem ativos) e abre a janela:
+O executável `novidia-app` é um binário único multi-modo pronto para distribuição portátil (AppImage, `.tar.xz`, `.exe`): ao abrir a janela, ele detecta se já existe um host local saudável no perfil (`$NOVIDIA_HOME/host.json`) e, se não houver, inicia automaticamente um processo filho isolado via `--internal-host`, encerrando-o com segurança ao fechar a janela (com watchdog anti-órfão).
+
+Na raiz do repositório, o atalho [`run-app.sh`](../run-app.sh) compila, sobe o proxy NVIDIA (se ainda não estiver ativo) e abre a janela:
 
 ```bash
-./run-app.sh             # inicia proxy + host + app
-./run-app.sh --ui-only   # abre apenas a interface gpUI
+./run-app.sh             # inicia proxy + app (host gerenciado automaticamente)
+./run-app.sh --ui-only   # abre apenas novidia-app (que sobe/anexa o host local sozinho)
 ```
 
-Para subir cada processo manualmente:
+Para abrir apenas a interface compilada diretamente (como ocorre em AppImage, `.tar.xz` ou `.exe`):
+
+```bash
+WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/$(id -u) ./target/debug/novidia-app
+```
+
+Para subir o host local manualmente em separado (`novidia serve`, ao qual a janela se anexa sem derrubá-lo ao fechar):
 
 ```bash
 # sobe o host local (HTTP + SSE) e grava o endpoint em $NOVIDIA_HOME/host.json
 NOVIDIA_HOME=/tmp/novidia-home \
   ./target/debug/novidia serve --port 8798 \
   --model moonshotai/kimi-k3.1-pro --base-url http://127.0.0.1:8788
-
-# app nativo (precisa da sessão Wayland do usuário)
-NOVIDIA_HOME=/tmp/novidia-home WAYLAND_DISPLAY=wayland-1 \
-  XDG_RUNTIME_DIR=/run/user/$(id -u) ./target/debug/novidia-app
 ```
 
 O binário `novidia` também atende comandos de terminal:
