@@ -57,6 +57,13 @@ let orchEditingParams = false;
 let orchSaving = false;
 let orchBenchmarking = false;
 let orchLoadedConfigRev = "";
+let visionRankMode = "duration";
+let visionEditingParams = false;
+let visionSaving = false;
+let visionBenchmarking = false;
+let visionLoadedConfigRev = "";
+let visionEventSource = null;
+let visionStreamState = "connecting";
 const benchModelPicker = createPicker($("bench-model"), () => { if (!benchLoading) void refreshBenchmarks(); });
 const benchTransportPicker = createPicker($("bench-transport"), () => { if (!benchLoading) void refreshBenchmarks(); });
 const benchModePicker = createPicker($("bench-mode"), () => { if (!benchLoading) void refreshBenchmarks(); });
@@ -350,9 +357,32 @@ function renderModels() {
     }
     const calls = usage.filter(item => item.model === model.id).reduce((total, item) => total + item.calls, 0);
     const tel = telemetry.get(model.id);
-    label.append(node("strong", model.id), node("small", number.format(calls) + " gerações concluídas"
-      + (tel ? " · " + number.format(tel.input_tokens) + " consumidos · " + number.format(tel.output_tokens) + " gerados" : "")));
-    row.append(label, node("span", model.context_length ? number.format(model.context_length) + " tokens" : "Contexto indisponível"));
+    const visionTarget = (current.vision?.target_models ?? []).find(item => item.model === model.id);
+    const inputModalities = visionTarget?.input_modalities?.length
+      ? visionTarget.input_modalities
+      : Array.isArray(model.input_modalities) ? model.input_modalities : [];
+    const effectiveMode = visionTarget?.effective_mode ?? model.vision_effective ?? (model.supports_vision ? "native" : "bridge");
+    const policyMode = visionTarget?.policy ?? model.vision_policy ?? "auto";
+    const head = node("div", undefined, "model-title-row");
+    head.append(node("strong", model.id));
+    if (effectiveMode === "native") {
+      head.append(statusBadge(policyMode === "native" ? "Visão nativa (manual)" : "Visão nativa", "ready"));
+    } else {
+      head.append(statusBadge(policyMode === "bridge" ? "Ponte de visão (manual)" : "Ponte de visão", "api"));
+    }
+    const detailsParts = [
+      number.format(calls) + " gerações concluídas",
+      ...(tel ? [number.format(tel.input_tokens) + " consumidos · " + number.format(tel.output_tokens) + " gerados"] : []),
+      ...(inputModalities.length ? ["Entrada: " + inputModalities.join(", ")] : []),
+      ...(model.parameters ? [String(model.parameters)] : []),
+    ];
+    label.append(head, node("small", detailsParts.join(" · ")));
+    const right = node("div", undefined, "model-right");
+    right.append(
+      node("span", model.context_length ? number.format(model.context_length) + " tokens" : "Contexto indisponível"),
+      button("Visão", () => selectTab("vision", true)),
+    );
+    row.append(label, right);
     return row;
   });
   $("models").replaceChildren(...rows);
@@ -619,6 +649,7 @@ const tabNotes = {
   perfis: "Perfis locais, sessões e validação.",
   modelos: "Catálogo, janela de contexto e uso por modelo.",
   orquestrador: "Roteamento automático por acertividade e velocidade, benchmark e failover.",
+  vision: "Sistema de visão de baixa latência, detecção via NVIDIA details e rodízio em tempo real.",
   benchmarks: "Tempos por fase de geração: fila, preparo, submit, Send → POST, upstream e streaming.",
   logs: "Operações recentes do proxy.",
   config: "Navegador em uso, prioridade, fila e limites de geração.",
@@ -644,6 +675,7 @@ function selectTab(name, focus = false) {
   if (location.hash.slice(1) !== target) history.replaceState(null, "", "#" + target);
   if (target === "recursos" && !resourcesPaused) void refreshResources();
   if (target === "orquestrador") void refreshOrchestrator();
+  if (target === "vision") void refreshVision();
   if (target === "benchmarks") void refreshBenchmarks();
 }
 
@@ -1640,15 +1672,19 @@ setInterval(() => {
   if (activeTab === "recursos") void refreshResources();
 }, 2000);
 refreshOrchestrator();
+refreshVision();
+connectVisionStream();
 refreshBenchmarks();
 setInterval(() => {
   if (activeTab === "orquestrador") void refreshOrchestrator();
+  if (activeTab === "vision" && visionStreamState !== "open") void refreshVision();
   if (activeTab === "benchmarks") void refreshBenchmarks();
 }, 3000);
 document.addEventListener("visibilitychange", () => {
   refreshLogs();
   if (activeTab === "recursos") void refreshResources();
   if (activeTab === "orquestrador") void refreshOrchestrator();
+  if (activeTab === "vision") void refreshVision();
   if (activeTab === "benchmarks") void refreshBenchmarks();
 });
 function handleHashRoute() {
@@ -2616,5 +2652,480 @@ $("bench-reset").addEventListener("click", async () => {
     inform("Histórico de timestamps de benchmark limpo.");
   } catch (error) {
     inform(error.message || "Falha ao limpar histórico de benchmarks.");
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * Sistema de Visão em tempo real (SSE + rodízio por latência)
+ * ------------------------------------------------------------------ */
+
+const visionStrategyLabels = {
+  fastest: "Menor latência",
+  balanced: "Equilibrado",
+  round_robin: "Rodízio alternado",
+};
+
+const visionReasonLabels = {
+  fastest: "Menor latência",
+  balanced: "Equilibrado",
+  round_robin: "Rodízio",
+  cold_probe: "Sonda inicial",
+  latency_probe: "Sonda de latência",
+  failover: "Failover",
+  oversize_fallback: "Fallback >180 KB",
+  fallback_open: "Circuito em espera",
+  cache: "Cache",
+  benchmark: "Teste",
+};
+
+const visionPolicyLabels = {
+  auto: "Auto (details)",
+  bridge: "Usar visão",
+  native: "Nativo",
+};
+
+function setVisionStreamBadge(state) {
+  visionStreamState = state;
+  const badge = $("vision-live-badge");
+  if (!badge) return;
+  const tone = state === "open" ? "ready" : state === "connecting" ? "waiting" : "error";
+  const label = state === "open" ? "Tempo real (SSE)" : state === "connecting" ? "Conectando SSE" : "Reconectando";
+  badge.replaceWith(statusBadge(label, tone, state === "open"));
+  const next = document.querySelector("#panel-vision .vision-title-row .status-badge");
+  if (next) next.id = "vision-live-badge";
+}
+
+function updateSwitch(el, checked, labelText) {
+  if (!el) return;
+  el.setAttribute("aria-checked", String(Boolean(checked)));
+  const label = el.querySelector(".orch-switch-label");
+  if (label && labelText !== undefined) label.textContent = labelText;
+}
+
+function formatBytesShort(bytes) {
+  if (bytes === null || bytes === undefined) return "—";
+  if (bytes < 1024) return number.format(bytes) + " B";
+  return (bytes / 1024).toFixed(1).replace(".", ",") + " KB";
+}
+
+function renderVision() {
+  const data = current.vision;
+  if (!data) return;
+  const { config, summary, vision_models, target_models, recent, history, benchmark_running, metadata_updated_at } = data;
+
+  $("vision-leader").textContent = summary.leader ?? "Nenhum";
+  $("vision-latency").textContent = orchMs(summary.avg_duration_ms);
+  $("vision-success").textContent = orchRate(summary.success_rate_pct);
+  $("vision-cache").textContent = number.format(summary.cache_hits) + " (" + number.format(summary.cache_entries) + " em memória)";
+  $("vision-failures").textContent = number.format(summary.failovers) + " / " + number.format(summary.failures);
+
+  updateSwitch($("vision-enabled-switch"), config.enabled, config.enabled ? "Visão ativa" : "Visão desativada");
+
+  const benchBtn = $("vision-benchmark");
+  if (!visionBenchmarking) {
+    benchBtn.disabled = Boolean(benchmark_running);
+    benchBtn.classList.toggle("loading", Boolean(benchmark_running));
+    benchBtn.textContent = benchmark_running ? "Testando…" : "Testar latência";
+  }
+
+  for (const btn of document.querySelectorAll("[data-vision-strategy]")) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.visionStrategy === config.strategy));
+  }
+
+  const configRev = JSON.stringify(config);
+  const paramsForm = $("vision-params-form");
+  if (!visionEditingParams && !visionSaving && configRev !== visionLoadedConfigRev) {
+    visionLoadedConfigRev = configRev;
+    paramsForm.elements.timeoutMs.value = config.timeoutMs;
+    paramsForm.elements.exploreEvery.value = config.exploreEvery;
+    paramsForm.elements.maxConcurrentImages.value = config.maxConcurrentImages;
+    paramsForm.elements.cacheTtlSec.value = Math.round(config.cacheTtlMs / 1000);
+    paramsForm.elements.circuitBreakerFailures.value = config.circuitBreakerFailures;
+    paramsForm.elements.circuitBreakerCooldownSec.value = Math.max(1, Math.round(config.circuitBreakerCooldownMs / 1000));
+    paramsForm.elements.paligemmaMaxTokens.value = config.paligemmaMaxTokens;
+    paramsForm.elements.nemotronMaxTokens.value = config.nemotronMaxTokens;
+    paramsForm.elements.nemotronReasoningBudget.value = config.nemotronReasoningBudget;
+    paramsForm.elements.visionPrompt.value = config.visionPrompt;
+  }
+
+  updateSwitch($("vision-cache-switch"), config.cacheEnabled, config.cacheEnabled ? "Cache ativo" : "Cache desligado");
+  updateSwitch($("vision-keep-image-switch"), config.keepOriginalImageWithDescription);
+
+  const modelsContainer = $("vision-models");
+  const focusedModel = modelsContainer.contains(document.activeElement)
+    ? document.activeElement?.dataset?.visionFocusKey : undefined;
+  const modelCards = (vision_models ?? []).map(item => {
+    const card = node("article", undefined, "orch-model-row" + (item.leader ? " is-leader" : "") + (!item.enabled ? " is-disabled" : ""));
+    const head = node("div", undefined, "orch-model-head");
+    const left = node("div", undefined, "orch-model-info");
+    left.append(node("strong", item.label + " · " + item.model, "orch-model-name"));
+
+    const badges = node("div", undefined, "profile-badges");
+    if (item.leader) badges.append(statusBadge("Líder #1", "ready", true));
+    if (item.in_flight > 0) badges.append(statusBadge("Em execução · " + item.in_flight, "busy", true));
+    if (!item.enabled) badges.append(statusBadge("Desativado", "muted"));
+    else if (!item.available) badges.append(statusBadge(item.transport_kind === "nvidia-api" ? "Requer API key" : "Indisponível", "error"));
+    else if (item.circuit === "open") {
+      badges.append(statusBadge("Circuito aberto · " + Math.ceil(item.cooldown_remaining_ms / 1000) + " s", "error"));
+    } else if (item.circuit === "half-open") {
+      badges.append(statusBadge("Em recuperação", "waiting"));
+    } else {
+      badges.append(statusBadge("Saudável", "ready"));
+    }
+    if (item.max_base64_chars) badges.append(statusBadge("Limite 180 KB b64", "api"));
+    else badges.append(statusBadge("API + Playground", "api"));
+    left.append(badges);
+
+    const actions = node("div", undefined, "orch-model-controls");
+    if (item.circuit !== "closed") {
+      const reopen = button("Reabrir circuito", () => void postVision({ action: "reset_circuit", model: item.model }, "Circuito reaberto para " + item.model + "."));
+      reopen.dataset.visionFocusKey = "circuit:" + item.model;
+      actions.append(reopen);
+    }
+    const toggle = node("button", undefined, "orch-switch");
+    toggle.type = "button";
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-checked", String(item.enabled));
+    toggle.setAttribute("aria-label", (item.enabled ? "Desativar " : "Ativar ") + item.model + " na visão");
+    toggle.dataset.visionFocusKey = "switch:" + item.model;
+    const track = node("span", undefined, "orch-switch-track");
+    track.append(node("span", undefined, "orch-switch-thumb"));
+    toggle.append(track, node("span", item.enabled ? "No rodízio" : "Fora", "orch-switch-label"));
+    toggle.addEventListener("click", () => {
+      const nextModels = item.enabled
+        ? config.models.filter(name => name !== item.model)
+        : [...config.models, item.model];
+      if (!nextModels.length) {
+        inform("Mantenha pelo menos um modelo de visão ativo no rodízio.");
+        return;
+      }
+      void postVision({ action: "configure", config: { models: nextModels } },
+        item.enabled ? item.model + " removido do rodízio de visão." : item.model + " incluído no rodízio de visão.");
+    });
+    actions.append(toggle);
+    head.append(left, actions);
+
+    const meta = node("div", undefined, "orch-model-meta");
+    meta.textContent = "Duração EWMA " + orchMs(item.duration_ewma_ms)
+      + " · TTFT " + orchMs(item.ttft_ewma_ms)
+      + " · p50/p95 " + orchMs(item.duration_p50_ms) + " / " + orchMs(item.duration_p95_ms)
+      + " · Sucesso " + orchRate(item.success_rate)
+      + " · " + number.format(item.samples) + " amostras"
+      + (item.last_error ? " · Último erro: " + item.last_error : "");
+    card.append(head, meta);
+    return card;
+  });
+  modelsContainer.replaceChildren(...modelCards);
+  if (focusedModel) {
+    [...modelsContainer.querySelectorAll("button")].find(btn => btn.dataset.visionFocusKey === focusedModel)?.focus({ preventScroll: true });
+  }
+
+  $("vision-metadata-note").textContent = metadata_updated_at
+    ? "Detalhes da NVIDIA atualizados às " + clock.format(new Date(metadata_updated_at)) + "."
+    : "Modalidades e contexto extraídos da página pública de detalhes da NVIDIA.";
+
+  const targetsContainer = $("vision-targets");
+  const focusedTarget = targetsContainer.contains(document.activeElement)
+    ? document.activeElement?.dataset?.visionTargetKey : undefined;
+  const targetRows = (target_models ?? []).map(target => {
+    const row = node("div", undefined, "vision-target-row");
+    const info = node("div", undefined, "vision-target-info");
+    const head = node("div", undefined, "model-title-row");
+    head.append(node("strong", target.model, "orch-model-name"));
+    const detectedLabel = target.supports_vision === true
+      ? "Details: Visão nativa"
+      : target.supports_vision === false
+        ? "Details: Sem visão"
+        : "Details: Não informado";
+    head.append(statusBadge(detectedLabel, target.supports_vision === true ? "ready" : "waiting"));
+    head.append(statusBadge(target.effective_mode === "bridge" ? "Ativo: Ponte de visão" : "Ativo: Nativo", target.effective_mode === "bridge" ? "api" : "ready"));
+    info.append(head);
+    const modalitiesText = target.input_modalities?.length ? target.input_modalities.join(", ") : "—";
+    const ctxText = target.context_length ? number.format(target.context_length) + " tokens" : "—";
+    info.append(node("div", "Contexto: " + ctxText + " · Parâmetros: " + (target.parameters ?? "—") + " · Entrada: " + modalitiesText, "vision-target-meta"));
+
+    const switcher = node("div", undefined, "mode-switch");
+    switcher.setAttribute("role", "group");
+    switcher.setAttribute("aria-label", "Política de visão para " + target.model);
+    for (const policy of ["auto", "bridge", "native"]) {
+      const btn = node("button", visionPolicyLabels[policy]);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(target.policy === policy));
+      btn.dataset.visionTargetKey = target.model + ":" + policy;
+      btn.addEventListener("click", () => {
+        if (target.policy === policy) return;
+        void postVision({ action: "configure", config: { modelOverrides: { [target.model]: policy } } },
+          target.model + ": modo de visão alterado para " + visionPolicyLabels[policy] + ".");
+      });
+      switcher.append(btn);
+    }
+    row.append(info, switcher);
+    return row;
+  });
+  targetsContainer.replaceChildren(...targetRows);
+  if (focusedTarget) {
+    [...targetsContainer.querySelectorAll("button")].find(btn => btn.dataset.visionTargetKey === focusedTarget)?.focus({ preventScroll: true });
+  }
+
+  const rankRows = (vision_models ?? [])
+    .map(item => {
+      let value = item.duration_ewma_ms ?? 0;
+      let display = orchMs(item.duration_ewma_ms);
+      if (visionRankMode === "ttft") {
+        value = item.ttft_ewma_ms ?? 0;
+        display = orchMs(item.ttft_ewma_ms);
+      } else if (visionRankMode === "success") {
+        value = item.success_rate ?? 0;
+        display = orchRate(item.success_rate);
+      }
+      return {
+        key: item.model,
+        label: item.label + (item.leader ? " ★" : ""),
+        value,
+        display,
+        hint: "Confiabilidade " + item.reliability_score + "% · Velocidade " + item.speed_score + "% · " + number.format(item.samples) + " amostras",
+        tone: item.leader ? "model" : item.enabled ? "tool" : "mcp",
+        raw: item,
+      };
+    })
+    .sort((a, b) => {
+      if (visionRankMode === "success") return b.value - a.value;
+      const av = (visionRankMode === "ttft" ? a.raw.ttft_ewma_ms : a.raw.duration_ewma_ms) ?? Infinity;
+      const bv = (visionRankMode === "ttft" ? b.raw.ttft_ewma_ms : b.raw.duration_ewma_ms) ?? Infinity;
+      return av - bv;
+    });
+  rankBars($("vision-rank-chart"), rankRows, { empty: "Sem medições de visão ainda." });
+
+  const timedHistory = (history ?? []).filter(point => !point.cache_hit);
+  const seriesModels = (vision_models ?? []).map(item => item.model);
+  if (timedHistory.length) {
+    const latestByModel = new Map();
+    const continuousPoints = timedHistory.slice(-40).map((point, idx) => {
+      latestByModel.set(point.vision_model, point.duration_ms);
+      return {
+        at: idx + ":" + point.at,
+        label: clock.format(new Date(point.at)),
+        values: seriesModels.map(name => latestByModel.get(name) ?? point.duration_ms ?? 0),
+      };
+    });
+    timeSeries($("vision-latency-chart"), continuousPoints, {
+      title: "Duração recente por modelo de visão (ms)",
+      format: value => orchMs(value),
+      series: seriesModels.map(name => {
+        const currentModel = vision_models.find(item => item.model === name);
+        return { key: name, label: currentModel?.label ?? name, current: orchMs(currentModel?.duration_ewma_ms ?? null) };
+      }),
+    });
+  } else {
+    timeSeries($("vision-latency-chart"), [], { empty: "Envie uma imagem ou clique em Testar latência." });
+  }
+
+  $("vision-recent-table").querySelector("tbody").replaceChildren(...(recent.length ? recent.slice(0, 80).map(entry => {
+    const tr = node("tr");
+    const timeTd = node("td");
+    const timeEl = node("time", clock.format(new Date(entry.at)));
+    timeEl.dateTime = entry.at;
+    timeTd.append(timeEl);
+    tr.append(timeTd);
+    tr.append(node("td", entry.target_model ?? "Teste direto"));
+    tr.append(node("th", entry.vision_model, "cell-name"));
+    const sourceLabel = entry.account ? entry.account + (entry.transport ? " · " + (benchTransportLabels[entry.transport] ?? entry.transport) : "") : (entry.source === "benchmark" ? "Teste" : "Ponte");
+    tr.append(node("td", sourceLabel));
+    const reasonText = entry.failover_from
+      ? "Failover de " + entry.failover_from
+      : visionReasonLabels[entry.decision_reason] ?? entry.decision_reason ?? "—";
+    tr.append(node("td", reasonText));
+    const statusTd = node("td");
+    statusTd.append(entry.cache_hit
+      ? statusBadge("Cache", "api")
+      : entry.ok
+        ? statusBadge("OK", "ready")
+        : statusBadge(entry.timed_out ? "Timeout" : (orchFailureLabels[entry.failure_kind] ?? "Falha"), "error"));
+    tr.append(statusTd);
+    tr.append(node("td", orchMs(entry.ttft_ms)));
+    tr.append(node("td", orchMs(entry.duration_ms)));
+    tr.append(node("td", formatBytesShort(entry.image_bytes)));
+    return tr;
+  }) : [emptyRow(9, "Nenhuma descrição de imagem registrada.")]));
+}
+
+async function refreshVision() {
+  if (document.hidden) return;
+  try {
+    const response = await fetch("/dashboard/vision", { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw Error();
+    current.vision = await response.json();
+    renderVision();
+    renderModels();
+  } catch {
+    // Mantém último snapshot em tela.
+  }
+}
+
+function connectVisionStream() {
+  if (typeof EventSource !== "function") return;
+  if (visionEventSource) {
+    visionEventSource.close();
+    visionEventSource = null;
+  }
+  setVisionStreamBadge("connecting");
+  const source = new EventSource("/dashboard/vision/stream");
+  visionEventSource = source;
+  source.addEventListener("open", () => {
+    setVisionStreamBadge("open");
+  });
+  source.addEventListener("snapshot", event => {
+    try {
+      current.vision = JSON.parse(event.data);
+      setVisionStreamBadge("open");
+      renderVision();
+      renderModels();
+    } catch {}
+  });
+  source.addEventListener("error", () => {
+    setVisionStreamBadge(source.readyState === EventSource.CONNECTING ? "connecting" : "error");
+  });
+}
+
+async function sendVisionAction(payload, signal) {
+  const post = (path, body) => fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+  let response = await post("/dashboard/vision", payload);
+  if (response.status === 403) {
+    await response.body?.cancel();
+    response = await post("/dashboard/accounts", { action: "vision", payload });
+  }
+  const result = await response.json();
+  if (!response.ok) {
+    throw Error(result.error?.message || "Falha ao atualizar sistema de visão.");
+  }
+  return result;
+}
+
+async function postVision(payload, successMessage) {
+  visionSaving = true;
+  $("vision-params-status").textContent = "Aplicando…";
+  try {
+    const result = await sendVisionAction(payload, AbortSignal.timeout(8000));
+    current.vision = result.vision;
+    visionEditingParams = false;
+    visionSaving = false;
+    renderVision();
+    renderModels();
+    $("vision-params-status").textContent = successMessage || "Salvo.";
+    if (successMessage) inform(successMessage);
+  } catch (error) {
+    $("vision-params-status").textContent = error.message || "Falha ao atualizar visão.";
+    inform(error.message || "Falha ao atualizar visão.");
+  } finally {
+    visionSaving = false;
+  }
+}
+
+$("vision-enabled-switch").addEventListener("click", () => {
+  const next = !current.vision?.config?.enabled;
+  void postVision({ action: "configure", config: { enabled: next } },
+    next ? "Sistema de visão ativado." : "Sistema de visão desativado.");
+});
+
+$("vision-cache-switch").addEventListener("click", () => {
+  const next = !current.vision?.config?.cacheEnabled;
+  void postVision({ action: "configure", config: { cacheEnabled: next } },
+    next ? "Cache de descrições ativado." : "Cache de descrições desativado.");
+});
+
+$("vision-keep-image-switch").addEventListener("click", () => {
+  const next = !current.vision?.config?.keepOriginalImageWithDescription;
+  void postVision({ action: "configure", config: { keepOriginalImageWithDescription: next } },
+    next ? "Imagem original mantida junto à descrição." : "Somente descrição textual enviada a modelos sem visão.");
+});
+
+for (const btn of document.querySelectorAll("[data-vision-strategy]")) {
+  btn.addEventListener("click", () => {
+    const strategy = btn.dataset.visionStrategy;
+    void postVision({ action: "configure", config: { strategy } },
+      "Estratégia de visão alterada para " + (visionStrategyLabels[strategy] ?? strategy) + ".");
+  });
+}
+
+for (const btn of document.querySelectorAll("[data-vision-rank]")) {
+  btn.addEventListener("click", () => {
+    visionRankMode = btn.dataset.visionRank;
+    for (const item of document.querySelectorAll("[data-vision-rank]")) {
+      item.setAttribute("aria-pressed", String(item === btn));
+    }
+    renderVision();
+  });
+}
+
+$("vision-params-form").addEventListener("input", () => {
+  visionEditingParams = true;
+  $("vision-params-status").textContent = "Alterações pendentes.";
+});
+
+$("vision-params-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const el = $("vision-params-form").elements;
+  await postVision({
+    action: "configure",
+    config: {
+      timeoutMs: Number(el.timeoutMs.value),
+      exploreEvery: Number(el.exploreEvery.value),
+      maxConcurrentImages: Number(el.maxConcurrentImages.value),
+      cacheTtlMs: Number(el.cacheTtlSec.value) * 1000,
+      circuitBreakerFailures: Number(el.circuitBreakerFailures.value),
+      circuitBreakerCooldownMs: Number(el.circuitBreakerCooldownSec.value) * 1000,
+      paligemmaMaxTokens: Number(el.paligemmaMaxTokens.value),
+      nemotronMaxTokens: Number(el.nemotronMaxTokens.value),
+      nemotronReasoningBudget: Number(el.nemotronReasoningBudget.value),
+      visionPrompt: el.visionPrompt.value,
+    },
+  }, "Parâmetros de visão salvos.");
+});
+
+$("vision-benchmark").addEventListener("click", async () => {
+  if (visionBenchmarking) return;
+  visionBenchmarking = true;
+  const btn = $("vision-benchmark");
+  btn.disabled = true;
+  btn.classList.add("loading");
+  btn.textContent = "Testando…";
+  notice.pending("vision-bench", "Testando latência dos modelos de visão…");
+  try {
+    const result = await sendVisionAction({ action: "benchmark" });
+    current.vision = result.vision;
+    renderVision();
+    const okCount = (result.results ?? []).filter(item => item.ok).length;
+    inform("Teste de visão concluído: " + okCount + " de " + (result.results?.length ?? 0) + " modelos responderam.");
+  } catch (error) {
+    inform(error.message || "Falha ao testar modelos de visão.");
+  } finally {
+    notice.clear("vision-bench");
+    visionBenchmarking = false;
+    btn.disabled = false;
+    btn.classList.remove("loading");
+    btn.textContent = "Testar latência";
+  }
+});
+
+$("vision-reset").addEventListener("click", () => {
+  void postVision({ action: "reset_metrics" }, "Métricas de visão zeradas.");
+});
+
+$("vision-clear-cache").addEventListener("click", () => {
+  void postVision({ action: "clear_cache" }, "Cache de descrições limpo.");
+});
+
+$("vision-refresh-meta").addEventListener("click", async () => {
+  const btn = $("vision-refresh-meta");
+  btn.disabled = true;
+  try {
+    await postVision({ action: "refresh_metadata" }, "Detalhes dos modelos atualizados via NVIDIA.");
+  } finally {
+    btn.disabled = false;
   }
 });

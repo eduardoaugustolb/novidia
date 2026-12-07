@@ -39,6 +39,9 @@
       <button class="tab" id="tab-orquestrador" role="tab" type="button" aria-selected="false" aria-controls="panel-orquestrador" data-panel="orquestrador" tabindex="-1">
         <span class="nav-icon nav-orchestrator" aria-hidden="true"></span>Orquestrador
       </button>
+      <button class="tab" id="tab-vision" role="tab" type="button" aria-selected="false" aria-controls="panel-vision" data-panel="vision" tabindex="-1">
+        <span class="nav-icon nav-vision" aria-hidden="true"></span>Visão
+      </button>
       <button class="tab" id="tab-benchmarks" role="tab" type="button" aria-selected="false" aria-controls="panel-benchmarks" data-panel="benchmarks" tabindex="-1">
         <span class="nav-icon nav-benchmarks" aria-hidden="true"></span>Benchmarks
       </button>
@@ -393,6 +396,112 @@
             <div class="table-wrap"><table class="data-table" id="orch-recent-table"><thead><tr><th>Quando</th><th>Origem</th><th>Modelo</th><th>Motivo / Failover</th><th>Resultado</th><th>TTFT</th><th>Duração</th><th>Vazão</th></tr></thead><tbody></tbody></table></div>
           </section>
         </div>
+      </section>
+
+      <section class="tabpanel" id="panel-vision" role="tabpanel" aria-labelledby="tab-vision" tabindex="0" hidden>
+        <div class="panel-head">
+          <div>
+            <div class="vision-title-row">
+              <h2>Visão</h2>
+              <span id="vision-live-badge" class="status-badge" data-tone="waiting"><span class="status-dot" aria-hidden="true"></span><span>Conectando</span></span>
+            </div>
+            <p id="vision-note">Tradução de imagens de baixa latência para modelos sem visão nativa, com rodízio por tempo de resposta.</p>
+          </div>
+          <div class="vision-actions">
+            <button type="button" class="orch-switch" id="vision-enabled-switch" role="switch" aria-checked="true" aria-label="Ativar ou desativar sistema de visão">
+              <span class="orch-switch-track"><span class="orch-switch-thumb"></span></span>
+              <span class="orch-switch-label">Visão ativa</span>
+            </button>
+            <button class="button secondary" id="vision-refresh-meta" type="button">Atualizar details</button>
+            <button class="button secondary" id="vision-clear-cache" type="button">Limpar cache</button>
+            <button class="button secondary" id="vision-reset" type="button">Zerar métricas</button>
+            <button class="button primary" id="vision-benchmark" type="button">Testar latência</button>
+          </div>
+        </div>
+
+        <section class="metrics vision-metrics" aria-label="Resumo do sistema de visão">
+          <div><span>Líder de visão</span><strong id="vision-leader">—</strong></div>
+          <div><span>Latência média</span><strong id="vision-latency">—</strong></div>
+          <div><span>Taxa de sucesso</span><strong id="vision-success">—</strong></div>
+          <div><span>Acertos no cache</span><strong id="vision-cache">—</strong></div>
+          <div><span>Failovers / Falhas</span><strong id="vision-failures">—</strong></div>
+        </section>
+
+        <section class="panel" aria-labelledby="vision-pool-title">
+          <div class="section-head">
+            <div><h2 id="vision-pool-title">Modelos de visão e rodízio</h2><p>Escolha a estratégia de seleção por tempo de resposta, parâmetros de latência e prompt.</p></div>
+            <div class="mode-switch" id="vision-strategy" role="group" aria-label="Estratégia de rodízio da visão">
+              <button type="button" data-vision-strategy="fastest" aria-pressed="true">Menor latência</button>
+              <button type="button" data-vision-strategy="balanced" aria-pressed="false">Equilibrado</button>
+              <button type="button" data-vision-strategy="round_robin" aria-pressed="false">Rodízio alternado</button>
+            </div>
+          </div>
+          <div class="vision-config-grid">
+            <div class="orch-models-list" id="vision-models"></div>
+            <form class="orch-params-form" id="vision-params-form">
+              <div class="orch-params-grid">
+                <label>Timeout por tentativa (ms)<input type="number" name="timeoutMs" min="500" max="300000" step="100" required></label>
+                <label>Sonda a cada N pedidos<input type="number" name="exploreEvery" min="0" max="100" step="1" required></label>
+                <label>Imagens em paralelo<input type="number" name="maxConcurrentImages" min="1" max="16" step="1" required></label>
+                <label>TTL do cache (s)<input type="number" name="cacheTtlSec" min="0" max="3600" step="10" required></label>
+                <label>Falhas p/ circuito<input type="number" name="circuitBreakerFailures" min="1" max="20" step="1" required></label>
+                <label>Cooldown circuito (s)<input type="number" name="circuitBreakerCooldownSec" min="1" max="600" step="1" required></label>
+                <label>PaliGemma max_tokens<input type="number" name="paligemmaMaxTokens" min="32" max="4096" step="16" required></label>
+                <label>Nemotron max_tokens<input type="number" name="nemotronMaxTokens" min="32" max="65536" step="64" required></label>
+                <label>Nemotron reasoning_budget<input type="number" name="nemotronReasoningBudget" min="0" max="32768" step="64" required></label>
+              </div>
+              <div class="vision-toggle-row">
+                <button type="button" class="orch-switch" id="vision-cache-switch" role="switch" aria-checked="true" aria-label="Ativar cache de descrições de imagem">
+                  <span class="orch-switch-track"><span class="orch-switch-thumb"></span></span>
+                  <span class="orch-switch-label">Cache de descrições</span>
+                </button>
+                <button type="button" class="orch-switch" id="vision-keep-image-switch" role="switch" aria-checked="false" aria-label="Manter imagem original junto da descrição">
+                  <span class="orch-switch-track"><span class="orch-switch-thumb"></span></span>
+                  <span class="orch-switch-label">Manter imagem original</span>
+                </button>
+              </div>
+              <label class="vision-prompt-field">Prompt de descrição
+                <textarea name="visionPrompt" rows="2" maxlength="2000" required></textarea>
+              </label>
+              <div class="orch-params-actions">
+                <button class="button primary" type="submit" id="vision-save-params">Salvar parâmetros</button>
+                <span class="panel-note" id="vision-params-status" role="status"></span>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="vision-targets-title">
+          <div class="section-head">
+            <div><h2 id="vision-targets-title">Capacidade dos modelos de destino (NVIDIA details)</h2><p id="vision-metadata-note">Modalidades e contexto extraídos da página pública de detalhes da NVIDIA.</p></div>
+          </div>
+          <div class="vision-targets-list" id="vision-targets"></div>
+        </section>
+
+        <div class="vision-grid">
+          <section class="panel" aria-labelledby="vision-rank-title">
+            <div class="section-head">
+              <div><h2 id="vision-rank-title">Comparativo de resposta</h2><p>Tempo total, TTFT e taxa de sucesso.</p></div>
+              <div class="mode-switch" role="group" aria-label="Métrica do comparativo de visão">
+                <button type="button" data-vision-rank="duration" aria-pressed="true">Duração</button>
+                <button type="button" data-vision-rank="ttft" aria-pressed="false">TTFT</button>
+                <button type="button" data-vision-rank="success" aria-pressed="false">Sucesso</button>
+              </div>
+            </div>
+            <div class="chart-block" id="vision-rank-chart"></div>
+          </section>
+          <section class="panel" aria-labelledby="vision-latency-title">
+            <div class="section-head">
+              <div><h2 id="vision-latency-title">Latência recente em tempo real (ms)</h2><p>Tempo de descrição por modelo de visão.</p></div>
+            </div>
+            <div class="chart-block" id="vision-latency-chart"></div>
+          </section>
+        </div>
+
+        <section class="panel" aria-labelledby="vision-recent-title">
+          <div class="section-head"><h2 id="vision-recent-title">Execuções recentes de visão</h2><p>Atualizado em tempo real via SSE a cada descrição, cache ou failover.</p></div>
+          <div class="table-wrap"><table class="data-table" id="vision-recent-table"><thead><tr><th>Quando</th><th>Destino</th><th>Modelo de visão</th><th>Conta / Origem</th><th>Motivo / Failover</th><th>Status</th><th>TTFT</th><th>Duração</th><th>Imagem</th></tr></thead><tbody></tbody></table></div>
+        </section>
       </section>
 
       <section class="tabpanel" id="panel-benchmarks" role="tabpanel" aria-labelledby="tab-benchmarks" tabindex="0" hidden>

@@ -39,6 +39,46 @@ export type OrchestratorOutcomeRow = {
   failover_from: string | null;
 };
 
+export type VisionOutcomeRecord = {
+  at?: string;
+  vision_model: string;
+  target_model?: string;
+  account?: string;
+  transport?: string;
+  source: "bridge" | "benchmark";
+  decision_reason?: string;
+  ok: boolean;
+  timed_out?: boolean;
+  cache_hit?: boolean;
+  failure_kind?: string;
+  ttft_ms?: number;
+  duration_ms: number;
+  image_bytes?: number;
+  output_chars?: number;
+  failover_from?: string;
+};
+
+export type VisionOutcomeRow = {
+  id: number;
+  at: string;
+  day: string;
+  vision_model: string;
+  target_model: string | null;
+  account: string | null;
+  transport: string | null;
+  source: "bridge" | "benchmark";
+  decision_reason: string | null;
+  ok: number;
+  timed_out: number;
+  cache_hit: number;
+  failure_kind: string | null;
+  ttft_ms: number | null;
+  duration_ms: number;
+  image_bytes: number | null;
+  output_chars: number;
+  failover_from: string | null;
+};
+
 export type RequestTimingRecord = {
   at?: string;
   source: "orchestrator" | "benchmark" | "direct";
@@ -151,11 +191,25 @@ export function openDashboardState(path: string) {
       ttft_ms INTEGER, duration_ms INTEGER NOT NULL, output_tokens INTEGER NOT NULL DEFAULT 0,
       tokens_per_sec REAL, failover_from TEXT
     );
+    CREATE TABLE IF NOT EXISTS vision_config (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      value TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS vision_outcomes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      at TEXT NOT NULL, day TEXT NOT NULL, vision_model TEXT NOT NULL, target_model TEXT,
+      account TEXT, transport TEXT, source TEXT NOT NULL, decision_reason TEXT,
+      ok INTEGER NOT NULL, timed_out INTEGER NOT NULL DEFAULT 0, cache_hit INTEGER NOT NULL DEFAULT 0,
+      failure_kind TEXT, ttft_ms INTEGER, duration_ms INTEGER NOT NULL,
+      image_bytes INTEGER, output_chars INTEGER NOT NULL DEFAULT 0, failover_from TEXT
+    );
     CREATE INDEX IF NOT EXISTS telemetry_events_day ON telemetry_events(day);
     CREATE INDEX IF NOT EXISTS telemetry_items_name ON telemetry_items(kind, name);
     CREATE INDEX IF NOT EXISTS telemetry_runs_at ON telemetry_runs(at);
     CREATE INDEX IF NOT EXISTS orchestrator_outcomes_model_id ON orchestrator_outcomes(model, id DESC);
     CREATE INDEX IF NOT EXISTS orchestrator_outcomes_at ON orchestrator_outcomes(at);
+    CREATE INDEX IF NOT EXISTS vision_outcomes_model_id ON vision_outcomes(vision_model, id DESC);
+    CREATE INDEX IF NOT EXISTS vision_outcomes_at ON vision_outcomes(at);
     CREATE TABLE IF NOT EXISTS request_timings (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       at TEXT NOT NULL,
@@ -211,6 +265,12 @@ export function openDashboardState(path: string) {
       at, day, model, account, transport, source, decision_reason,
       ok, timed_out, failure_kind, ttft_ms, duration_ms, output_tokens, tokens_per_sec, failover_from
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertVisionOutcome = db.prepare(`
+    INSERT INTO vision_outcomes (
+      at, day, vision_model, target_model, account, transport, source, decision_reason,
+      ok, timed_out, cache_hit, failure_kind, ttft_ms, duration_ms, image_bytes, output_chars, failover_from
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertTiming = db.prepare(`
     INSERT INTO request_timings (
@@ -397,6 +457,48 @@ export function openDashboardState(path: string) {
     },
     resetOrchestratorOutcomes() {
       db.run("DELETE FROM orchestrator_outcomes");
+    },
+    visionConfig(): Record<string, unknown> | null {
+      const row = db.query<{ value: string }, []>("SELECT value FROM vision_config WHERE id = 1").get();
+      return row ? JSON.parse(row.value) : null;
+    },
+    saveVisionConfig(value: Record<string, unknown>) {
+      db.run("INSERT OR REPLACE INTO vision_config VALUES (1, ?)", [JSON.stringify(value)]);
+    },
+    recordVisionOutcome(outcome: VisionOutcomeRecord) {
+      const at = outcome.at ?? new Date().toISOString();
+      const day = at.slice(0, 10);
+      db.transaction(() => {
+        insertVisionOutcome.run(
+          at, day, outcome.vision_model, outcome.target_model ?? null,
+          outcome.account ?? null, outcome.transport ?? null,
+          outcome.source, outcome.decision_reason ?? null,
+          outcome.ok ? 1 : 0, outcome.timed_out ? 1 : 0, outcome.cache_hit ? 1 : 0,
+          outcome.failure_kind ?? null,
+          outcome.ttft_ms === undefined ? null : Math.max(0, Math.round(outcome.ttft_ms)),
+          Math.max(0, Math.round(outcome.duration_ms)),
+          outcome.image_bytes === undefined ? null : Math.max(0, Math.round(outcome.image_bytes)),
+          Math.max(0, Math.round(outcome.output_chars ?? 0)),
+          outcome.failover_from ?? null,
+        );
+        const count = db.query<{ total: number }, []>("SELECT COUNT(*) AS total FROM vision_outcomes").get()?.total ?? 0;
+        if (count > 2500) {
+          db.run(`
+            DELETE FROM vision_outcomes
+            WHERE id NOT IN (SELECT id FROM vision_outcomes ORDER BY id DESC LIMIT 2000)
+          `);
+        }
+      })();
+    },
+    visionOutcomes(limit = 300): VisionOutcomeRow[] {
+      return db.query<VisionOutcomeRow, [number]>(`
+        SELECT id, at, day, vision_model, target_model, account, transport, source, decision_reason,
+          ok, timed_out, cache_hit, failure_kind, ttft_ms, duration_ms, image_bytes, output_chars, failover_from
+        FROM vision_outcomes ORDER BY id DESC LIMIT ?
+      `).all(limit);
+    },
+    resetVisionOutcomes() {
+      db.run("DELETE FROM vision_outcomes");
     },
     recordTiming(timing: RequestTimingRecord) {
       const at = timing.at ?? new Date().toISOString();
