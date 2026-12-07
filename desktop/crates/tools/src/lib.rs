@@ -4,6 +4,7 @@ mod error;
 mod fs_tools;
 mod path;
 mod registry;
+pub mod rtk;
 mod search;
 mod tool;
 
@@ -23,6 +24,10 @@ pub use fs_tools::{
     ReadFileTool, WriteFileTool,
 };
 pub use registry::ToolRegistry;
+pub use rtk::{
+    RtkCategoryMetrics, RtkCompression, RtkMetricsSnapshot, RtkTracker, classify_command,
+    compress_command_output,
+};
 pub use search::{GlobTool, SearchTool};
 pub use tool::{Tool, ToolOutput, ToolSchema};
 

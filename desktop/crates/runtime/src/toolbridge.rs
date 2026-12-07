@@ -133,11 +133,28 @@ pub async fn build_session_tools(
     root: &std::path::Path,
     resolver: Arc<dyn novidia_agent::approval::ApprovalResolver>,
 ) -> Result<novidia_agent::ToolRegistry, String> {
+    build_session_tools_with_rtk(
+        workspace,
+        root,
+        resolver,
+        Arc::new(novidia_tools::RtkTracker::default()),
+    )
+    .await
+}
+
+/// Build the tool registry of one session with a shared RTK tracker.
+pub async fn build_session_tools_with_rtk(
+    workspace: &novidia_tools::ToolRegistry,
+    root: &std::path::Path,
+    resolver: Arc<dyn novidia_agent::approval::ApprovalResolver>,
+    rtk: Arc<novidia_tools::RtkTracker>,
+) -> Result<novidia_agent::ToolRegistry, String> {
     let context = novidia_tools::ToolContext::new(root)
         .await
         .map_err(|error| error.to_string())?
         .with_approval_policy(novidia_tools::ApprovalPolicy::OnRequest)
-        .with_approval_handler(Arc::new(WorkspaceApprovalHandler { resolver }));
+        .with_approval_handler(Arc::new(WorkspaceApprovalHandler { resolver }))
+        .with_rtk(rtk);
     let registry = novidia_agent::ToolRegistry::new();
     register_workspace_tools(&registry, workspace, context).map_err(|error| error.to_string())?;
     Ok(registry)

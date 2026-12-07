@@ -396,7 +396,13 @@ impl Tool for EditFileTool {
             .map_err(|source| crate::error::io_error(&path, source))?;
         let matches = before.matches(&args.old_string).count();
         if matches == 0 {
-            return Err(ToolError::NotFound(path));
+            let hint = find_closest_line_hint(&before, &args.old_string)
+                .map(|line| format!(" Possible match near line {line} (check indentation/whitespace)."))
+                .unwrap_or_default();
+            return Err(ToolError::InvalidArguments(format!(
+                "old_string was not found in {}. Read the file with read_file and copy the exact lines including indentation.{hint}",
+                relative_to_root(&path, ctx.root())
+            )));
         }
         if matches > 1 && !args.replace_all {
             return Err(ToolError::EditNotUnique { path, matches });
@@ -827,4 +833,16 @@ async fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
         return Err(crate::error::io_error(path, source));
     }
     Ok(())
+}
+
+fn find_closest_line_hint(content: &str, old_string: &str) -> Option<usize> {
+    let first_non_empty = old_string
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    content
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.trim() == first_non_empty)
+        .map(|(index, _)| index + 1)
 }

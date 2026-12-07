@@ -228,3 +228,128 @@ async fn registry_lists_schemas_and_dispatches_by_name() {
         .expect("dispatch succeeds");
     assert!(output.content.contains("ok"));
 }
+
+#[test]
+fn rtk_compresses_git_status_and_strips_help_boilerplate() {
+    let raw = "\
+On branch main
+Changes to be committed:
+  (use \"git restore --staged <file>...\" to unstage)
+\tmodified:   src/lib.rs
+
+Changes not staged for commit:
+  (use \"git add <file>...\" to update what will be committed)
+  (use \"git restore <file>...\" to discard changes)
+\tmodified:   src/main.rs
+
+Untracked files:
+  (use \"git add <file>...\" to include in what will be committed)
+\tnotes.txt
+";
+    let res = novidia_tools::compress_command_output("git status", Some(0), raw);
+    assert!(!res.text.contains("use \"git"));
+    assert!(res.text.contains("Staged:"));
+    assert!(res.text.contains("src/lib.rs"));
+    assert!(res.text.contains("src/main.rs"));
+    assert!(res.text.contains("notes.txt"));
+    assert!(res.compressed_chars < res.original_chars);
+}
+
+#[test]
+fn rtk_compresses_cargo_test_passes_and_preserves_failures() {
+    let mut raw = String::from("   Compiling foo v0.1.0\n   Compiling bar v0.1.0\n");
+    for i in 0..40 {
+        raw.push_str(&format!("test unit::case_{i} ... ok\n"));
+    }
+    raw.push_str("test unit::broken ... FAILED\n\nfailures:\n\n---- unit::broken stdout ----\npanicked at 'boom'\n");
+
+    let res = novidia_tools::compress_command_output("cargo test", Some(101), &raw);
+    assert!(!res.text.contains("Compiling foo"));
+    assert!(!res.text.contains("case_15 ... ok"));
+    assert!(res.text.contains("failures:"));
+    assert!(res.text.contains("panicked at 'boom'"));
+    assert!(res.saved_percent() >= 50);
+}
+
+#[test]
+fn rtk_groups_grep_matches_by_file_and_strips_ansi() {
+    let mut raw = String::new();
+    for i in 1..=30 {
+        raw.push_str(&format!("\x1b[35msrc/app.rs\x1b[0m:\x1b[32m{i}\x1b[0m:let x = {i};\n"));
+    }
+    let res = novidia_tools::compress_command_output("rg foo", Some(0), &raw);
+    assert!(!res.text.contains("\x1b["));
+    assert!(res.text.contains("src/app.rs:"));
+    assert!(res.text.contains("  1: let x = 1;"));
+}
+
+#[tokio::test]
+async fn run_command_applies_rtk_compression_while_preserving_raw_data() {
+    let root = TempDir::new().expect("temp root");
+    let ctx = context(&root, ApprovalPolicy::Always).await;
+    let output = RunCommandTool::new()
+        .call(
+            json!({
+                "command": "for i in $(seq 1 40); do echo \"test case_$i ... ok\"; done",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("command succeeds");
+    assert!(output.data["rtk"]["originalChars"].as_u64().unwrap_or(0) > 0);
+    assert!(output.data["stdout"]["text"].as_str().unwrap_or("").contains("case_1"));
+}
+
+#[tokio::test]
+async fn rtk_toggle_on_off_and_metrics_track_efficiency() {
+    let root = TempDir::new().expect("temp root");
+    let tracker = Arc::new(novidia_tools::RtkTracker::new(true));
+    let ctx = context(&root, ApprovalPolicy::Always)
+        .await
+        .with_rtk(Arc::clone(&tracker));
+
+    // ON: compresses verbose output and records token savings.
+    let on_out = RunCommandTool::new()
+        .call(
+            json!({
+                "command": "for i in $(seq 1 200); do echo \"line $i output\"; done",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("on run");
+    assert_eq!(on_out.data["rtk"]["enabled"], true);
+
+    let snap_on = tracker.snapshot();
+    assert!(snap_on.enabled);
+    assert_eq!(snap_on.commands_total, 1);
+    assert_eq!(snap_on.commands_compressed, 1);
+    assert!(snap_on.saved_chars > 0);
+    assert!(snap_on.estimated_tokens_saved > 0);
+    assert!(snap_on.efficiency_percent > 10.0);
+
+    // OFF: passes raw output untouched without compression.
+    tracker.set_enabled(false);
+    let off_out = RunCommandTool::new()
+        .call(
+            json!({
+                "command": "for i in $(seq 1 200); do echo \"line $i output\"; done",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("off run");
+    assert_eq!(off_out.data["rtk"]["enabled"], false);
+    assert_eq!(off_out.data["rtk"]["savedPercent"], 0);
+    assert!(off_out.content.contains("line 100 output"));
+
+    let snap_off = tracker.snapshot();
+    assert!(!snap_off.enabled);
+    assert_eq!(snap_off.commands_total, 2);
+    assert_eq!(snap_off.commands_compressed, 1);
+
+    tracker.reset();
+    let snap_reset = tracker.snapshot();
+    assert_eq!(snap_reset.commands_total, 0);
+    assert!(!snap_reset.enabled);
+}

@@ -137,7 +137,8 @@ fn defaults() -> Value {
         "mcpServers": [],
         "skills": [],
         "sandbox": "workspace-write",
-        "telemetry": false
+        "telemetry": false,
+        "rtkEnabled": true
     })
 }
 
@@ -272,7 +273,7 @@ fn validate(key: &str, value: &Value) -> Result<(), HostError> {
                 ));
             }
         }
-        "telemetry" => {
+        "telemetry" | "rtkEnabled" => {
             if !value.is_boolean() {
                 return Err(invalid("deve ser booleano"));
             }

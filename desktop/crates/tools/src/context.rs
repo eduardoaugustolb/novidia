@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
 use crate::error::{Result, ToolError};
+use crate::rtk::RtkTracker;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,6 +93,7 @@ pub struct ToolContext {
     allow_outside_root: bool,
     limits: ToolLimits,
     trace: Arc<Mutex<Vec<ToolTraceEntry>>>,
+    rtk: Arc<RtkTracker>,
 }
 
 impl ToolContext {
@@ -107,6 +109,7 @@ impl ToolContext {
             allow_outside_root: false,
             limits: ToolLimits::default(),
             trace: Arc::new(Mutex::new(Vec::new())),
+            rtk: Arc::new(RtkTracker::default()),
         })
     }
 
@@ -118,6 +121,7 @@ impl ToolContext {
             allow_outside_root: false,
             limits: ToolLimits::default(),
             trace: Arc::new(Mutex::new(Vec::new())),
+            rtk: Arc::new(RtkTracker::default()),
         }
     }
 
@@ -140,6 +144,23 @@ impl ToolContext {
     pub fn with_limits(mut self, limits: ToolLimits) -> Self {
         self.limits = limits;
         self
+    }
+
+    /// Attaches a shared RTK tracker (on/off toggle + efficiency metrics).
+    pub fn with_rtk(mut self, rtk: Arc<RtkTracker>) -> Self {
+        self.rtk = rtk;
+        self
+    }
+
+    /// Toggles RTK compression on or off for this context's tracker.
+    pub fn with_rtk_enabled(self, enabled: bool) -> Self {
+        self.rtk.set_enabled(enabled);
+        self
+    }
+
+    /// Returns the RTK tracker for this context.
+    pub fn rtk(&self) -> &Arc<RtkTracker> {
+        &self.rtk
     }
 
     pub fn root(&self) -> &Path {

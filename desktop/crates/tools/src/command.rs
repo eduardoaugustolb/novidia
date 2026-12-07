@@ -160,12 +160,58 @@ impl Tool for RunCommandTool {
             content.push_str("[stderr]\n");
             content.push_str(&stderr_text);
         }
-        if stdout_truncated || stderr_truncated {
-            content.push_str("\n[output truncated]");
+        if content.trim().is_empty() {
+            content = match exit_code {
+                Some(0) | None => "(Command succeeded with no output.)".to_owned(),
+                Some(code) => format!("(Command exited with code {code} and no output.)"),
+            };
+        } else {
+            if stdout_truncated || stderr_truncated {
+                content.push_str("\n[output truncated]");
+            }
+            if let Some(code) = exit_code {
+                content.push_str(&format!("\n[exit code: {code}]"));
+            }
         }
-        if let Some(code) = exit_code {
-            content.push_str(&format!("\n[exit code: {code}]"));
-        }
+        let rtk_enabled = ctx.rtk().is_enabled();
+        let (final_content, rtk_json) = if rtk_enabled {
+            let compressed =
+                crate::rtk::compress_command_output(&args.command, exit_code, &content);
+            let saved_percent = compressed.saved_percent();
+            let estimated_tokens_saved = compressed.estimated_tokens_saved();
+            ctx.rtk().record(
+                compressed.category,
+                compressed.original_chars,
+                compressed.compressed_chars,
+                true,
+            );
+            (
+                compressed.text,
+                json!({
+                    "enabled": true,
+                    "category": compressed.category,
+                    "originalChars": compressed.original_chars,
+                    "compressedChars": compressed.compressed_chars,
+                    "savedPercent": saved_percent,
+                    "estimatedTokensSaved": estimated_tokens_saved,
+                }),
+            )
+        } else {
+            let chars = content.chars().count();
+            let category = crate::rtk::classify_command(&args.command);
+            ctx.rtk().record(category, chars, chars, false);
+            (
+                content,
+                json!({
+                    "enabled": false,
+                    "category": category,
+                    "originalChars": chars,
+                    "compressedChars": chars,
+                    "savedPercent": 0,
+                    "estimatedTokensSaved": 0,
+                }),
+            )
+        };
         Ok(ToolOutput::new(
             json!({
                 "cwd": relative_to_root(&workdir, ctx.root()),
@@ -176,8 +222,9 @@ impl Tool for RunCommandTool {
                 "description": args.description,
                 "stdout": { "text": stdout_text, "truncated": stdout_truncated },
                 "stderr": { "text": stderr_text, "truncated": stderr_truncated },
+                "rtk": rtk_json,
             }),
-            content,
+            final_content,
         ))
     }
 }

@@ -28,7 +28,7 @@ use crate::model::{
     SendMessageResponse, SessionEvent, SessionState, UserMessage, now_timestamp,
 };
 use crate::planner::PlannerStateResponse;
-use crate::provider::HostDependencies;
+use crate::provider::{HostDependencies, InMemoryRtkMetricsProvider, RtkMetricsProvider};
 use crate::remote::{
     EmptyRemoteEventProvider, EmptyRemoteServiceRegistry, RemoteEventProvider, RemoteGateway,
     RemoteServiceRegistry,
@@ -105,6 +105,8 @@ pub struct HostState {
     pub(crate) remote_registry: RwLock<Arc<dyn RemoteServiceRegistry>>,
     /// Provider plugável dos eventos remotos (`GET /remote/events`).
     pub(crate) remote_events: RwLock<Arc<dyn RemoteEventProvider>>,
+    /// Provider plugável de métricas e toggle do RTK (`GET /rtk/metrics`).
+    pub(crate) rtk_metrics: RwLock<Arc<dyn RtkMetricsProvider>>,
     instance_id: String,
     started_at: String,
     shutdown_notify: Arc<tokio::sync::Notify>,
@@ -249,6 +251,7 @@ impl Host {
                 capabilities: RwLock::new(HostCapabilities::default()),
                 remote_registry: RwLock::new(Arc::new(EmptyRemoteServiceRegistry)),
                 remote_events: RwLock::new(Arc::new(EmptyRemoteEventProvider)),
+                rtk_metrics: RwLock::new(Arc::new(InMemoryRtkMetricsProvider::default())),
                 instance_id,
                 started_at,
                 shutdown_notify: Arc::new(tokio::sync::Notify::new()),
@@ -370,6 +373,15 @@ impl Host {
         self.set_remote_event_provider(remote.events());
     }
 
+    /// Atualiza o provider de métricas e toggle on/off do RTK.
+    pub fn set_rtk_metrics(&self, provider: Arc<dyn RtkMetricsProvider>) {
+        *self
+            .state
+            .rtk_metrics
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = provider;
+    }
+
     /// Serve até o processo ser encerrado ou receber `POST /host/shutdown`.
     pub async fn serve(self) -> Result<(), HostError> {
         let app = self.router();
@@ -434,6 +446,9 @@ impl Host {
             .route("/terminals/{id}/kill", post(terminal_kill))
             .route("/terminals/{id}/resize", post(terminal_resize))
             .route("/settings", get(get_settings).post(post_settings))
+            .route("/rtk/metrics", get(get_rtk_metrics))
+            .route("/rtk/toggle", post(post_rtk_toggle))
+            .route("/rtk/reset", post(post_rtk_reset))
             .route("/host/identity", get(host_identity))
             .route("/host/shutdown", post(host_shutdown))
             .route("/remote/call", post(remote_call))
@@ -612,7 +627,7 @@ async fn send_message(
     Path(id): Path<String>,
     Json(payload): Json<SendMessageRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    if payload.text.trim().is_empty() {
+    if payload.text.trim().is_empty() && payload.attachments.is_empty() {
         return Err(ApiError(HostError::Invalid("mensagem vazia".to_string())));
     }
     state.deps.sessions.get(&id).await?;
@@ -640,6 +655,7 @@ async fn send_message(
         id: message_id.clone(),
         text: payload.text,
         model: payload.model,
+        attachments: payload.attachments,
     };
     let agent = state.deps.agent.clone();
     let sessions = state.deps.sessions.clone();
@@ -888,7 +904,54 @@ async fn post_settings(
         other => other,
     };
     let settings = state.settings.apply(&changes).await?;
+    if let Some(enabled) = changes.get("rtkEnabled").and_then(Value::as_bool) {
+        let provider = state
+            .rtk_metrics
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let _ = provider.set_enabled(enabled).await;
+    }
     Ok(Json(settings))
+}
+
+#[derive(Debug, Deserialize)]
+struct RtkToggleRequest {
+    enabled: bool,
+}
+
+async fn get_rtk_metrics(State(state): State<Arc<HostState>>) -> Result<impl IntoResponse, ApiError> {
+    let provider = state
+        .rtk_metrics
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    Ok(Json(provider.metrics().await?))
+}
+
+async fn post_rtk_toggle(
+    State(state): State<Arc<HostState>>,
+    Json(payload): Json<RtkToggleRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let _ = state
+        .settings
+        .apply(&json!({ "rtkEnabled": payload.enabled }))
+        .await?;
+    let provider = state
+        .rtk_metrics
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    Ok(Json(provider.set_enabled(payload.enabled).await?))
+}
+
+async fn post_rtk_reset(State(state): State<Arc<HostState>>) -> Result<impl IntoResponse, ApiError> {
+    let provider = state
+        .rtk_metrics
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    Ok(Json(provider.reset().await?))
 }
 
 async fn workspace_files(

@@ -114,6 +114,61 @@ pub trait DeliverableProvider: Send + Sync + 'static {
     async fn list(&self) -> Result<Vec<DeliverableItem>, HostError>;
 }
 
+/// Provider das métricas e do toggle on/off do RTK (Rust Token Killer).
+#[async_trait]
+pub trait RtkMetricsProvider: Send + Sync {
+    /// Devolve o snapshot JSON de eficiência e tokens do RTK.
+    async fn metrics(&self) -> Result<serde_json::Value, HostError>;
+    /// Liga ou desliga o RTK em tempo de execução e devolve o novo snapshot.
+    async fn set_enabled(&self, enabled: bool) -> Result<serde_json::Value, HostError>;
+    /// Zera os contadores acumulados e devolve o snapshot atualizado.
+    async fn reset(&self) -> Result<serde_json::Value, HostError>;
+}
+
+/// Implementação padrão em memória de [`RtkMetricsProvider`].
+#[derive(Debug)]
+pub struct InMemoryRtkMetricsProvider {
+    enabled: std::sync::atomic::AtomicBool,
+}
+
+impl Default for InMemoryRtkMetricsProvider {
+    fn default() -> Self {
+        Self {
+            enabled: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
+}
+
+#[async_trait]
+impl RtkMetricsProvider for InMemoryRtkMetricsProvider {
+    async fn metrics(&self) -> Result<serde_json::Value, HostError> {
+        let enabled = self.enabled.load(std::sync::atomic::Ordering::Relaxed);
+        Ok(serde_json::json!({
+            "enabled": enabled,
+            "commandsTotal": 0,
+            "commandsCompressed": 0,
+            "originalChars": 0,
+            "compressedChars": 0,
+            "savedChars": 0,
+            "estimatedOriginalTokens": 0,
+            "estimatedCompressedTokens": 0,
+            "estimatedTokensSaved": 0,
+            "efficiencyPercent": 0.0,
+            "byCategory": {}
+        }))
+    }
+
+    async fn set_enabled(&self, enabled: bool) -> Result<serde_json::Value, HostError> {
+        self.enabled
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        self.metrics().await
+    }
+
+    async fn reset(&self) -> Result<serde_json::Value, HostError> {
+        self.metrics().await
+    }
+}
+
 /// Dependências montadas pelo host.
 #[derive(Clone)]
 pub struct HostDependencies {

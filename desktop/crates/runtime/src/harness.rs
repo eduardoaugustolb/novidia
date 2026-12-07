@@ -2,6 +2,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use futures::StreamExt;
+use novidia_agent::provider::{ChatRequest as AgentChatRequest, ProviderEvent};
 use novidia_agent::{
     AgentLoop, AgentLoopConfig, ApprovalPolicy, ChatMessage, ChatProvider, MemorySession,
     SessionSink, ToolRegistry,
@@ -9,15 +11,18 @@ use novidia_agent::{
 use novidia_cordis::Registry;
 use novidia_deliverables::DeliverablesRuntime;
 use novidia_host::{
-    AgentLauncher, EventPublisher, Host, HostCapabilities, HostConfig, HostDependencies, HostError,
-    UserMessage,
+    AgentLauncher, AttachmentEncoding, AttachmentInput, EventPublisher, Host, HostCapabilities,
+    HostConfig, HostDependencies, HostError, RtkMetricsProvider, SettingsStore, UserMessage,
 };
 use novidia_jobs::JobRegistry;
 use novidia_llm::{AdapterConfig, LlmAdapter, NvidiaPlaygroundAdapter};
 use novidia_ptc::{InterpreterRuntime, PtcRuntime, RuntimeConfig as PtcRuntimeConfig};
 use novidia_session::{SessionState, SessionStore};
 use novidia_skill::{SkillCatalog, SkillManager, SkillManagerConfig};
-use novidia_tools::{ToolContext, ToolRegistry as WorkspaceToolRegistry};
+use novidia_tools::{RtkTracker, ToolContext, ToolRegistry as WorkspaceToolRegistry};
+use novidia_workspace::{
+    Attachment, AttachmentBudget, AttachmentOrigin, AttachmentStore, Workspace,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -38,11 +43,235 @@ use crate::schedule::{
     RuntimeScheduleProvider, ScheduleDeliveryTarget, ScheduleRuntime, append_scheduled_message,
 };
 use crate::session::{CancellationRegistry, StoreSessionProvider, StoreSessionSink};
-use crate::toolbridge::build_session_tools;
+use crate::toolbridge::{build_session_tools, build_session_tools_with_rtk};
 
 /// Tools que esperam o usuário e, por isso, não recebem o orçamento padrão
 /// de execução das demais chamadas.
 const BLOCKING_TOOLS: &[&str] = &["ask_user"];
+
+/// Modelo usado para gerar títulos curtos de novas sessões.
+pub const TITLE_GENERATION_MODEL: &str = "mistralai/mistral-large-4-1t-a52b";
+const TITLE_GENERATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+const MAX_GENERATED_TITLE_CHARS: usize = 60;
+const ATTACHMENT_QUOTA_BYTES: u64 = 128 * 1024 * 1024;
+
+async fn persist_and_render_attachments(
+    workspace_root: &Path,
+    attachments: &[AttachmentInput],
+    publisher: &dyn EventPublisher,
+    session_id: &str,
+) -> Option<String> {
+    if attachments.is_empty() {
+        return None;
+    }
+    let Ok(workspace) = Workspace::create(workspace_root) else {
+        tracing::warn!("não foi possível abrir o workspace para salvar anexos");
+        return None;
+    };
+    let store = AttachmentStore::new(workspace.clone());
+    let mut stored: Vec<Attachment> = Vec::with_capacity(attachments.len());
+
+    for item in attachments {
+        let saved = if let Some(content) = &item.content {
+            let bytes = match item.encoding {
+                AttachmentEncoding::Utf8 => content.as_bytes().to_vec(),
+                AttachmentEncoding::Base64 => match decode_base64(content) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        tracing::warn!(name = %item.name, %error, "anexo base64 inválido ignorado");
+                        continue;
+                    }
+                },
+            };
+            store.save(&item.name, &bytes, AttachmentOrigin::Upload).await
+        } else if let Some(rel_path) = &item.path {
+            match workspace.fs().read_bytes(Path::new(rel_path), 16 * 1024 * 1024).await {
+                Ok(bytes) => {
+                    let name = if item.name.trim().is_empty() {
+                        rel_path.as_str()
+                    } else {
+                        item.name.as_str()
+                    };
+                    store
+                        .save(
+                            name,
+                            &bytes,
+                            AttachmentOrigin::External {
+                                path: rel_path.clone(),
+                            },
+                        )
+                        .await
+                }
+                Err(error) => {
+                    tracing::warn!(path = %rel_path, %error, "não foi possível ler o anexo do workspace");
+                    continue;
+                }
+            }
+        } else {
+            continue;
+        };
+
+        match saved {
+            Ok(attachment) => stored.push(attachment),
+            Err(error) => {
+                tracing::warn!(name = %item.name, %error, "falha ao salvar anexo");
+            }
+        }
+    }
+
+    if stored.is_empty() {
+        return None;
+    }
+
+    if let Err(error) = store.prune_oldest_if_over_quota(ATTACHMENT_QUOTA_BYTES).await {
+        tracing::warn!(%error, "falha ao aplicar cota de anexos");
+    }
+
+    let summary_json: Vec<_> = stored
+        .iter()
+        .map(|att| {
+            serde_json::json!({
+                "id": att.id,
+                "name": att.name,
+                "mime": att.mime,
+                "size": att.size,
+                "storedPath": att.stored_path,
+            })
+        })
+        .collect();
+    let _ = publisher
+        .publish(
+            session_id,
+            "attachments.stored",
+            serde_json::json!({ "attachments": summary_json }),
+        )
+        .await;
+
+    match store
+        .render_for_context(&stored, &AttachmentBudget::default())
+        .await
+    {
+        Ok(rendered) if !rendered.trim().is_empty() => Some(rendered),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::warn!(%error, "falha ao renderizar anexos para o contexto");
+            None
+        }
+    }
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, &'static str> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for byte in input.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        if byte == b'=' {
+            break;
+        }
+        let val = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return Err("caractere base64 inválido"),
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    Ok(out)
+}
+
+fn sanitize_generated_title(raw: &str) -> Option<String> {
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    let stripped = line
+        .trim_matches(|ch: char| ch == '"' || ch == '\'' || ch == '`' || ch == '*')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if stripped.is_empty() {
+        return None;
+    }
+    let truncated: String = stripped.chars().take(MAX_GENERATED_TITLE_CHARS).collect();
+    Some(truncated.trim().to_owned())
+}
+
+fn spawn_session_title_generation(
+    store: SessionStore,
+    provider: Arc<dyn ChatProvider>,
+    publisher: Arc<dyn EventPublisher>,
+    session_id: String,
+    user_prompt: String,
+) {
+    let prompt = user_prompt.trim().to_owned();
+    if prompt.is_empty() || prompt.starts_with('/') {
+        return;
+    }
+    tokio::spawn(async move {
+        let Ok(session) = store.open_session(&session_id).await else {
+            return;
+        };
+        let is_default_title = session
+            .title
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(|title| title.is_empty() || title == "Nova sessão");
+        if !is_default_title || session.messages.len() > 1 {
+            return;
+        }
+
+        let request = AgentChatRequest {
+            model: Some(TITLE_GENERATION_MODEL.to_owned()),
+            messages: vec![
+                ChatMessage::system(
+                    "Gere um título curto e descritivo (máximo 6 palavras, sem aspas nem pontuação final) para o chat a partir da primeira mensagem do usuário, no mesmo idioma da mensagem.",
+                ),
+                ChatMessage::user(prompt),
+            ],
+            tools: Vec::new(),
+        };
+
+        let generated = tokio::time::timeout(TITLE_GENERATION_TIMEOUT, async {
+            let mut stream = provider.stream(request).await.ok()?;
+            let mut text = String::new();
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(ProviderEvent::TextDelta { text: delta }) => text.push_str(&delta),
+                    Ok(ProviderEvent::Done) => break,
+                    Err(_) => return None,
+                    _ => {}
+                }
+            }
+            sanitize_generated_title(&text)
+        })
+        .await
+        .ok()
+        .flatten();
+
+        if let Some(title) = generated
+            && store.rename_session(&session_id, &title).await.is_ok()
+        {
+            let _ = publisher
+                .publish(
+                    &session_id,
+                    "session.renamed",
+                    serde_json::json!({ "title": title }),
+                )
+                .await;
+        }
+    });
+}
 
 #[derive(Debug, Error)]
 pub enum HarnessError {
@@ -228,19 +457,27 @@ impl HarnessBuilder {
                 .map_err(HarnessError::Ptc)?,
         );
         let cancellations = CancellationRegistry::default();
-        let provider = StoreSessionProvider::new(store.clone(), cancellations.clone());
+        let pending = PendingApprovalRegistry::default();
+        let provider = StoreSessionProvider::new(store.clone(), cancellations.clone())
+            .with_approvals(pending.clone());
         let session_provider: Arc<dyn novidia_host::SessionProvider> = Arc::new(provider.clone());
         let remote_events = Arc::new(RuntimeRemoteEventProvider::new(provider.event_receiver()));
         let remote = remote_registry(session_provider, Arc::clone(&jobs))
             .map_err(|error| HarnessError::PluginSetup(error.to_string()))?;
         let publisher: Arc<dyn EventPublisher> = Arc::new(provider.publisher());
         let chat_provider = Arc::new(LlmChatProvider::new(Arc::clone(&adapter), model.clone()));
-        let pending = PendingApprovalRegistry::default();
         let approvals = Arc::new(Approvals::new(pending.clone()));
         let question_bus = QuestionBus::default();
         let questions = Arc::new(Questions::new(question_bus.clone()));
         let schedule = ScheduleRuntime::new();
         let deliverables = Arc::new(DeliverablesRuntime::with_root(self.workspace.clone()));
+        let rtk_enabled = SettingsStore::new(&self.home)
+            .state()
+            .await
+            .ok()
+            .and_then(|s| s.get("rtkEnabled").and_then(serde_json::Value::as_bool))
+            .unwrap_or(true);
+        let rtk = Arc::new(RtkTracker::new(rtk_enabled));
         let launcher = Arc::new(RuntimeAgentLauncher::new(
             store.clone(),
             Arc::clone(&publisher),
@@ -258,6 +495,7 @@ impl HarnessBuilder {
             question_bus.clone(),
             Arc::clone(&schedule),
             Arc::clone(&deliverables),
+            Arc::clone(&rtk),
         ));
         let schedule_target: Arc<dyn ScheduleDeliveryTarget> = launcher.clone();
         schedule.attach_target(schedule_target);
@@ -327,6 +565,7 @@ impl HarnessBuilder {
             mcp_task: Some(mcp_task),
             schedule,
             deliverables,
+            rtk,
         })
     }
 }
@@ -355,6 +594,7 @@ pub struct Harness {
     mcp_task: Option<tokio::task::JoinHandle<()>>,
     schedule: Arc<ScheduleRuntime>,
     deliverables: Arc<DeliverablesRuntime>,
+    rtk: Arc<RtkTracker>,
 }
 
 impl Drop for Harness {
@@ -374,6 +614,9 @@ impl Harness {
         let host = Host::bind(self.config.clone(), self.dependencies.clone()).await?;
         host.set_capabilities(self.capabilities.clone());
         host.set_remote_gateway(self.remote_gateway.clone());
+        host.set_rtk_metrics(Arc::new(RuntimeRtkMetricsProvider::new(Arc::clone(
+            &self.rtk,
+        ))));
         self.base_url = Some(host.base_url());
         self.credential = Some(host.credential().to_owned());
         self.port = Some(host.port());
@@ -449,6 +692,11 @@ impl Harness {
     /// The deliverables runtime shared by the `present` tool and the host.
     pub fn deliverables(&self) -> &Arc<DeliverablesRuntime> {
         &self.deliverables
+    }
+
+    /// The RTK (Rust Token Killer) toggle and efficiency tracker shared across sessions.
+    pub fn rtk(&self) -> &Arc<RtkTracker> {
+        &self.rtk
     }
 
     pub fn agent_loop(&self) -> &AgentLoop {
@@ -605,6 +853,35 @@ pub struct RuntimeAgentLauncher {
     question_bus: QuestionBus,
     schedule: Arc<ScheduleRuntime>,
     deliverables: Arc<DeliverablesRuntime>,
+    rtk: Arc<RtkTracker>,
+}
+
+struct RuntimeRtkMetricsProvider {
+    rtk: Arc<RtkTracker>,
+}
+
+impl RuntimeRtkMetricsProvider {
+    fn new(rtk: Arc<RtkTracker>) -> Self {
+        Self { rtk }
+    }
+}
+
+#[async_trait::async_trait]
+impl RtkMetricsProvider for RuntimeRtkMetricsProvider {
+    async fn metrics(&self) -> Result<serde_json::Value, HostError> {
+        serde_json::to_value(self.rtk.snapshot())
+            .map_err(|error| HostError::Internal(error.to_string()))
+    }
+
+    async fn set_enabled(&self, enabled: bool) -> Result<serde_json::Value, HostError> {
+        self.rtk.set_enabled(enabled);
+        self.metrics().await
+    }
+
+    async fn reset(&self) -> Result<serde_json::Value, HostError> {
+        self.rtk.reset();
+        self.metrics().await
+    }
 }
 
 impl RuntimeAgentLauncher {
@@ -626,6 +903,7 @@ impl RuntimeAgentLauncher {
         question_bus: QuestionBus,
         schedule: Arc<ScheduleRuntime>,
         deliverables: Arc<DeliverablesRuntime>,
+        rtk: Arc<RtkTracker>,
     ) -> Self {
         Self {
             store,
@@ -644,6 +922,7 @@ impl RuntimeAgentLauncher {
             question_bus,
             schedule,
             deliverables,
+            rtk,
         }
     }
 }
@@ -666,6 +945,7 @@ impl AgentLauncher for RuntimeAgentLauncher {
         let question_bus = self.question_bus.clone();
         let schedule = Arc::clone(&self.schedule);
         let deliverables = Arc::clone(&self.deliverables);
+        let rtk = Arc::clone(&self.rtk);
         let model = message.model.unwrap_or_else(|| self.model.clone());
         let session_id = session_id.to_owned();
         let compactor = session_compactor(Arc::clone(&provider), Some(model.clone()));
@@ -738,15 +1018,23 @@ impl AgentLauncher for RuntimeAgentLauncher {
                 )
                 .await
                 .ok();
+            spawn_session_title_generation(
+                store.clone(),
+                Arc::clone(&provider) as Arc<dyn ChatProvider>,
+                Arc::clone(&publisher),
+                session_id.clone(),
+                message.text.clone(),
+            );
             let resolver = Arc::new(SessionApprovalResolver::new(
                 session_id.clone(),
                 approvals.clone(),
                 Some(Arc::clone(&publisher)),
             ));
-            let tools = match build_session_tools(
+            let tools = match build_session_tools_with_rtk(
                 &workspace_tools,
                 &workspace_root,
                 resolver.clone(),
+                rtk,
             )
             .await
             {
@@ -837,6 +1125,20 @@ impl AgentLauncher for RuntimeAgentLauncher {
             if let Err(error) = crate::session_extras::install_repeat_reminder(&tools) {
                 tracing::warn!(%error, "não foi possível instalar o lembrete de tool repetida");
             }
+            if let Some(rendered_attachments) = persist_and_render_attachments(
+                &workspace_root,
+                &message.attachments,
+                publisher.as_ref(),
+                &session_id,
+            )
+            .await
+            {
+                let _ = store_sink
+                    .append(ChatMessage::user(format!(
+                        "Anexos da mensagem atual:\n{rendered_attachments}"
+                    )))
+                    .await;
+            }
             let compaction_sink = Arc::new(ContextCompactionSink::new(
                 store_sink,
                 default_pruner(),
@@ -907,6 +1209,7 @@ impl ScheduleDeliveryTarget for RuntimeAgentLauncher {
                 id: message_id,
                 text: text.to_owned(),
                 model: None,
+                attachments: Vec::new(),
             },
         )
         .await
