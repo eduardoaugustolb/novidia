@@ -301,12 +301,26 @@ pub struct ModelsResponse {
     pub models: Vec<ModelInfo>,
 }
 
+/// Versão do contrato HTTP/SSE exposto pelo host local.
+pub const HOST_PROTOCOL_VERSION: u32 = 1;
+
 /// Resposta de `GET /health`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthResponse {
     pub status: String,
     pub version: String,
+}
+
+/// Identidade e versão do processo do host local (`GET /host/identity`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostIdentity {
+    pub instance_id: String,
+    pub protocol_version: u32,
+    pub app_version: String,
+    pub pid: u32,
+    pub started_at: String,
 }
 
 /// Timestamp RFC 3339 em milissegundos, usado em todas as projeções.

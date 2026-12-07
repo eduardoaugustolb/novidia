@@ -174,3 +174,89 @@ async fn streaming_sse_entrega_eventos_e_permite_reconexao() {
     assert!(!replay.contains("event: agent.started"), "{replay}");
     assert!(replay.contains("event: assistant.delta"), "{replay}");
 }
+
+#[tokio::test]
+async fn host_identity_exige_credencial_e_retorna_metadados() {
+    let host = TestHost::start().await;
+    let unauth = host
+        .client
+        .get(format!("{}/host/identity", host.base_url))
+        .send()
+        .await
+        .expect("requisição sem token falhou");
+    assert_eq!(unauth.status(), 401);
+
+    let response = host
+        .request(reqwest::Method::GET, "/host/identity")
+        .send()
+        .await
+        .expect("requisição de identidade falhou");
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response
+            .headers()
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+    let identity: novidia_host::HostIdentity = response.json().await.expect("JSON inválido");
+    assert!(!identity.instance_id.is_empty());
+    assert_eq!(
+        identity.protocol_version,
+        novidia_host::HOST_PROTOCOL_VERSION
+    );
+    assert_eq!(identity.pid, std::process::id());
+}
+
+#[tokio::test]
+async fn rejeita_dns_rebinding_e_cross_origin() {
+    let host = TestHost::start().await;
+    let bad_host = host
+        .request(reqwest::Method::GET, "/health")
+        .header("host", "evil.example:8798")
+        .send()
+        .await
+        .expect("requisição com Host inválido falhou");
+    assert_eq!(bad_host.status(), 403);
+
+    let bad_origin = host
+        .request(reqwest::Method::GET, "/health")
+        .header("origin", "https://evil.example")
+        .send()
+        .await
+        .expect("requisição com Origin falhou");
+    assert_eq!(bad_origin.status(), 403);
+}
+
+#[tokio::test]
+async fn host_shutdown_exige_credencial_e_encerra_servidor() {
+    let host = Host::bind(HostConfig::default(), HostDependencies::in_memory())
+        .await
+        .expect("host deveria fazer bind");
+    let base_url = host.base_url();
+    let credential = host.credential().to_string();
+    let handle =
+        tokio::spawn(async move { host.serve_with_shutdown(std::future::pending::<()>()).await });
+
+    let client = reqwest::Client::new();
+    let unauth = client
+        .post(format!("{base_url}/host/shutdown"))
+        .send()
+        .await
+        .expect("POST shutdown sem token falhou");
+    assert_eq!(unauth.status(), 401);
+
+    let auth = client
+        .post(format!("{base_url}/host/shutdown"))
+        .header(CREDENTIAL_HEADER, credential)
+        .send()
+        .await
+        .expect("POST shutdown autorizado falhou");
+    assert_eq!(auth.status(), 200);
+
+    let result = tokio::time::timeout(Duration::from_secs(3), handle)
+        .await
+        .expect("host não encerrou após shutdown")
+        .expect("task falhou");
+    assert!(result.is_ok());
+}

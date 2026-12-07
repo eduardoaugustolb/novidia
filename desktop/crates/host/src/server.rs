@@ -23,9 +23,9 @@ use crate::capabilities::{HostCapabilities, McpServersResponse, SkillsResponse, 
 use crate::error::{ApiError, HostError};
 use crate::model::{
     AnswerQuestionRequest, ApproveToolRequest, CreateSessionRequest, DeliverablesResponse,
-    HealthResponse, Message, ModelsResponse, PendingApprovalsResponse, PendingQuestionsResponse,
-    SchedulesResponse, SendMessageRequest, SendMessageResponse, SessionEvent, SessionState,
-    UserMessage,
+    HOST_PROTOCOL_VERSION, HealthResponse, HostIdentity, Message, ModelsResponse,
+    PendingApprovalsResponse, PendingQuestionsResponse, SchedulesResponse, SendMessageRequest,
+    SendMessageResponse, SessionEvent, SessionState, UserMessage, now_timestamp,
 };
 use crate::planner::PlannerStateResponse;
 use crate::provider::HostDependencies;
@@ -105,6 +105,9 @@ pub struct HostState {
     pub(crate) remote_registry: RwLock<Arc<dyn RemoteServiceRegistry>>,
     /// Provider plugável dos eventos remotos (`GET /remote/events`).
     pub(crate) remote_events: RwLock<Arc<dyn RemoteEventProvider>>,
+    instance_id: String,
+    started_at: String,
+    shutdown_notify: Arc<tokio::sync::Notify>,
     credential: String,
     buffer: Mutex<HashMap<String, VecDeque<SessionEvent>>>,
 }
@@ -119,6 +122,32 @@ impl HostState {
     /// Credencial do processo (mantida apenas em memória).
     pub fn credential(&self) -> &str {
         &self.credential
+    }
+
+    /// Identificador único desta instância de host em execução.
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
+    }
+
+    /// Timestamp RFC 3339 de inicialização desta instância.
+    pub fn started_at(&self) -> &str {
+        &self.started_at
+    }
+
+    /// Metadados de identidade retornados por `GET /host/identity`.
+    pub fn identity(&self) -> HostIdentity {
+        HostIdentity {
+            instance_id: self.instance_id.clone(),
+            protocol_version: HOST_PROTOCOL_VERSION,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            pid: std::process::id(),
+            started_at: self.started_at.clone(),
+        }
+    }
+
+    /// Solicita o encerramento gracioso do servidor HTTP do host.
+    pub fn trigger_shutdown(&self) {
+        self.shutdown_notify.notify_waiters();
     }
 
     /// Substitui os providers de skills, servidores MCP e ferramentas.
@@ -208,6 +237,8 @@ impl Host {
         let terminals = TerminalRegistry::new(config.max_terminals);
         let settings = SettingsStore::new(config.home.clone());
         let listener = tokio::net::TcpListener::bind(config.address).await?;
+        let instance_id = uuid::Uuid::new_v4().to_string();
+        let started_at = now_timestamp();
         Ok(Host {
             state: Arc::new(HostState {
                 config,
@@ -218,6 +249,9 @@ impl Host {
                 capabilities: RwLock::new(HostCapabilities::default()),
                 remote_registry: RwLock::new(Arc::new(EmptyRemoteServiceRegistry)),
                 remote_events: RwLock::new(Arc::new(EmptyRemoteEventProvider)),
+                instance_id,
+                started_at,
+                shutdown_notify: Arc::new(tokio::sync::Notify::new()),
                 credential,
                 buffer: Mutex::new(HashMap::new()),
             }),
@@ -274,6 +308,26 @@ impl Host {
         self.state.credential()
     }
 
+    /// Identificador único desta instância de host em execução.
+    pub fn instance_id(&self) -> &str {
+        self.state.instance_id()
+    }
+
+    /// Timestamp RFC 3339 de inicialização desta instância.
+    pub fn started_at(&self) -> &str {
+        self.state.started_at()
+    }
+
+    /// Metadados de identidade desta instância.
+    pub fn identity(&self) -> HostIdentity {
+        self.state.identity()
+    }
+
+    /// Solicita o encerramento gracioso do servidor HTTP do host.
+    pub fn trigger_shutdown(&self) {
+        self.state.trigger_shutdown();
+    }
+
     /// Estado compartilhado (credencial, dependências e buffer de eventos).
     pub fn state(&self) -> Arc<HostState> {
         self.state.clone()
@@ -316,21 +370,32 @@ impl Host {
         self.set_remote_event_provider(remote.events());
     }
 
-    /// Serve até o processo ser encerrado.
+    /// Serve até o processo ser encerrado ou receber `POST /host/shutdown`.
     pub async fn serve(self) -> Result<(), HostError> {
         let app = self.router();
-        axum::serve(self.listener, app).await?;
+        let notify = self.state.shutdown_notify.clone();
+        axum::serve(self.listener, app)
+            .with_graceful_shutdown(async move {
+                notify.notified().await;
+            })
+            .await?;
         Ok(())
     }
 
-    /// Serve até o futuro de shutdown ser resolvido.
+    /// Serve até o futuro de shutdown ser resolvido ou receber `POST /host/shutdown`.
     pub async fn serve_with_shutdown<F>(self, shutdown: F) -> Result<(), HostError>
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
         let app = self.router();
+        let notify = self.state.shutdown_notify.clone();
         axum::serve(self.listener, app)
-            .with_graceful_shutdown(shutdown)
+            .with_graceful_shutdown(async move {
+                tokio::select! {
+                    _ = shutdown => {}
+                    _ = notify.notified() => {}
+                }
+            })
             .await?;
         Ok(())
     }
@@ -369,6 +434,8 @@ impl Host {
             .route("/terminals/{id}/kill", post(terminal_kill))
             .route("/terminals/{id}/resize", post(terminal_resize))
             .route("/settings", get(get_settings).post(post_settings))
+            .route("/host/identity", get(host_identity))
+            .route("/host/shutdown", post(host_shutdown))
             .route("/remote/call", post(remote_call))
             .route("/remote/events", get(remote_events))
             .route_layer(middleware::from_fn_with_state(
@@ -378,8 +445,79 @@ impl Host {
         Router::new()
             .route("/health", get(health))
             .merge(protected)
+            .layer(middleware::from_fn(guard_local_request))
             .with_state(state)
     }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some((addr, suffix)) = rest.split_once(']') else {
+            return false;
+        };
+        let port_ok = suffix.is_empty()
+            || suffix
+                .strip_prefix(':')
+                .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()));
+        return addr == "::1" && port_ok;
+    }
+    let name = match trimmed.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => trimmed,
+    };
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost"
+    )
+}
+
+async fn guard_local_request(request: axum::extract::Request, next: Next) -> Response {
+    if request.headers().contains_key(axum::http::header::ORIGIN) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": {
+                    "code": "forbidden_origin",
+                    "message": "requisições cross-origin não são permitidas no host local"
+                }
+            })),
+        )
+            .into_response();
+    }
+    if let Some(host) = request
+        .headers()
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        && !is_loopback_host(host)
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": {
+                    "code": "forbidden_host",
+                    "message": "cabeçalho Host inválido para o servidor loopback local"
+                }
+            })),
+        )
+            .into_response();
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    if !headers.contains_key(axum::http::header::CACHE_CONTROL) {
+        headers.insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+    }
+    response
 }
 
 fn generate_credential() -> Result<String, HostError> {
@@ -435,6 +573,15 @@ async fn health() -> Json<HealthResponse> {
         status: "ok".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     })
+}
+
+async fn host_identity(State(state): State<Arc<HostState>>) -> Json<HostIdentity> {
+    Json(state.identity())
+}
+
+async fn host_shutdown(State(state): State<Arc<HostState>>) -> Json<Value> {
+    state.trigger_shutdown();
+    Json(json!({ "ok": true }))
 }
 
 async fn create_session(

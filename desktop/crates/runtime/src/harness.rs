@@ -76,6 +76,7 @@ pub struct HarnessBuilder {
     nvidia_base: String,
     model: String,
     port: Option<u16>,
+    credential: Option<String>,
 }
 
 impl Default for HarnessBuilder {
@@ -87,6 +88,7 @@ impl Default for HarnessBuilder {
             nvidia_base: NvidiaPlaygroundAdapter::DEFAULT_BASE_URL.to_owned(),
             model: "default".to_owned(),
             port: None,
+            credential: None,
         }
     }
 }
@@ -124,6 +126,12 @@ impl HarnessBuilder {
     /// Porta fixa do host local (por padrão, porta efêmera).
     pub fn port(mut self, port: u16) -> Self {
         self.port = Some(port);
+        self
+    }
+
+    /// Credencial explícita para o host local (por padrão, aleatória em memória).
+    pub fn credential(mut self, token: impl Into<String>) -> Self {
+        self.credential = Some(token.into());
         self
     }
 
@@ -289,6 +297,7 @@ impl HarnessBuilder {
 
         let config = HostConfig {
             address: SocketAddr::from(([127, 0, 0, 1], self.port.unwrap_or(0))),
+            credential: self.credential,
             workspace_root: self.workspace.clone(),
             home: self.home.clone(),
             ..HostConfig::default()
@@ -307,6 +316,8 @@ impl HarnessBuilder {
             credential: None,
             port: None,
             local_addr: None,
+            instance_id: None,
+            started_at: None,
             jobs,
             skills,
             mcp,
@@ -333,6 +344,8 @@ pub struct Harness {
     credential: Option<String>,
     port: Option<u16>,
     local_addr: Option<SocketAddr>,
+    instance_id: Option<String>,
+    started_at: Option<String>,
     jobs: Arc<JobRegistry>,
     skills: Arc<SkillCatalog>,
     mcp: Arc<McpRuntime>,
@@ -365,6 +378,8 @@ impl Harness {
         self.credential = Some(host.credential().to_owned());
         self.port = Some(host.port());
         self.local_addr = Some(host.local_addr());
+        self.instance_id = Some(host.instance_id().to_owned());
+        self.started_at = Some(host.started_at().to_owned());
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
         self.shutdown_tx = Some(shutdown_tx);
         self.serve_task = Some(tokio::spawn(async move {
@@ -392,6 +407,14 @@ impl Harness {
 
     pub fn local_addr(&self) -> Option<SocketAddr> {
         self.local_addr
+    }
+
+    pub fn instance_id(&self) -> Option<&str> {
+        self.instance_id.as_deref()
+    }
+
+    pub fn started_at(&self) -> Option<&str> {
+        self.started_at.as_deref()
     }
 
     pub fn registry(&self) -> &Registry {
@@ -475,22 +498,94 @@ impl Harness {
                 .ok_or_else(|| HarnessError::PluginSetup("host is not started".to_owned()))?
                 .to_owned(),
             pid: std::process::id(),
+            instance_id: self
+                .instance_id()
+                .ok_or_else(|| HarnessError::PluginSetup("host is not started".to_owned()))?
+                .to_owned(),
+            protocol_version: novidia_host::HOST_PROTOCOL_VERSION,
+            started_at: self.started_at().unwrap_or_default().to_owned(),
         };
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
+        let parent = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        ensure_private_dir(parent)?;
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("host.json");
+        let temp_path = parent.join(format!(
+            ".{file_name}.tmp.{}.{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let payload = serde_json::to_vec_pretty(&endpoint)?;
+        write_private_file(&temp_path, &payload)?;
+        if let Err(error) = std::fs::rename(&temp_path, path) {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error.into());
         }
-        std::fs::write(path, serde_json::to_vec_pretty(&endpoint)?)?;
         Ok(endpoint)
+    }
+
+    /// Remove o arquivo de endpoint apenas quando ele ainda pertence a `instance_id`.
+    pub fn remove_endpoint_if_owned(path: impl AsRef<Path>, instance_id: &str) -> bool {
+        let path = path.as_ref();
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return false;
+        };
+        let Ok(endpoint) = serde_json::from_str::<EndpointFile>(&raw) else {
+            return false;
+        };
+        if endpoint.instance_id == instance_id {
+            std::fs::remove_file(path).is_ok()
+        } else {
+            false
+        }
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+fn default_protocol_version() -> u32 {
+    novidia_host::HOST_PROTOCOL_VERSION
+}
+
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EndpointFile {
     pub url: String,
     pub token: String,
     pub pid: u32,
+    #[serde(default)]
+    pub instance_id: String,
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u32,
+    #[serde(default)]
+    pub started_at: String,
 }
 
 pub struct RuntimeAgentLauncher {

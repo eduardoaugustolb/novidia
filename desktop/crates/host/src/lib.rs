@@ -46,11 +46,11 @@ pub use capabilities::{
 pub use error::{ApiError, HostError};
 pub use model::{
     AnswerQuestionRequest, ApprovalOutcome, ApproveToolRequest, CreateSessionRequest,
-    DeliverableItem, DeliverablesResponse, HealthResponse, Message, ModelInfo, ModelsResponse,
-    PendingApproval, PendingApprovalsResponse, PendingQuestion, PendingQuestionsResponse,
-    QuestionAnswer, QuestionSummary, ScheduleItem, ScheduleRule, ScheduleRuleKind, ScheduleStatus,
-    SchedulesResponse, SendMessageRequest, SendMessageResponse, SessionDetail, SessionEvent,
-    SessionState, SessionSummary, UserMessage,
+    DeliverableItem, DeliverablesResponse, HOST_PROTOCOL_VERSION, HealthResponse, HostIdentity,
+    Message, ModelInfo, ModelsResponse, PendingApproval, PendingApprovalsResponse, PendingQuestion,
+    PendingQuestionsResponse, QuestionAnswer, QuestionSummary, ScheduleItem, ScheduleRule,
+    ScheduleRuleKind, ScheduleStatus, SchedulesResponse, SendMessageRequest, SendMessageResponse,
+    SessionDetail, SessionEvent, SessionState, SessionSummary, UserMessage,
 };
 pub use planner::{
     InMemoryPlannerProvider, PlannerGoal, PlannerGoalMetric, PlannerPlan, PlannerPlanStep,

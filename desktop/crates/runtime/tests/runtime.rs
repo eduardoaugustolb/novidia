@@ -351,3 +351,47 @@ async fn compact_command_is_handled_by_the_runtime() {
     );
     llm_task.abort();
 }
+
+#[tokio::test]
+async fn endpoint_file_is_written_atomically_with_private_permissions_and_owned_cleanup() {
+    let temp = tempdir().expect("tempdir");
+    let mut harness = HarnessBuilder::new()
+        .home(temp.path().join("home"))
+        .workspace(temp.path().join("workspace"))
+        .credential("fixed-test-token")
+        .build()
+        .await
+        .expect("harness builds");
+    harness.start().await.expect("host starts");
+
+    let endpoint_path = temp.path().join("home").join("host.json");
+    let endpoint = harness
+        .write_endpoint(&endpoint_path)
+        .expect("endpoint written");
+    assert_eq!(endpoint.token, "fixed-test-token");
+    assert!(!endpoint.instance_id.is_empty());
+    assert_eq!(endpoint.protocol_version, 1);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&endpoint_path)
+            .expect("endpoint metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    assert!(!novidia_runtime::Harness::remove_endpoint_if_owned(
+        &endpoint_path,
+        "other-instance"
+    ));
+    assert!(endpoint_path.exists());
+
+    assert!(novidia_runtime::Harness::remove_endpoint_if_owned(
+        &endpoint_path,
+        &endpoint.instance_id
+    ));
+    assert!(!endpoint_path.exists());
+}
