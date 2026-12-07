@@ -102,7 +102,7 @@ A seção **Logs** consulta `GET /dashboard/logs` a cada dois segundos. Exibe at
 
 ### Telemetria local
 
-O painel é dividido em abas — **Atividade**, **Telemetria**, **Recursos**, **Ferramentas**, **Perfis**, **Modelos** e **Logs** — e cada uma cabe na tela, sem rolagem de página.
+O painel é dividido em abas — **Atividade**, **Configurações**, **Telemetria**, **Recursos**, **Ferramentas**, **Perfis**, **Modelos**, **Orquestrador**, **Visão**, **Benchmarks** e **Logs** — e cada uma cabe na tela, sem rolagem de página.
 
 A aba **Telemetria** acompanha, por modelo: tokens consumidos (entrada), tokens gerados (saída), total, tokens por prompt, por tool, por skill e por MCP, além do tempo total de geração. A aba **Recursos** consulta `GET /dashboard/resources` a cada dois segundos e detalha CPU e RAM (PSS, RSS, memória privada, compartilhada e swap) tanto da máquina (incluindo uso por núcleo lógico) quanto da árvore do proxy separada por parte (Proxy HTTP em Bun, Driver Playwright, Chromium principal, Renderers/Abas, GPU e serviços de Rede/Armazenamento), além de histórico em tempo real e estado dos contextos por conta. A aba **Ferramentas** traz o índice de uso de tools e de MCPs (com os nomes), as skills carregadas e as execuções recentes com a duração de cada uma.
 
@@ -133,9 +133,19 @@ curl -X POST http://127.0.0.1:8788/dashboard/telemetry \
 | Modelos disponíveis | `http://127.0.0.1:8788/v1/models` |
 | Estado das contas | `http://127.0.0.1:8788/v1/accounts` |
 | Telemetria do painel | `http://127.0.0.1:8788/dashboard/telemetry` |
+| Sistema de visão | `http://127.0.0.1:8788/dashboard/vision` |
+| Stream SSE da visão | `http://127.0.0.1:8788/dashboard/vision/stream` |
 | Catálogo do Kimi Code | `http://127.0.0.1:8788/api.json` |
 
-Cada entrada em `/v1/models` informa a janela em tokens no campo `context_length`, obtido das especificações da página pública do modelo no NVIDIA Build. Clientes com suporte a esse campo podem descobrir o limite automaticamente.
+Cada entrada em `/v1/models` informa a janela em tokens no campo `context_length`, além de `parameters`, `input_modalities`, `output_modalities` e `supports_vision`, obtidos das especificações da página pública de detalhes do modelo no NVIDIA Build. Clientes com suporte a esse campo podem descobrir o limite automaticamente.
+
+### Sistema de visão em modelos sem suporte nativo
+
+Quando um pedido OpenAI (`/v1/chat/completions`) ou Anthropic (`/v1/messages`) contém blocos de imagem (`image_url`, `input_image` ou `image`) para um modelo sem visão nativa (detectado em `specifications.inputModalities` na página de detalhes da NVIDIA ou forçado manualmente no painel), o proxy traduz as imagens em descrições textuais de baixa latência antes de enviar o prompt ao modelo de destino:
+
+- **Modelos de visão**: `google/paligemma` (`https://ai.api.nvidia.com/v1/vlm/google/paligemma`, via `NVIDIA_API_KEY*` para imagens inline de até 180.000 caracteres base64) e `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (`https://integrate.api.nvidia.com/v1/chat/completions` e Playground `build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning/playground`, para qualquer tamanho ou URL).
+- **Rodízio por latência**: mede TTFT e duração EWMA por modelo de visão, escolhe o mais rápido na estratégia `fastest` (ou `balanced` / `round_robin`), realiza sondas periódicas, aplica circuit breaker e faz failover automático. Imagens repetidas em conversas multi-turno são reutilizadas em memória via cache TTL e deduplicação em voo.
+- **Painel em tempo real**: a aba **Visão** recebe atualizações instantâneas por SSE (`GET /dashboard/vision/stream`) e permite ligar/desligar o sistema, alternar modelos no rodízio, editar política por modelo de destino (`auto`, `bridge`, `native`), ajustar timeouts/tokens/prompt e testar a latência. As configurações e métricas agregadas (sem armazenar payloads ou bytes das imagens) ficam em `.playground/dashboard.sqlite` (`vision_config` e `vision_outcomes`), e as imagens trafegam apenas pelos endpoints de visão NVIDIA selecionados.
 
 Para poupar orçamento de saída, o GLM-5.3-Flash usa `reasoning_effort: "low"` desde a primeira chamada. Pedidos com `reasoning_effort: "none"` continuam com o raciocínio desligado. Se o GLM terminar com `length` sem texto nem ferramentas, o proxy tenta uma vez com um orçamento maior, até 32.768 tokens. No streaming, o início fica retido até chegar saída utilizável ou atingir dois milhões de caracteres, para que a tentativa sem resposta possa ser descartada.
 
