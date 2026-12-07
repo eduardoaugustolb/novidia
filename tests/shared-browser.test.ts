@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserContext } from "playwright";
-import { identityFor } from "./identity";
+import { identityFor } from "../src/identity";
 import {
   createSharedBrowser, ensureStorageState, launchProfile, markPartialStorageContext, saveStorageState, type Paths,
-} from "./playground/session";
-import { closeSpares, createBrowser, warmPage } from "./proxy/transports/playground";
+} from "../src/playground/session";
+import { closeSpares, createBrowser, warmPage } from "../src/proxy/transports/playground";
 
 const executablePath = process.env.CHROMIUM_PATH || Bun.which("chromium") || undefined;
 

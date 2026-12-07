@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { chromium } from "playwright";
-import { adapters, ask, playgroundSignedIn } from "./cli";
-import { openDashboardState } from "./dashboard-state";
-import { GenerationNotStartedError, submitPrompt } from "./playground/page";
+import { adapters, ask, playgroundSignedIn } from "../src/cli";
+import { openDashboardState } from "../src/dashboard-state";
+import { GenerationNotStartedError, submitPrompt } from "../src/playground/page";
+import { playgroundStateDir } from "../src/proxy/config";
+
+const repoRoot = resolve(import.meta.dir, "..");
+const cliPath = join(repoRoot, "src", "cli.ts");
 
 test("logout só remove o perfil selecionado e recusa um perfil ativo", async () => {
   const state = await mkdtemp("/tmp/playground-logout-");
@@ -14,7 +18,7 @@ test("logout só remove o perfil selecionado e recusa um perfil ativo", async ()
   const secondaryState = join(secondaryRoot, "storage-state.json");
   const lock = join(secondary, "SingletonLock");
   const logout = (...args: string[]) => Bun.spawnSync(
-    [process.execPath, join(import.meta.dir, "cli.ts"), "logout", ...args],
+    [process.execPath, cliPath, "logout", ...args],
     { env: { ...process.env, PLAYGROUND_STATE_DIR: state } },
   );
   try {
@@ -35,7 +39,7 @@ test("logout só remove o perfil selecionado e recusa um perfil ativo", async ()
 }, 30_000);
 
 test("mostra ajuda geral e por comando sem abrir o Chromium", () => {
-  const run = (...args: string[]) => Bun.spawnSync([process.execPath, import.meta.dir + "/cli.ts", ...args]);
+  const run = (...args: string[]) => Bun.spawnSync([process.execPath, cliPath, ...args]);
   for (const args of [[], ["--help"], ["help", "login"], ["login", "--help"], ["help", "restart"], ["restart", "--help"]]) {
     const result = run(...args);
     expect(result.exitCode).toBe(0);
@@ -47,7 +51,7 @@ test("mostra ajuda geral e por comando sem abrir o Chromium", () => {
 }, 30_000);
 
 test("serve não expõe mais opções do Lightpanda", () => {
-  const run = (...args: string[]) => Bun.spawnSync([process.execPath, import.meta.dir + "/cli.ts", "serve", ...args]);
+  const run = (...args: string[]) => Bun.spawnSync([process.execPath, cliPath, "serve", ...args]);
   const help = run("--help");
   expect(help.exitCode).toBe(0);
   expect(help.stdout.toString()).not.toContain("Lightpanda");
@@ -58,7 +62,7 @@ test("ask informa as contas salvas quando default não tem sessão", async () =>
   const state = await mkdtemp("/tmp/playground-ask-");
   try {
     await mkdir(join(state, "accounts", "equipe", "nvidia-playground"), { recursive: true });
-    const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "cli.ts"), "ask", "teste"], {
+    const result = Bun.spawnSync([process.execPath, cliPath, "ask", "teste"], {
       env: { ...process.env, PLAYGROUND_STATE_DIR: state },
     });
     expect(result.exitCode).toBe(1);
@@ -83,7 +87,7 @@ test("ask carrega a máscara de dispositivo do dashboard em um novo processo", a
     const dashboard = openDashboardState(join(state, "dashboard.sqlite"));
     dashboard.saveSettings({ deviceMask: false });
     dashboard.close();
-    const run = (...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "cli.ts"), "ask", ...args, "teste"], {
+    const run = (...args: string[]) => Bun.spawnSync([process.execPath, cliPath, "ask", ...args, "teste"], {
       env: { ...process.env, PLAYGROUND_STATE_DIR: state },
     }).stderr.toString();
     const output = run();
@@ -215,3 +219,14 @@ test("waits for the composer, enables tools and returns the final generation", a
     await browser.close();
   }
 }, 15_000);
+
+test("playgroundStateDir resolve .playground na raiz do repositório por padrão", () => {
+  const previous = process.env.PLAYGROUND_STATE_DIR;
+  delete process.env.PLAYGROUND_STATE_DIR;
+  try {
+    expect(playgroundStateDir()).toBe(join(repoRoot, ".playground"));
+  } finally {
+    if (previous === undefined) delete process.env.PLAYGROUND_STATE_DIR;
+    else process.env.PLAYGROUND_STATE_DIR = previous;
+  }
+});

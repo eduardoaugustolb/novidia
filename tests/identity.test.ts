@@ -3,7 +3,7 @@ import {
   apiHeaders, chromiumBuild, deviceContextOptions, deviceLaunchOptions, deviceScript,
   hasConfiguredProxy, hostOs, identityFor, identityVariant, maskEnabled, proxyFor, resetIdentityVariant,
   rotateIdentity, sharedBrowserLaunchOptions,
-} from "./identity";
+} from "../src/identity";
 
 const touched = new Set<string>();
 function setEnv(name: string, value: string | undefined) {

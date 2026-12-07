@@ -152,10 +152,3 @@ export function createModelMetadataLookup(options: { fetch?: typeof fetch } = {}
     return entry.lookup;
   };
 }
-
-export function createContextLengthLookup() {
-  const lookup = createModelMetadataLookup();
-  return async function contextLength(playground: string) {
-    return (await lookup(playground)).contextLength;
-  };
-}

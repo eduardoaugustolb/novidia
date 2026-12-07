@@ -1,10 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import type { BrowserContext } from "playwright";
-import { defaultModel, selectModel, type Model } from "./cli";
-import { openDashboardState } from "./dashboard-state";
-import { Gate } from "./proxy/gate";
-import { createHandler, loadNvidiaApiSources, type Dashboard, type NvidiaApiSource, type Predict, type Step } from "./http";
+import { defaultModel, selectModel, type Model } from "../src/cli";
+import { openDashboardState } from "../src/dashboard-state";
+import { Gate } from "../src/proxy/gate";
+import { createHandler, loadNvidiaApiSources, type Dashboard, type NvidiaApiSource, type Predict, type Step } from "../src/http";
 
 const success: Step[] = [
   { kind: "meta", status: 200, headers: {} },

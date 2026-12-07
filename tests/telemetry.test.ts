@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import type { BrowserContext } from "playwright";
-import { defaultModel } from "./cli";
-import { openDashboardState } from "./dashboard-state";
-import { createHandler, type Dashboard } from "./http";
-import { analyzeRequest, classifyName, estimateTokens } from "./telemetry";
+import { defaultModel } from "../src/cli";
+import { openDashboardState } from "../src/dashboard-state";
+import { createHandler, type Dashboard } from "../src/http";
+import { analyzeRequest, classifyName, estimateTokens } from "../src/telemetry";
 
 test("classifica tools, MCPs e skills pelos nomes e pelo prompt", () => {
   expect(classifyName("mcp__playwright__click")).toEqual({ kind: "mcp", name: "playwright" });

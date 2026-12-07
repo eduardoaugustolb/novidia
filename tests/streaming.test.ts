@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { chromium } from "playwright";
 import type { BrowserContext } from "playwright";
-import { adapters, defaultModel } from "./cli";
-import { createHandler } from "./http";
+import { adapters, defaultModel } from "../src/cli";
+import { createHandler } from "../src/http";
 
 test("OpenAI e Anthropic recebem SSE HTTP 200 durante fila e falhas de geração", async () => {
   const request = (path: string, content: string) => new Request("http://localhost" + path, {

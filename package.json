@@ -2,7 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "playground": "bun cli.ts",
+    "playground": "bun src/cli.ts",
     "dashboard:build": "bun --bun vite build dashboard",
     "quality": "bun run quality:docs && bun test ./.harness/docs.test.ts ./.harness/scope.test.ts && bun test && bun run dashboard:build",
     "quality:scope": "bun .harness/scope.ts range",

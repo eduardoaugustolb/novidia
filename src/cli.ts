@@ -1,5 +1,5 @@
 import { mkdir, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { BrowserContext, Page } from "playwright";
 import { adapters, defaultModel, selectModel, type Model } from "./models";
 import { hasConfiguredProxy, maskEnabled } from "./identity";
@@ -12,6 +12,8 @@ import {
 
 export { adapters, defaultModel, selectModel, type Adapter, type Model } from "./models";
 export { acceptConsent, ask, playgroundSignedIn, predictionPattern, submitPrompt } from "./playground/page";
+
+const repoRoot = resolve(import.meta.dir, "..");
 
 const commandHelp = {
   login: "login [--account NOME] [--model ID]\n  Abre o Chromium para autenticar ou renovar uma conta. Sem --account, usa default.",
@@ -287,7 +289,7 @@ async function main() {
     if (!coreMode) {
       const { createSupervisor, runDashboardBuild, spawnBunCoreProcess, validateCoreModules } = await import("./supervisor");
       await mkdir(root, { recursive: true, mode: 0o700 });
-      await runDashboardBuild(import.meta.dir);
+      await runDashboardBuild(repoRoot);
       const coreArgs = [
         "serve",
         "--core",
@@ -296,13 +298,13 @@ async function main() {
         ...(glmMinOutputTokens !== undefined ? ["--glm-min-output-tokens", String(glmMinOutputTokens)] : []),
       ];
       const supervisor = createSupervisor({
-        dashboardDir: join(import.meta.dir, "dashboard", "dist"),
-        buildDashboard: () => runDashboardBuild(import.meta.dir),
-        validateCore: () => validateCoreModules(import.meta.dir),
+        dashboardDir: join(repoRoot, "dashboard", "dist"),
+        buildDashboard: () => runDashboardBuild(repoRoot),
+        validateCore: () => validateCoreModules(repoRoot),
         spawnCore: ({ token, publicOrigin }) => spawnBunCoreProcess({
           scriptPath: join(import.meta.dir, "cli.ts"),
           args: coreArgs,
-          cwd: import.meta.dir,
+          cwd: repoRoot,
           env: {
             PLAYGROUND_SUPERVISOR_TOKEN: token,
             PLAYGROUND_SUPERVISOR_PUBLIC_ORIGIN: publicOrigin,
@@ -384,7 +386,7 @@ async function main() {
       };
     };
     await serveProxy([...found.map(({ account }) => source(account)), ...apiSources], {
-      directory: join(import.meta.dir, "dashboard", "dist"),
+      directory: join(repoRoot, "dashboard", "dist"),
       state: dashboardState, list: localAccounts, source,
       configuration: browserConfiguration(),
       browserSettings: { deviceMask },

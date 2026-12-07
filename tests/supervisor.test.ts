@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { createSupervisor, spawnBunCoreProcess, type CoreProcess } from "./supervisor";
+import { join, resolve } from "node:path";
+import { createSupervisor, spawnBunCoreProcess, validateCoreModules, type CoreProcess } from "../src/supervisor";
 
 function startMockCore(
   tag: string,
@@ -496,4 +496,8 @@ test("encaminha GET e POST de /dashboard/orchestrator pelo supervisor", async ()
     await front.stop(true);
     await rm(dashDir, { recursive: true, force: true });
   }
+});
+
+test("validateCoreModules importa os módulos principais em src/ sem erro", async () => {
+  await expect(validateCoreModules(resolve(import.meta.dir, ".."))).resolves.toBeUndefined();
 });

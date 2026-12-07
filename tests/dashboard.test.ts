@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { BrowserContext } from "playwright";
-import { defaultModel } from "./cli";
-import { openDashboardState } from "./dashboard-state";
-import { createHandler, type Dashboard } from "./http";
+import { defaultModel } from "../src/cli";
+import { openDashboardState } from "../src/dashboard-state";
+import { createHandler, type Dashboard } from "../src/http";
 
 test("administra o rodízio local e registra apenas o uso informado", async () => {
   const profiles = new Set<string>();

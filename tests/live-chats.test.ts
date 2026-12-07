@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { BrowserContext } from "playwright";
-import { openDashboardState } from "./dashboard-state";
-import { createHandler, type Dashboard, type NvidiaApiSource, type Step } from "./http";
-import { createLiveChatStore } from "./proxy/live-chats";
+import { openDashboardState } from "../src/dashboard-state";
+import { createHandler, type Dashboard, type NvidiaApiSource, type Step } from "../src/http";
+import { createLiveChatStore } from "../src/proxy/live-chats";
 
 function makeDashboard(): { dashboard: Dashboard; state: ReturnType<typeof openDashboardState> } {
   const state = openDashboardState(":memory:");

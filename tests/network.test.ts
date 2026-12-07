@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { isBlockedNoiseUrl, isBlockedSlimUrl, slimAssetsEnabled } from "./playground/network";
+import { isBlockedNoiseUrl, isBlockedSlimUrl, slimAssetsEnabled } from "../src/playground/network";
 
 const prevBlockNoise = process.env.PLAYGROUND_BLOCK_NOISE;
 const prevSlimAssets = process.env.PLAYGROUND_SLIM_ASSETS;

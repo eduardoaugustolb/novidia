@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 
 export function playgroundStateDir() {
-  return resolve(import.meta.dir, "..", process.env.PLAYGROUND_STATE_DIR?.trim() || ".playground");
+  return resolve(import.meta.dir, "..", "..", process.env.PLAYGROUND_STATE_DIR?.trim() || ".playground");
 }
 
 export const GLM_DEFAULT_MIN_OUTPUT_TOKENS = 16_384;

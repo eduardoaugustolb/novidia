@@ -1,14 +1,16 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { chromium, type BrowserContext } from "playwright";
-import { openDashboardState } from "./dashboard-state";
-import { createHandler, type Dashboard, type NvidiaApiSource, type Step } from "./http";
-import { parseModelMetadata } from "./model-metadata";
-import { allModels, allVisionModels, type AnyModel, type VisionModelId } from "./models";
-import { claudeRequest } from "./proxy/protocol";
-import { createVisionManager, SAMPLE_BENCHMARK_IMAGE_DATA_URL } from "./proxy/vision";
+import { openDashboardState } from "../src/dashboard-state";
+import { createHandler, type Dashboard, type NvidiaApiSource, type Step } from "../src/http";
+import { parseModelMetadata } from "../src/model-metadata";
+import { allModels, allVisionModels, type AnyModel, type VisionModelId } from "../src/models";
+import { claudeRequest } from "../src/proxy/protocol";
+import { createVisionManager, SAMPLE_BENCHMARK_IMAGE_DATA_URL } from "../src/proxy/vision";
+
+const repoRoot = resolve(import.meta.dir, "..");
 
 const origin = "http://localhost";
 const smallImageDataUrl = SAMPLE_BENCHMARK_IMAGE_DATA_URL;
@@ -489,10 +491,10 @@ test("endpoints /dashboard/vision, SSE /dashboard/vision/stream, benchmark, pers
 });
 
 test("dashboard Visão atualiza em tempo real via SSE e permite editar política e estratégia no Chromium", async () => {
-  const build = Bun.spawnSync(["bun", "run", "dashboard:build"], { cwd: import.meta.dir, stderr: "pipe" });
+  const build = Bun.spawnSync(["bun", "run", "dashboard:build"], { cwd: repoRoot, stderr: "pipe" });
   expect(build.exitCode).toBe(0);
 
-  const distDir = join(import.meta.dir, "dashboard", "dist");
+  const distDir = join(repoRoot, "dashboard", "dist");
   const { dashboard, state } = makeDashboard(distDir);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async (url: string | URL | Request, init?: RequestInit) => {

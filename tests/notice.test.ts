@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createNotice } from "./dashboard/notice.js";
+import { createNotice } from "../dashboard/notice.js";
 
 test("avisos temporários expiram sem apagar o progresso de operações", async () => {
   let message = "";

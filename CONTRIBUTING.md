@@ -52,12 +52,12 @@ Para mudanças no desktop, siga também `desktop/AGENTS.md` e informe no PR os c
 
 ## Organização do código
 
-- `cli.ts` interpreta comandos e monta o proxy. `playground/session.ts` gerencia perfis, login e o worker. A interação com a página fica em `playground/page.ts`.
-- `http.ts` registra rotas e conecta os módulos. `models.ts` define os modelos aceitos pela CLI e pelos transportes.
-- `proxy/protocol.ts` traduz as requisições e respostas OpenAI e Anthropic. `proxy/generation.ts` executa gerações e retentativas, `proxy/gate.ts` controla a fila por conta e `proxy/flights.ts` compartilha gerações entre pedidos idênticos.
-- `proxy/transports/` contém os clientes do Playground e da API NVIDIA. Ambos entregam eventos incrementais definidos em `proxy/types.ts`. O sincronismo de chaves fica em `proxy/keys.ts`.
+- `src/cli.ts` interpreta comandos e monta o proxy. `src/playground/session.ts` gerencia perfis, login e o worker. A interação com a página fica em `src/playground/page.ts`.
+- `src/http.ts` registra rotas e conecta os módulos. `src/models.ts` define os modelos aceitos pela CLI e pelos transportes.
+- `src/proxy/protocol.ts` traduz as requisições e respostas OpenAI e Anthropic. `src/proxy/generation.ts` executa gerações e retentativas, `src/proxy/gate.ts` controla a fila por conta e `src/proxy/flights.ts` compartilha gerações entre pedidos idênticos.
+- `src/proxy/transports/` contém os clientes do Playground e da API NVIDIA. Ambos entregam eventos incrementais definidos em `src/proxy/types.ts`. O sincronismo de chaves fica em `src/proxy/keys.ts`.
 
-Para testar o fluxo HTTP, injete um gerador em `createHandler` ou forneça uma fonte NVIDIA de teste, como em `account-pool.test.ts`. Os testes de interação com a página usam Chromium com respostas simuladas, como em `streaming.test.ts`.
+Para testar o fluxo HTTP, injete um gerador em `createHandler` ou forneça uma fonte NVIDIA de teste, como em `tests/account-pool.test.ts`. Os testes de interação com a página usam Chromium com respostas simuladas, como em `tests/streaming.test.ts`.
 
 ## Estilo
 

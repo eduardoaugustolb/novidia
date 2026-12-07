@@ -41,9 +41,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - Inicialização automática, madura e segura do backend no `novidia-app` para distribuição portátil (AppImage, `.tar.xz`, `.exe`): binário único multi-modo (`--internal-host`) com `BackendManager` attach-or-spawn sob lock exclusivo (`host.lock`), bootstrap via `stdin`, `host.json` atômico (`0600` em Unix) com `instanceId` e `protocolVersion`, rotas `GET /host/identity` e `POST /host/shutdown`, proteção anti-DNS-rebinding e anti-cross-origin no `novidia-host`, watchdog anti-órfão via pipe, pool HTTP Keep-Alive compartilhado com polling paralelo, indicador de saúde/reconexão na sidebar e simplificação de `run-app.sh`.
 - Licença MIT.
 
+### Alterado
+
+- Módulos TypeScript da aplicação reorganizados em `src/` e testes automatizados agrupados em `tests/`, mantendo a raiz do repositório limpa.
+
 ### Removido
 
 - Suporte ao Lightpanda e as opções `--lightpanda`, `--lightpanda-cdp` e o campo de endereço CDP do painel. O Playwright usa apenas Chromium, com o `chrome-headless-shell` no modo sem janela.
+- Arquivos obsoletos sem uso: `brand/favicon.ico`, `brand/favicon-v2.ico`, `brand/symbol.png`, `dashboard/design-system.html` e a função não utilizada `createContextLengthLookup` em `src/model-metadata.ts`.
 
 ### Corrigido
 
