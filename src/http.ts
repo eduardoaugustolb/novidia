@@ -1,6 +1,6 @@
 import type { BrowserContext } from "playwright";
 import {
-  adapters, allModels, defaultModel, isOrchestratorModel, isVisionModelId, orchestratorModel, selectRequestedModel,
+  adapters, allModels, defaultModel, isOrchestratorModel, isVisionModelId, orchestratorModel, resolveSupportsVision, selectRequestedModel,
   type AnyModel, type Model, type RequestedModel, type VisionModelId,
 } from "./models";
 import { createModelMetadataLookup, type ModelMetadata } from "./model-metadata";
@@ -14,12 +14,13 @@ import {
 } from "./proxy/config";
 import { BusyError, classify, ModelCircuitError, OrchestratorTimeoutError, UpstreamError, defaults, type Failure } from "./proxy/failures";
 import { createFlights } from "./proxy/flights";
+import { optimizeContextMessages } from "./proxy/context";
 import { createRunner, type PendingToolCall, type RunMetrics, type RunOptions } from "./proxy/generation";
 import { Gate } from "./proxy/gate";
 import { loadKeyInventory, planKeySync, type KeyInventory } from "./proxy/keys";
 import { createLiveChatStore, type LiveChatStreamEvent } from "./proxy/live-chats";
 import { createOrchestrator, type OrchestratorConfig, type OrchestratorDecisionReason } from "./proxy/orchestrator";
-import { createVisionManager, hasImagesInMessages, type VisionConfig, type VisionSnapshot } from "./proxy/vision";
+import { countImagesInMessages, createVisionManager, extractImageUrl, hasImagesInMessages, moveToolImagesToUser, type VisionConfig, type VisionSnapshot } from "./proxy/vision";
 import { ClaudeStream, claudeMessage, claudeRequest, errorFrame, errorResponse, failureHeaders, object, openAIRequest, streamFailure, streamHeaders } from "./proxy/protocol";
 import {
   closeSpares, createBrowser, generate, hasWarmPage, warmPage, warmPoolCapacity,
@@ -412,10 +413,9 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
   async function applyVisionIfNeeded(model: Model, basePayload: Json, signal: AbortSignal): Promise<Json> {
     if (!hasImagesInMessages(basePayload.messages)) return basePayload;
     if (!visionManager.getConfig().enabled) return basePayload;
-    const policy = visionManager.getModelPolicy(model);
-    let supportsVision: boolean | undefined;
-    if (policy === "auto") {
-      supportsVision = (await lookupModelMetadata(model)).supportsVision;
+    let supportsVision = resolveSupportsVision(model);
+    if (supportsVision === undefined && visionManager.getModelPolicy(model) !== "native") {
+      supportsVision = resolveSupportsVision(model, (await lookupModelMetadata(model)).supportsVision);
     }
     if (!visionManager.needsBridge(model, supportsVision)) return basePayload;
     const bridged = await visionManager.bridgeMessages(model, basePayload.messages, signal);
@@ -438,6 +438,40 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
   };
   const prepareModelPayload = (baseInput: Json, model: Model): Json => {
     const payload: Json = { ...baseInput, model, stream: true };
+    if (Array.isArray(payload.messages)) {
+      const contextReport = optimizeContextMessages(payload.messages, {
+        tools: payload.tools,
+      });
+      if (contextReport.compacted) {
+        payload.messages = contextReport.messages;
+        log(
+          "info",
+          `Contexto otimizado (${contextReport.stage}): ${contextReport.tokensBefore} -> ${contextReport.tokensAfter} tokens`
+            + (contextReport.maskedObservations ? `, ${contextReport.maskedObservations} observações mascaradas` : "")
+            + (contextReport.omittedImages ? `, ${contextReport.omittedImages} imagens antigas omitidas` : "")
+            + (contextReport.droppedMessages ? `, ${contextReport.droppedMessages} mensagens antigas resumidas` : ""),
+          undefined,
+          model,
+        );
+      }
+    }
+    if (model === "minimaxai/minimax-m3.1-flash") {
+      if (Array.isArray(payload.messages)) payload.messages = moveToolImagesToUser(payload.messages);
+      let excessImages = countImagesInMessages(payload.messages) - 8;
+      if (excessImages > 0) {
+        payload.messages = payload.messages.map((message: Json) => {
+          if (excessImages === 0 || !Array.isArray(message?.content)) return message;
+          return {
+            ...message,
+            content: message.content.map((part: unknown) => {
+              if (excessImages === 0 || !extractImageUrl(part)) return part;
+              excessImages--;
+              return { type: "text", text: "[Imagem anterior omitida pelo limite de imagens do MiniMax]" };
+            }),
+          };
+        });
+      }
+    }
     if (model === "z-ai/glm-5.3-flash") {
       if (payload.reasoning_effort !== "none") payload.reasoning_effort = "low";
       const limits = [payload.max_tokens, payload.max_completion_tokens].filter(value => value != null);
@@ -1286,6 +1320,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       const concrete = await Promise.all(catalog.map(async ([id]) => {
         const modelId = id as Model;
         const meta = await lookupModelMetadata(modelId);
+        const supportsVision = resolveSupportsVision(modelId, meta.supportsVision);
         return {
           id,
           object: "model",
@@ -1295,9 +1330,9 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           ...(meta.parameters !== undefined ? { parameters: meta.parameters } : {}),
           ...(meta.inputModalities !== undefined ? { input_modalities: meta.inputModalities } : {}),
           ...(meta.outputModalities !== undefined ? { output_modalities: meta.outputModalities } : {}),
-          ...(meta.supportsVision !== undefined ? { supports_vision: meta.supportsVision } : {}),
+          ...(supportsVision !== undefined ? { supports_vision: supportsVision } : {}),
           vision_policy: visionManager.getModelPolicy(modelId),
-          vision_effective: visionManager.needsBridge(modelId, meta.supportsVision) ? "bridge" : "native",
+          vision_effective: visionManager.needsBridge(modelId, supportsVision) ? "bridge" : "native",
         };
       }));
       const orchModels = orchestrator.getConfig().models.filter(id => modelAvailable(id));
@@ -1418,20 +1453,22 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           const hasFallback = i < preparedCandidates.length - 1;
           try {
             const effectivePayload = await applyVisionIfNeeded(candidate.model, payload, request.signal);
-            const { completion } = await runOrchestratedAttempt(
+            const attemptMeta = {
+              policy: hasFallback ? fastFailoverPolicy : undefined,
+              maxAccountSwitches: hasFallback ? 2 : 6,
+              source: "orchestrator" as const,
+              decisionReason: failoverFrom ? ("failover" as const) : candidate.reason,
+              failoverFrom,
+            };
+            const result = await runOrchestratedAttempt(
               candidate.model,
               effectivePayload,
               request.signal,
-              {
-                policy: hasFallback ? fastFailoverPolicy : undefined,
-                maxAccountSwitches: hasFallback ? 2 : 6,
-                source: "orchestrator",
-                decisionReason: failoverFrom ? "failover" : candidate.reason,
-                failoverFrom,
-              },
+              attemptMeta,
               null,
               undefined,
             );
+            const { completion } = result;
             orchestrator.recordRequestResolution(true, Boolean(failoverFrom));
             const headers = {
               "x-orchestrator-model": candidate.model,
@@ -1509,38 +1546,41 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
                 }) : undefined;
                 try {
                   const effectivePayload = await applyVisionIfNeeded(candidate.model, payload, signal);
-                  const { completion } = await runOrchestratedAttempt(
+                  const attemptMeta = {
+                    policy: hasFallback ? fastFailoverPolicy : undefined,
+                    maxAccountSwitches: hasFallback ? 2 : 6,
+                    source: "orchestrator" as const,
+                    decisionReason: reason,
+                    failoverFrom,
+                  };
+                  const streamSink = (event: Json) => {
+                    if (claudeStream) {
+                      claudeStream.chunk(event);
+                      return committed;
+                    }
+                    if (!committed) {
+                      preCommitBuffer.push(event);
+                      if (isMeaningfulChunk(event)) {
+                        committed = true;
+                        for (const buffered of preCommitBuffer) {
+                          write("data: " + JSON.stringify(buffered) + "\n\n");
+                        }
+                        preCommitBuffer = [];
+                      }
+                      return committed;
+                    }
+                    write("data: " + JSON.stringify(event) + "\n\n");
+                    return true;
+                  };
+                  const result = await runOrchestratedAttempt(
                     candidate.model,
                     effectivePayload,
                     signal,
-                    {
-                      policy: hasFallback ? fastFailoverPolicy : undefined,
-                      maxAccountSwitches: hasFallback ? 2 : 6,
-                      source: "orchestrator",
-                      decisionReason: reason,
-                      failoverFrom,
-                    },
-                    event => {
-                      if (claudeStream) {
-                        claudeStream.chunk(event);
-                        return committed;
-                      }
-                      if (!committed) {
-                        preCommitBuffer.push(event);
-                        if (isMeaningfulChunk(event)) {
-                          committed = true;
-                          for (const buffered of preCommitBuffer) {
-                            write("data: " + JSON.stringify(buffered) + "\n\n");
-                          }
-                          preCommitBuffer = [];
-                        }
-                        return committed;
-                      }
-                      write("data: " + JSON.stringify(event) + "\n\n");
-                      return true;
-                    },
+                    attemptMeta,
+                    streamSink,
                     () => { preCommitBuffer = []; },
                   );
+                  const { completion } = result;
                   if (claudeStream) {
                     claudeStream.finish(claudeMessage(completion.result(), candidate.model));
                   } else {
@@ -1629,17 +1669,20 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
 
     if (!input.stream) {
       try {
+        const executeDirect = async (targetPayload: Json) => {
+          const { flight: current, key } = await acquireFlightFor(targetPayload, request.signal);
+          flights.attach(current, false);
+          try {
+            await flights.wait(current, request.signal);
+            if (current.failure) throw current.failure;
+            return current.completion!.result();
+          } finally {
+            flights.detach(current, key, false);
+          }
+        };
         const effectivePayload = await applyVisionIfNeeded(model, payload, request.signal);
-        const { flight: current, key } = await acquireFlightFor(effectivePayload, request.signal);
-        flights.attach(current, false);
-        try {
-          await flights.wait(current, request.signal);
-          if (current.failure) throw current.failure;
-          const result = current.completion!.result();
-          return Response.json(claude ? claudeMessage(result, model) : result);
-        } finally {
-          flights.detach(current, key, false);
-        }
+        const result = await executeDirect(effectivePayload);
+        return Response.json(claude ? claudeMessage(result, model) : result);
       } catch (error) {
         if (request.signal.aborted) {
           return generationError(499, "O cliente cancelou a requisição.");
@@ -1677,9 +1720,8 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
         void (async () => {
           let current: Awaited<ReturnType<typeof acquireFlightFor>>["flight"] | undefined;
           let key: string | undefined;
-          try {
-            const effectivePayload = await applyVisionIfNeeded(model, payload, signal);
-            const acquired = await acquireFlightFor(effectivePayload, signal);
+          const executeDirectStream = async (targetPayload: Json) => {
+            const acquired = await acquireFlightFor(targetPayload, signal);
             current = acquired.flight;
             key = acquired.key;
             flights.attach(current, true);
@@ -1693,6 +1735,10 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
               }
               write("data: [DONE]\n\n");
             }
+          };
+          try {
+            const effectivePayload = await applyVisionIfNeeded(model, payload, signal);
+            await executeDirectStream(effectivePayload);
           } catch (error) {
             if (!signal.aborted) write(errorFrame(claude, error instanceof BusyError
               ? new UpstreamError(429, error.message, { "retry-after": String(error.retryAfter) }) : error));
