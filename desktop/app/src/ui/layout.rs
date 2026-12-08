@@ -11,6 +11,14 @@ use crate::ui::frame::{
     clamp_width,
 };
 
+/// Tokens de layout compartilhados entre todas as telas para alinhamento uniforme.
+pub const HEADER_H: f32 = 44.0;
+pub const SIDEBAR_W: f32 = 248.0;
+pub const PAGE_PAD_X: f32 = 24.0;
+pub const PAGE_PAD_Y: f32 = 20.0;
+pub const CARD_PAD: f32 = 16.0;
+pub const SECTION_GAP: f32 = 16.0;
+
 fn default_true() -> bool {
     true
 }
@@ -58,6 +66,9 @@ pub struct LayoutState {
     /// Exibe sessões arquivadas na lista lateral.
     #[serde(default)]
     pub show_archived: bool,
+    /// Indica se o usuário já concluiu o onboarding inicial.
+    #[serde(default)]
+    pub onboarding_completed: bool,
     /// Marca interna: há mudanças não persistidas em disco.
     #[serde(skip)]
     pub dirty: bool,
@@ -82,6 +93,7 @@ impl Default for LayoutState {
             pinned_sessions: Vec::new(),
             archived_sessions: Vec::new(),
             show_archived: false,
+            onboarding_completed: false,
             dirty: false,
         }
     }
@@ -305,6 +317,18 @@ impl LayoutState {
         self.dirty = true;
     }
 
+    /// Define explicitamente o comportamento de envio com Enter.
+    pub fn set_enter_to_send(&mut self, value: bool) {
+        self.enter_to_send = value;
+        self.dirty = true;
+    }
+
+    /// Marca o onboarding inicial como concluído e agenda persistência.
+    pub fn complete_onboarding(&mut self) {
+        self.onboarding_completed = true;
+        self.dirty = true;
+    }
+
     /// Alterna a exibição expandida padrão de raciocínio e ferramentas.
     pub fn toggle_verbose_timeline(&mut self) {
         self.verbose_timeline = !self.verbose_timeline;
@@ -381,6 +405,15 @@ mod tests {
         assert_eq!(layout.sidebar, 0.0);
         layout.toggle_sidebar();
         assert_eq!(layout.sidebar, SIDEBAR_DEFAULT);
+    }
+
+    #[test]
+    fn onboarding_defaults_to_false_and_completes() {
+        let mut layout = LayoutState::default();
+        assert!(!layout.onboarding_completed);
+        layout.complete_onboarding();
+        assert!(layout.onboarding_completed);
+        assert!(layout.dirty);
     }
 
     #[test]

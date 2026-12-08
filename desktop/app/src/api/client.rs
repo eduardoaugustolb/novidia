@@ -1,19 +1,25 @@
+use std::io::{BufRead, BufReader};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use novidia_host::CREDENTIAL_HEADER;
 use serde_json::Value;
 
+use super::discovery::BackendInfo;
 use super::models::{
-    AccountAction, AnswerItem, Approvals, Benchmarks, Deliverables, Logs, McpServerCatalog,
-    ModelCatalog, Orchestrator, PlannerState, Questions, Resources, Schedules, SkillCatalog, State,
-    Telemetry, ToolCatalog,
+    AccountAction, AnswerItem, ApprovalDecisionInput, ApprovalMode, ApprovalModeResponse,
+    Approvals, Benchmarks, BtwRequest, BtwResponse, Deliverables, Logs, McpServerCatalog,
+    ModelCatalog, Orchestrator, PlannerState, ProjectItem, ProjectMutationResponse,
+    ProjectsResponse, Questions, Resources, Schedules, SessionDiffsResponse, SkillCatalog, State,
+    Telemetry, ToolCatalog, UpdateSessionRequest,
 };
+use crate::host::{GlobalSseEvent, SseFrameAccumulator, encode_query_component};
 
 #[derive(Clone)]
 pub struct Client {
     endpoint: Arc<RwLock<(String, Option<String>)>>,
     http: reqwest::blocking::Client,
+    stream_http: reqwest::blocking::Client,
 }
 
 impl Client {
@@ -32,9 +38,15 @@ impl Client {
             .tcp_nodelay(true)
             .build()
             .expect("falha ao criar o cliente HTTP");
+        let stream_http = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .tcp_nodelay(true)
+            .build()
+            .expect("falha ao criar o cliente SSE");
         Self {
             endpoint: Arc::new(RwLock::new((base, token))),
             http,
+            stream_http,
         }
     }
 
@@ -65,6 +77,11 @@ impl Client {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    fn normalize_origin(base: &str) -> &str {
+        let trimmed = base.trim_end_matches('/');
+        trimmed.strip_suffix("/v1").unwrap_or(trimmed)
     }
 
     pub fn state(&self) -> Result<State, String> {
@@ -130,17 +147,226 @@ impl Client {
         self.get("/schedules")
     }
 
+    /// Cria uma nova tarefa agendada (`POST /schedules`).
+    pub fn create_schedule(
+        &self,
+        title: Option<&str>,
+        prompt: &str,
+        rule: &crate::api::models::ScheduleRule,
+        session_id: Option<&str>,
+    ) -> Result<Value, String> {
+        self.post_authorized(
+            "/schedules",
+            &serde_json::json!({
+                "title": title,
+                "prompt": prompt,
+                "rule": rule,
+                "sessionId": session_id,
+            }),
+        )
+    }
+
+    /// Cancela uma tarefa agendada (`POST /schedules/{id}/cancel`).
+    pub fn cancel_schedule(&self, id: &str) -> Result<Value, String> {
+        self.post_authorized(&format!("/schedules/{}/cancel", id), &serde_json::json!({}))
+    }
+
+    /// Pausa ou retoma uma tarefa agendada (`POST /schedules/{id}/toggle`).
+    pub fn toggle_schedule(&self, id: &str, paused: bool) -> Result<Value, String> {
+        self.post_authorized(
+            &format!("/schedules/{}/toggle", id),
+            &serde_json::json!({ "paused": paused }),
+        )
+    }
+
+    /// Dispara imediatamente uma tarefa agendada (`POST /schedules/{id}/run`).
+    pub fn run_schedule(&self, id: &str) -> Result<Value, String> {
+        self.post_authorized(&format!("/schedules/{}/run", id), &serde_json::json!({}))
+    }
+
     /// Arquivos entregues ao usuário (`GET /deliverables`).
     pub fn deliverables(&self) -> Result<Deliverables, String> {
         self.get("/deliverables")
     }
 
+    /// Metadados do backend local unificado (`GET /api/backend/info`).
+    pub fn backend_info(&self) -> Result<BackendInfo, String> {
+        self.get("/api/backend/info")
+    }
+
+    /// Lista projetos persistidos no backend unificado (`GET /api/projects`).
+    pub fn projects(&self) -> Result<Vec<ProjectItem>, String> {
+        let resp: ProjectsResponse = self.get("/api/projects")?;
+        Ok(resp.projects)
+    }
+
+    /// Cadastra ou atualiza um projeto no backend unificado (`POST /api/projects`).
+    pub fn upsert_project(
+        &self,
+        name: Option<&str>,
+        path: &str,
+    ) -> Result<ProjectMutationResponse, String> {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
+            body.insert("name".into(), Value::String(name.to_string()));
+        }
+        body.insert("path".into(), Value::String(path.to_string()));
+        self.post_authorized("/api/projects", &Value::Object(body))
+    }
+
+    /// Atualiza `last_opened_at` de um projeto (`POST /api/projects/{id}/touch`).
+    pub fn touch_project(&self, id: &str) -> Result<ProjectMutationResponse, String> {
+        self.post_authorized(
+            &format!("/api/projects/{}/touch", encode_query_component(id)),
+            &serde_json::json!({}),
+        )
+    }
+
+    /// Remove um projeto do backend unificado (`DELETE /api/projects/{id}`).
+    pub fn delete_project(&self, id: &str) -> Result<ProjectMutationResponse, String> {
+        self.request_authorized(
+            reqwest::Method::DELETE,
+            &format!("/api/projects/{}", encode_query_component(id)),
+            None,
+        )
+    }
+
+    /// Consulta o modo de aprovação (`GET /approval-mode`).
+    pub fn approval_mode(&self) -> Result<ApprovalMode, String> {
+        let resp: ApprovalModeResponse = self.get("/approval-mode")?;
+        Ok(resp.mode)
+    }
+
+    /// Atualiza o modo de aprovação (`POST /approval-mode`).
+    pub fn set_approval_mode(&self, mode: ApprovalMode) -> Result<ApprovalMode, String> {
+        let resp: ApprovalModeResponse =
+            self.post_authorized("/approval-mode", &serde_json::json!({ "mode": mode }))?;
+        Ok(resp.mode)
+    }
+
     /// Aprova ou recusa uma tool (`POST /approvals/:id`).
     pub fn approve(&self, id: &str, approved: bool) -> Result<Value, String> {
         self.post_authorized(
-            &format!("/approvals/{}", id),
+            &format!("/approvals/{}", encode_query_component(id)),
             &serde_json::json!({ "approved": approved }),
         )
+    }
+
+    /// Resolve uma aprovação com decisão explícita (`"approve" | "allow_session" | "deny"`).
+    pub fn approve_decision(
+        &self,
+        id: &str,
+        decision: ApprovalDecisionInput,
+    ) -> Result<Value, String> {
+        let approved = matches!(
+            decision,
+            ApprovalDecisionInput::Approve | ApprovalDecisionInput::AllowSession
+        );
+        self.post_authorized(
+            &format!("/approvals/{}", encode_query_component(id)),
+            &serde_json::json!({ "approved": approved, "decision": decision }),
+        )
+    }
+
+    /// Diffs da sessão (`GET /sessions/{id}/diffs`).
+    pub fn session_diffs(&self, id: &str) -> Result<SessionDiffsResponse, String> {
+        self.get(&format!("/sessions/{}/diffs", encode_query_component(id)))
+    }
+
+    /// Atualiza metadados da sessão (`PATCH /sessions/{id}`).
+    pub fn update_session(&self, id: &str, patch: &UpdateSessionRequest) -> Result<Value, String> {
+        let body = serde_json::to_value(patch).map_err(|error| error.to_string())?;
+        self.request_authorized(
+            reqwest::Method::PATCH,
+            &format!("/sessions/{}", encode_query_component(id)),
+            Some(&body),
+        )
+    }
+
+    /// Remove uma sessão (`DELETE /sessions/{id}`).
+    pub fn delete_session(&self, id: &str) -> Result<Value, String> {
+        self.request_authorized(
+            reqwest::Method::DELETE,
+            &format!("/sessions/{}", encode_query_component(id)),
+            None,
+        )
+    }
+
+    /// Pergunta lateral `/btw` (`POST /sessions/{id}/btw`).
+    pub fn btw(&self, id: &str, question: &str, model: Option<&str>) -> Result<BtwResponse, String> {
+        let body = serde_json::to_value(BtwRequest {
+            question: question.to_string(),
+            model: model.map(str::to_owned),
+        })
+        .map_err(|error| error.to_string())?;
+        self.post_authorized(
+            &format!("/sessions/{}/btw", encode_query_component(id)),
+            &body,
+        )
+    }
+
+    /// Consome o stream SSE global em `path` (ex.: `/api/events` ou `/events`).
+    pub fn stream_events_at(
+        &self,
+        path: &str,
+        after_id: Option<&str>,
+        on_event: impl FnMut(GlobalSseEvent),
+    ) -> Result<(), String> {
+        self.stream_events_with_open(path, after_id, || {}, on_event)
+    }
+
+    /// Consome o stream SSE global em `path`, notificando `on_open` assim que o servidor aceita o stream.
+    pub fn stream_events_with_open(
+        &self,
+        path: &str,
+        after_id: Option<&str>,
+        mut on_open: impl FnMut(),
+        mut on_event: impl FnMut(GlobalSseEvent),
+    ) -> Result<(), String> {
+        let (base, token) = self.current_endpoint();
+        let origin = Self::normalize_origin(&base);
+        let url = match after_id.filter(|id| !id.is_empty()) {
+            Some(cursor) => format!(
+                "{}{}?lastEventId={}",
+                origin,
+                path,
+                encode_query_component(cursor)
+            ),
+            None => format!("{}{}", origin, path),
+        };
+        let mut request = self.stream_http.get(&url);
+        if let Some(token) = &token {
+            request = request
+                .header(CREDENTIAL_HEADER, token)
+                .header("authorization", format!("Bearer {}", token));
+        }
+        if let Some(cursor) = after_id.filter(|id| !id.is_empty()) {
+            request = request.header("last-event-id", cursor);
+        }
+        let response = request.send().map_err(|error| error.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("HTTP {} em {}", response.status(), url));
+        }
+        on_open();
+        let mut reader = BufReader::new(response);
+        let mut acc = SseFrameAccumulator::default();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = reader
+                .read_line(&mut line)
+                .map_err(|error| error.to_string())?;
+            if read == 0 {
+                if let Some(event) = acc.flush() {
+                    on_event(event);
+                }
+                break;
+            }
+            if let Some(event) = acc.push_line(&line) {
+                on_event(event);
+            }
+        }
+        Ok(())
     }
 
     /// Responde às perguntas de um conjunto (`POST /questions/:id/answer`).
@@ -178,7 +404,7 @@ impl Client {
 
     fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, String> {
         let (base, token) = self.current_endpoint();
-        let url = format!("{}{}", base.trim_end_matches('/'), path);
+        let url = format!("{}{}", Self::normalize_origin(&base), path);
         let mut request = self.http.get(&url);
         if let Some(token) = &token {
             request = request
@@ -194,7 +420,7 @@ impl Client {
 
     fn post<T: serde::de::DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T, String> {
         let (base, _) = self.current_endpoint();
-        let origin = base.trim_end_matches('/');
+        let origin = Self::normalize_origin(&base);
         let url = format!("{}{}", origin, path);
         let response = self
             .http
@@ -225,21 +451,29 @@ impl Client {
         path: &str,
         body: &Value,
     ) -> Result<T, String> {
+        self.request_authorized(reqwest::Method::POST, path, Some(body))
+    }
+
+    fn request_authorized<T: serde::de::DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<T, String> {
         let (base, token) = self.current_endpoint();
-        let url = format!("{}{}", base.trim_end_matches('/'), path);
-        let mut request = self
-            .http
-            .post(&url)
-            .header("content-type", "application/json");
+        let url = format!("{}{}", Self::normalize_origin(&base), path);
+        let mut request = self.http.request(method, &url);
         if let Some(token) = &token {
             request = request
                 .header(CREDENTIAL_HEADER, token)
                 .header("authorization", format!("Bearer {}", token));
         }
-        let response = request
-            .body(serde_json::to_vec(body).map_err(|error| error.to_string())?)
-            .send()
-            .map_err(|error| error.to_string())?;
+        if let Some(body) = body {
+            request = request
+                .header("content-type", "application/json")
+                .body(serde_json::to_vec(body).map_err(|error| error.to_string())?);
+        }
+        let response = request.send().map_err(|error| error.to_string())?;
         let status = response.status();
         let payload = response.json::<Value>().unwrap_or(Value::Null);
         if !status.is_success() {
@@ -552,5 +786,28 @@ mod tests {
             "requisição: {}",
             request
         );
+    }
+
+    #[test]
+    fn projects_and_approval_mode_endpoints_work() {
+        let (base, server) = stub_server(
+            r#"{"projects":[{"id":"p1","name":"demo","path":"/tmp/demo","lastOpenedAt":"2026-12-07T00:00:00Z","createdAt":"2026-12-07T00:00:00Z"}]}"#,
+        );
+        let client = Client::new(base);
+        let list = client.projects().expect("lista projetos");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "demo");
+        let req = server.join().expect("stub");
+        assert!(req.starts_with("GET /api/projects "), "req: {req}");
+
+        let (base2, server2) = stub_server(r#"{"mode":"accept_edits"}"#);
+        let client2 = Client::with_token(base2, Some("tok".to_string()));
+        let mode = client2
+            .set_approval_mode(ApprovalMode::AcceptEdits)
+            .expect("set approval mode");
+        assert_eq!(mode, ApprovalMode::AcceptEdits);
+        let req2 = server2.join().expect("stub2");
+        assert!(req2.starts_with("POST /approval-mode "), "req: {req2}");
+        assert!(req2.contains(r#""mode":"accept_edits""#), "req: {req2}");
     }
 }

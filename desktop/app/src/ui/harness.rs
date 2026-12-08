@@ -103,7 +103,37 @@ fn skills_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
             error_state(&format!("Não foi possível consultar as skills: {}", error))
         }
         (None, None) => loading("Carregando skills…"),
-        (Some(skills), None) if skills.is_empty() => empty_state("Nenhuma skill disponível."),
+        (Some(skills), None) if skills.is_empty() => div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(10.))
+            .child(empty_state(
+                "Nenhuma skill instalada ainda. Crie uma nova ou importe uma pasta com SKILL.md.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(crate::ui::widgets::button(
+                        "+ Instalar skill",
+                        true,
+                        cx.listener(|app, _event, window, cx| {
+                            app.skill_form_open = true;
+                            app.skill_form_error = None;
+                            app.skill_name_focus.focus(window);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(crate::ui::widgets::button(
+                        "Importar pasta…",
+                        false,
+                        cx.listener(|app, _event, _window, cx| {
+                            app.import_skill_folder(cx);
+                        }),
+                    )),
+            ),
         (Some(skills), None) => {
             div()
                 .flex()

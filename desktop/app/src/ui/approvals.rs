@@ -1,10 +1,12 @@
 use gpui::prelude::*;
 use gpui::{Context, Div, ElementId, SharedString, StatefulInteractiveElement, div, px};
 
+use crate::api::ApprovalDecisionInput;
 use crate::api::models::{AgentQuestion, AnswerItem, Approval, QuestionSet};
 use crate::app::{Playground, QuestionDraft};
-use crate::theme::{color, palette};
-use crate::ui::widgets::{Tone, badge, button, panel};
+use crate::host::HostApproval;
+use crate::theme::{color, palette, radius};
+use crate::ui::widgets::{Tone, badge, button, button_small, panel};
 
 /// Estado de renderização de um retrato vindo do host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +237,416 @@ pub fn render(app: &Playground, cx: &mut Context<Playground>) -> Div {
         .child(questions_panel(app, cx))
 }
 
+/// Rótulo amigável para nível de risco de uma aprovação.
+pub fn risk_level_badge(risk: Option<&str>, tool: &str) -> (&'static str, Tone) {
+    let lower_risk = risk.unwrap_or("").trim().to_lowercase();
+    match lower_risk.as_str() {
+        "read" => ("Leitura", Tone::Muted),
+        "edit" => ("Edição", Tone::Busy),
+        "command" => ("Comando", Tone::Busy),
+        "destructive" => ("Destrutivo", Tone::Error),
+        _ => {
+            let lower = tool.to_lowercase();
+            if lower.contains("delete") || lower.contains("remove") || lower.contains("drop") {
+                ("Destrutivo", Tone::Error)
+            } else if lower.contains("bash") || lower.contains("shell") || lower.contains("exec") || lower.contains("run") {
+                ("Comando", Tone::Busy)
+            } else if lower.contains("edit") || lower.contains("write") || lower.contains("patch") {
+                ("Edição", Tone::Busy)
+            } else {
+                ("Leitura", Tone::Muted)
+            }
+        }
+    }
+}
+
+/// Título em linguagem natural de uma ferramenta quando `human_title` não foi enviado.
+pub fn fallback_human_title(tool: &str) -> String {
+    let lower = tool.trim().to_lowercase();
+    if lower.contains("bash") || lower.contains("shell") || lower.contains("command") || lower.contains("exec") {
+        "Executar comando no terminal".to_string()
+    } else if lower.contains("edit") || lower.contains("patch") || lower.contains("replace") {
+        "Editar arquivo".to_string()
+    } else if lower.contains("write") || lower.contains("create_file") {
+        "Criar ou sobrescrever arquivo".to_string()
+    } else if lower.contains("delete") || lower.contains("remove") {
+        "Remover arquivo".to_string()
+    } else if lower.contains("read") || lower.contains("view") || lower.contains("list") {
+        "Ler arquivos do projeto".to_string()
+    } else if lower.contains("search") || lower.contains("grep") || lower.contains("glob") {
+        "Pesquisar no código".to_string()
+    } else if lower.contains("web") || lower.contains("fetch") || lower.contains("http") {
+        "Consultar recurso web".to_string()
+    } else if tool.trim().is_empty() {
+        "Ação do agente".to_string()
+    } else {
+        format!("Usar {}", tool.trim())
+    }
+}
+
+fn extract_preview_and_target(args_value: Option<&serde_json::Value>, raw_args: &str) -> (Option<String>, Option<String>) {
+    if let Some(val) = args_value {
+        let target = val
+            .get("path")
+            .or_else(|| val.get("file_path"))
+            .or_else(|| val.get("file"))
+            .or_else(|| val.get("target"))
+            .or_else(|| val.get("url"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        let preview = val
+            .get("command")
+            .or_else(|| val.get("cmd"))
+            .or_else(|| val.get("patch"))
+            .or_else(|| val.get("diff"))
+            .or_else(|| val.get("new_string"))
+            .or_else(|| val.get("content"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        return (target, preview);
+    }
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw_args) {
+        return extract_preview_and_target(Some(&parsed), raw_args);
+    }
+    (None, None)
+}
+
+/// Renderiza o cartão unificado de aprovação em linguagem natural (usado inline na conversa e na rightbar).
+#[allow(clippy::too_many_arguments)]
+pub fn natural_approval_card(
+    app: &Playground,
+    id: &str,
+    tool: &str,
+    session_label: Option<String>,
+    human_title: Option<&str>,
+    human_description: Option<&str>,
+    target: Option<&str>,
+    risk_level: Option<&str>,
+    diff_stats: Option<(usize, usize)>,
+    raw_json: String,
+    args_value: Option<&serde_json::Value>,
+    inline_prominent: bool,
+    cx: &mut Context<Playground>,
+) -> Div {
+    let p = palette();
+    let title = human_title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| fallback_human_title(tool));
+    let (inferred_target, preview_text) = extract_preview_and_target(args_value, &raw_json);
+    let target_str = target
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or(inferred_target);
+    let desc = human_description
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| match &target_str {
+            Some(t) => format!("O agente solicita permissão para agir sobre `{}`.", t),
+            None => format!("O agente solicita permissão para executar `{}`.", tool),
+        });
+    let (risk_label, risk_tone) = risk_level_badge(risk_level, tool);
+    let show_raw = app.show_raw_approval_json.contains(id);
+
+    let approve_id = id.to_string();
+    let session_id = id.to_string();
+    let deny_id = id.to_string();
+    let raw_toggle_id = id.to_string();
+    let id_for_toggle = SharedString::from(format!(
+        "approval-raw-toggle-{}-{}",
+        if inline_prominent { "inline" } else { "dock" },
+        id
+    ));
+
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .rounded(px(if inline_prominent { radius::XL } else { radius::MD }))
+        .border_1()
+        .border_color(if inline_prominent {
+            p.approval_amber
+        } else {
+            p.border_l3
+        })
+        .bg(if inline_prominent {
+            p.card_fill
+        } else {
+            p.bg_layer_2
+        })
+        .overflow_hidden();
+
+    // Header strip
+    let mut header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(9.))
+        .bg(p.approval_amber_wash)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .min_w_0()
+                .flex_1()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(p.label_primary)
+                        .truncate()
+                        .child(title),
+                )
+                .when_some(session_label, |this, s| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(p.label_caption)
+                            .truncate()
+                            .child(s),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .flex_none()
+                .when_some(diff_stats, |this, (added, removed)| {
+                    this.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(radius::XS))
+                            .bg(p.bg_layer_1)
+                            .font_family("monospace")
+                            .text_size(px(11.))
+                            .child(div().text_color(p.diff_add_fg).child(format!("+{added}")))
+                            .child(div().text_color(p.diff_del_fg).child(format!("-{removed}"))),
+                    )
+                })
+                .child(badge(risk_label, risk_tone)),
+        );
+    if !inline_prominent {
+        header = header.border_b_1().border_color(p.border_l1);
+    }
+    card = card.child(header);
+
+    // Body: natural description + target pill + preview + collapsible JSON
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .px(px(14.))
+        .py(px(12.))
+        .child(
+            div()
+                .text_sm()
+                .line_height(px(20.))
+                .text_color(p.label_primary)
+                .child(desc),
+        );
+
+    if let Some(target_val) = target_str {
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.label_caption)
+                        .child("Alvo:"),
+                )
+                .child(
+                    div()
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(radius::XS))
+                        .bg(p.bg_layer_1)
+                        .border_1()
+                        .border_color(p.border_l2)
+                        .font_family("monospace")
+                        .text_xs()
+                        .text_color(p.label_primary)
+                        .truncate()
+                        .child(target_val),
+                ),
+        );
+    }
+
+    if let Some(preview) = preview_text {
+        let truncated_preview: String = preview.chars().take(600).collect();
+        body = body.child(
+            div()
+                .id(SharedString::from(format!(
+                    "approval-preview-{}-{}",
+                    if inline_prominent { "inline" } else { "dock" },
+                    id
+                )))
+                .max_h(px(140.))
+                .overflow_y_scroll()
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(radius::SM))
+                .bg(p.markdown_code_block)
+                .border_1()
+                .border_color(p.border_l1)
+                .font_family("monospace")
+                .text_xs()
+                .line_height(px(17.))
+                .text_color(p.label_secondary)
+                .child(truncated_preview),
+        );
+    }
+
+    if !raw_json.trim().is_empty() {
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .id(id_for_toggle)
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_xs()
+                        .text_color(p.label_caption)
+                        .hover(|style| style.text_color(palette().label_primary))
+                        .on_click(cx.listener(move |app, _event, _window, cx| {
+                            if !app.show_raw_approval_json.remove(&raw_toggle_id) {
+                                app.show_raw_approval_json.insert(raw_toggle_id.clone());
+                            }
+                            cx.notify();
+                        }))
+                        .child(if show_raw { "▾" } else { "▸" })
+                        .child("Detalhes técnicos (JSON)"),
+                )
+                .when(show_raw, |this| {
+                    this.child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "approval-raw-json-{}-{}",
+                                if inline_prominent { "inline" } else { "dock" },
+                                id
+                            )))
+                            .max_h(px(150.))
+                            .overflow_y_scroll()
+                            .px(px(10.))
+                            .py(px(8.))
+                            .rounded(px(radius::SM))
+                            .bg(p.markdown_code_block)
+                            .border_1()
+                            .border_color(p.border_l1)
+                            .font_family("monospace")
+                            .text_xs()
+                            .text_color(p.label_tertiary)
+                            .child(raw_json.clone()),
+                    )
+                }),
+        );
+    }
+
+    card = card.child(body);
+
+    // Actions row: Aprovar | Sempre nesta sessão | Recusar
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .px(px(14.))
+        .pb(px(12.))
+        .child(button_small(
+            "Aprovar",
+            true,
+            cx.listener(move |app, _event, _window, cx| {
+                if !approve_id.is_empty() {
+                    app.resolve_approval_decision(
+                        approve_id.clone(),
+                        ApprovalDecisionInput::Approve,
+                        cx,
+                    );
+                } else {
+                    app.resolve_approval(true, cx);
+                }
+            }),
+        ))
+        .child(button_small(
+            "Sempre nesta sessão",
+            false,
+            cx.listener(move |app, _event, _window, cx| {
+                if !session_id.is_empty() {
+                    app.resolve_approval_decision(
+                        session_id.clone(),
+                        ApprovalDecisionInput::AllowSession,
+                        cx,
+                    );
+                } else {
+                    app.resolve_approval(true, cx);
+                }
+            }),
+        ))
+        .child(button_small(
+            "Recusar",
+            false,
+            cx.listener(move |app, _event, _window, cx| {
+                if !deny_id.is_empty() {
+                    app.resolve_approval_decision(
+                        deny_id.clone(),
+                        ApprovalDecisionInput::Deny,
+                        cx,
+                    );
+                } else {
+                    app.resolve_approval(false, cx);
+                }
+            }),
+        ));
+
+    card.child(actions)
+}
+
+/// Renderiza um cartão inline na conversa a partir de `HostApproval`.
+pub fn render_host_approval_card(
+    app: &Playground,
+    approval: &HostApproval,
+    cx: &mut Context<Playground>,
+) -> Div {
+    let pretty_json = serde_json::from_str::<serde_json::Value>(&approval.arguments)
+        .ok()
+        .and_then(|v| serde_json::to_string_pretty(&v).ok())
+        .unwrap_or_else(|| approval.arguments.clone());
+    natural_approval_card(
+        app,
+        &approval.id,
+        &approval.tool,
+        None,
+        approval.human_title.as_deref(),
+        approval.human_description.as_deref(),
+        approval.target.as_deref(),
+        approval.risk_level.as_deref(),
+        approval.diff_stats,
+        pretty_json,
+        None,
+        true,
+        cx,
+    )
+}
+
 fn approvals_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
     let content = match snapshot_state(app.approvals.as_deref(), app.approvals_error.as_deref()) {
         SnapshotState::Loading => loading("Carregando aprovações…"),
@@ -249,7 +661,7 @@ fn approvals_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
                 .unwrap_or_default()
                 .iter()
                 .enumerate()
-                .map(|(index, approval)| approval_card(approval, index, cx)),
+                .map(|(index, approval)| approval_card(app, approval, index, cx)),
         ),
     };
 
@@ -265,81 +677,29 @@ fn approvals_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
     )
 }
 
-fn approval_card(approval: &Approval, index: usize, cx: &mut Context<Playground>) -> Div {
-    let p = palette();
-    let approve_id = approval.id.clone();
-    let reject_id = approval.id.clone();
-    let arguments = approval_arguments(approval);
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .px(px(12.))
-        .py(px(10.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(p.border_l2)
-        .bg(p.bg_layer_2)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(p.label_primary)
-                                .child(approval_tool_label(approval)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.label_caption)
-                                .child(approval_session_label(approval)),
-                        ),
-                )
-                .child(badge("Pendente", Tone::Busy)),
-        )
-        .when(!arguments.trim().is_empty(), |this| {
-            this.child(
-                div()
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(7.))
-                    .bg(p.markdown_code_block)
-                    .text_xs()
-                    .text_color(p.label_caption)
-                    .child(arguments.clone()),
-            )
-        })
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(button(
-                    "Aprovar",
-                    true,
-                    cx.listener(move |app, _event, _window, cx| {
-                        app.resolve_tool_approval(approve_id.clone(), true, cx)
-                    }),
-                ))
-                .child(button(
-                    "Recusar",
-                    false,
-                    cx.listener(move |app, _event, _window, cx| {
-                        app.resolve_tool_approval(reject_id.clone(), false, cx)
-                    }),
-                ))
-                .child(badge(format!("#{}", index + 1), Tone::Muted)),
-        )
+fn approval_card(
+    app: &Playground,
+    approval: &Approval,
+    index: usize,
+    cx: &mut Context<Playground>,
+) -> Div {
+    let raw_json = serde_json::to_string_pretty(&approval.arguments).unwrap_or_default();
+    let session_hint = format!("{} · #{}", approval_session_label(approval), index + 1);
+    natural_approval_card(
+        app,
+        &approval.id,
+        &approval.tool,
+        Some(session_hint),
+        approval.human_title.as_deref(),
+        approval.human_description.as_deref(),
+        approval.target.as_deref(),
+        approval.risk_level.as_deref(),
+        approval.diff_stats,
+        raw_json,
+        Some(&approval.arguments),
+        false,
+        cx,
+    )
 }
 
 fn questions_panel(app: &Playground, cx: &mut Context<Playground>) -> Div {
@@ -593,17 +953,11 @@ fn question_block(
                                 }
                             },
                         ))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(if is_selected {
-                                    p.label_primary
-                                } else {
-                                    p.label_caption
-                                })
-                                .child(if is_selected { "[x]" } else { "[ ]" }),
-                        )
+                        .child(if multi_select {
+                            crate::ui::widgets::checkbox_box(is_selected)
+                        } else {
+                            crate::ui::widgets::radio_dot(is_selected)
+                        })
                         .child(
                             div()
                                 .text_sm()

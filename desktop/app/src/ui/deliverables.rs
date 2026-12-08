@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Context, Div, div, px};
+use gpui::{Context, Div, StatefulInteractiveElement, div, px};
 
-use crate::app::Playground;
+use crate::app::{Playground, RightbarTab};
 use crate::theme::palette;
 use crate::ui::widgets::{Tone, badge, panel};
 
@@ -88,7 +88,7 @@ fn stale_notice(error: &str) -> Div {
 }
 
 /// Seção Entregáveis: arquivos entregues ao usuário.
-pub fn render(app: &Playground, _cx: &mut Context<Playground>) -> Div {
+pub fn render(app: &Playground, cx: &mut Context<Playground>) -> Div {
     let Some(deliverables) = &app.deliverables else {
         let content = match &app.deliverables_error {
             Some(error) => error_state(&format!(
@@ -130,9 +130,12 @@ pub fn render(app: &Playground, _cx: &mut Context<Playground>) -> Div {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .children(deliverables.iter().map(|deliverable| {
+                .children(deliverables.iter().enumerate().map(|(index, deliverable)| {
                     let p = palette();
+                    let path = deliverable.path.clone();
+                    let can_open = !path.trim().is_empty();
                     div()
+                        .id(("deliverable-item", index))
                         .flex()
                         .flex_col()
                         .gap(px(4.))
@@ -142,12 +145,35 @@ pub fn render(app: &Playground, _cx: &mut Context<Playground>) -> Div {
                         .border_1()
                         .border_color(p.border_l2)
                         .bg(p.bg_layer_2)
+                        .when(can_open, |this| {
+                            this.cursor_pointer()
+                                .hover(|style| style.bg(palette().interactive_bg_hover))
+                                .on_click(cx.listener(move |app, _event, _window, cx| {
+                                    app.rightbar_tab = RightbarTab::Files;
+                                    app.open_workspace_file(path.clone(), cx);
+                                }))
+                        })
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(p.label_primary)
-                                .child(path_label(&deliverable.path)),
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(p.label_primary)
+                                        .child(path_label(&deliverable.path)),
+                                )
+                                .when(can_open, |this| {
+                                    this.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.state_business_primary)
+                                            .child("Abrir →"),
+                                    )
+                                }),
                         )
                         .child(
                             div()

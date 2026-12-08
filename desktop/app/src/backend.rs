@@ -3,25 +3,27 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use novidia_host::{CREDENTIAL_HEADER, HOST_PROTOCOL_VERSION, HostIdentity};
 use novidia_runtime::EndpointFile;
 use serde::Serialize;
 
-use crate::api::discover_origin;
+use crate::api::{BackendInfo, discover_backend_info, discover_origin, is_loopback_http_url};
 use crate::daemon::{INTERNAL_HOST_FLAG, READY_LINE_PREFIX, default_novidia_home};
 use crate::host::Endpoint;
+use crate::projects::ProjectRegistry;
 
 const MAX_STDERR_LINES: usize = 80;
 const HEALTH_TIMEOUT: Duration = Duration::from_millis(1500);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+const UNIFIED_STARTUP_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Origem da conexão com o backend local.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendOwnership {
-    /// Conectado a um host pré-existente (ex.: `novidia serve` ou outra janela).
+    /// Conectado a um host/backend pré-existente (ex.: backend unificado `127.0.0.1:8788`, `novidia serve` ou outra janela).
     Attached,
     /// Host iniciado e supervisionado diretamente por esta janela.
     Managed,
@@ -79,11 +81,12 @@ pub struct BackendConfig {
     pub proxy_base_url: String,
     pub model: Option<String>,
     pub host_bin: Option<PathBuf>,
+    pub auto_start_unified: bool,
 }
 
 impl Default for BackendConfig {
     fn default() -> Self {
-        let workspace = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let workspace = ProjectRegistry::load_default().active_workspace();
         let home = default_novidia_home(&workspace);
         let profile = std::env::var("NOVIDIA_PROFILE")
             .ok()
@@ -95,6 +98,9 @@ impl Default for BackendConfig {
         let host_bin = std::env::var_os("NOVIDIA_HOST_BIN")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
+        let auto_start_disabled = std::env::var("NOVIDIA_AUTO_START_BACKEND")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"));
         Self {
             home,
             profile,
@@ -102,6 +108,7 @@ impl Default for BackendConfig {
             proxy_base_url: discover_origin(),
             model,
             host_bin,
+            auto_start_unified: !auto_start_disabled && find_unified_cli_script().is_some(),
         }
     }
 }
@@ -114,9 +121,11 @@ struct ManagedChild {
     identity: HostIdentity,
 }
 
-/// Supervisor attach-or-spawn do backend do harness.
+/// Supervisor attach-or-spawn do backend do harness (priorizando o backend unificado `127.0.0.1:8788`).
 pub struct BackendManager {
     config: BackendConfig,
+    workspace: RwLock<PathBuf>,
+    unified_origin: RwLock<Option<String>>,
     http: reqwest::blocking::Client,
     managed: Mutex<Option<ManagedChild>>,
     stderr_lines: Arc<Mutex<VecDeque<String>>>,
@@ -127,27 +136,81 @@ impl BackendManager {
         let http = reqwest::blocking::Client::builder()
             .connect_timeout(HEALTH_TIMEOUT)
             .timeout(HEALTH_TIMEOUT)
-            .pool_max_idle_per_host(2)
+            .pool_max_idle_per_host(4)
             .build()
             .expect("falha ao criar cliente HTTP do supervisor");
+        let workspace = RwLock::new(config.workspace.clone());
         Self {
             config,
+            workspace,
+            unified_origin: RwLock::new(None),
             http,
             managed: Mutex::new(None),
             stderr_lines: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_STDERR_LINES))),
         }
     }
 
+    /// Diretório de trabalho (`workdir`) atualmente configurado no backend.
+    pub fn workspace(&self) -> PathBuf {
+        self.workspace
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Origem do backend unificado (`http://127.0.0.1:8788`), quando conectado via `/api/*`.
+    pub fn unified_origin(&self) -> Option<String> {
+        self.unified_origin
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn set_unified_origin(&self, origin: Option<String>) {
+        let mut guard = self
+            .unified_origin
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = origin;
+    }
+
+    /// Atualiza o `workdir` do backend. No modo unificado mantém o backend compartilhado;
+    /// no modo `--internal-host` gerenciado reinicia o host para servir o novo projeto.
+    pub fn switch_workspace(
+        &self,
+        new_workspace: PathBuf,
+    ) -> Result<(Endpoint, BackendOwnership, HostIdentity), String> {
+        {
+            let mut guard = self
+                .workspace
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = new_workspace;
+        }
+        if self.unified_origin().is_some()
+            && let Some(connected) = self.try_attach_unified_backend()
+        {
+            return Ok(connected);
+        }
+        self.restart()
+    }
+
     pub fn from_env() -> Self {
         Self::new(BackendConfig::default())
     }
 
-    /// Garante que há um host saudável disponível, anexando-se a um existente ou
-    /// iniciando um processo filho isolado sob lock exclusivo `host.lock`.
+    /// Garante que há um host saudável disponível:
+    /// 1. `NOVIDIA_HOST_URL` explícito;
+    /// 2. Filho `--internal-host` já gerenciado vivo;
+    /// 3. Backend unificado local (`127.0.0.1:8788` / `backend.json` / `supervisor.json`);
+    /// 4. Host local em `$NOVIDIA_HOME/host.json`;
+    /// 5. Auto-start de `bun src/cli.ts serve` (quando habilitado e disponível);
+    /// 6. Fallback limpo para `--internal-host` gerenciado.
     pub fn ensure_connected(&self) -> Result<(Endpoint, BackendOwnership, HostIdentity), String> {
         if let Ok(url) = std::env::var("NOVIDIA_HOST_URL")
             && !url.trim().is_empty()
         {
+            self.set_unified_origin(None);
             let endpoint = Endpoint {
                 base: url.trim().to_string(),
                 token: std::env::var("NOVIDIA_HOST_TOKEN").ok(),
@@ -160,23 +223,44 @@ impl BackendManager {
 
         // Se já gerenciamos um filho vivo e saudável, reutilizamos imediatamente.
         if let Some((endpoint, identity)) = self.reuse_managed_if_alive() {
+            self.set_unified_origin(None);
             return Ok((endpoint, BackendOwnership::Managed, identity));
+        }
+
+        // Tenta conectar primeiro ao backend local unificado (`/api/*`).
+        if let Some(connected) = self.try_attach_unified_backend() {
+            return Ok(connected);
         }
 
         ensure_private_dir(&self.config.home).map_err(|e| e.to_string())?;
         let lock_file = acquire_host_lock(&self.config.home)?;
 
         // Re-checa após obter o lock exclusivo para evitar corrida entre duas janelas.
+        if let Some(connected) = self.try_attach_unified_backend() {
+            drop(lock_file);
+            return Ok(connected);
+        }
         if let Some((endpoint, identity)) = self.try_attach_endpoint_file() {
+            self.set_unified_origin(None);
             drop(lock_file);
             return Ok((endpoint, BackendOwnership::Attached, identity));
         }
 
-        // Remove endpoint obsoleto antes de subir uma nova instância.
+        if self.config.auto_start_unified
+            && let Some(connected) = self.try_autostart_unified_backend()
+        {
+            drop(lock_file);
+            return Ok(connected);
+        }
+
+        // Remove endpoint obsoleto antes de subir uma nova instância `--internal-host`.
         let endpoint_path = self.config.home.join("host.json");
         let _ = std::fs::remove_file(&endpoint_path);
 
         let result = self.spawn_managed_host();
+        if result.is_ok() {
+            self.set_unified_origin(None);
+        }
         drop(lock_file);
         result
     }
@@ -250,6 +334,105 @@ impl BackendManager {
     pub fn restart(&self) -> Result<(Endpoint, BackendOwnership, HostIdentity), String> {
         self.shutdown();
         self.ensure_connected()
+    }
+
+    fn unified_candidates(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut push_unique = |raw: String| {
+            let trimmed = raw.trim().trim_end_matches('/').to_string();
+            if !trimmed.is_empty() && is_loopback_http_url(&trimmed) && !out.contains(&trimmed) {
+                out.push(trimmed);
+            }
+        };
+        if !self.config.proxy_base_url.trim().is_empty() {
+            push_unique(self.config.proxy_base_url.clone());
+        }
+        if let Some(info) = discover_backend_info() {
+            push_unique(info.url);
+        }
+        push_unique(discover_origin());
+        push_unique("http://127.0.0.1:8788".to_string());
+        out
+    }
+
+    fn try_attach_unified_backend(&self) -> Option<(Endpoint, BackendOwnership, HostIdentity)> {
+        for origin in self.unified_candidates() {
+            if let Some(connected) = self.probe_unified_origin(&origin) {
+                return Some(connected);
+            }
+        }
+        None
+    }
+
+    fn probe_unified_origin(
+        &self,
+        origin: &str,
+    ) -> Option<(Endpoint, BackendOwnership, HostIdentity)> {
+        let info_url = format!("{origin}/api/backend/info");
+        let info_res = self.http.get(&info_url).send().ok()?;
+        if !info_res.status().is_success() {
+            return None;
+        }
+        let info: BackendInfo = info_res.json().ok()?;
+        let endpoint = Endpoint {
+            base: format!("{origin}/api"),
+            token: None,
+            pid: info.pid,
+            instance_id: None,
+        };
+        let identity = self.probe_identity(&endpoint, None).ok()?;
+        self.set_unified_origin(Some(origin.to_string()));
+        Some((
+            Endpoint {
+                instance_id: Some(identity.instance_id.clone()),
+                ..endpoint
+            },
+            BackendOwnership::Attached,
+            identity,
+        ))
+    }
+
+    fn try_autostart_unified_backend(&self) -> Option<(Endpoint, BackendOwnership, HostIdentity)> {
+        let (cli_script, repo_root) = find_unified_cli_script()?;
+        let bun = find_bun_binary()?;
+        let log_path = self.config.home.join("unified-backend.log");
+        let stdout_file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .ok();
+        let stderr_file = stdout_file.as_ref().and_then(|f| f.try_clone().ok());
+
+        let mut command = Command::new(&bun);
+        command
+            .arg(&cli_script)
+            .arg("serve")
+            .current_dir(&repo_root)
+            .env("NOVIDIA_HOME", &self.config.home)
+            .stdin(Stdio::null());
+        if let Some(out) = stdout_file {
+            command.stdout(Stdio::from(out));
+        } else {
+            command.stdout(Stdio::null());
+        }
+        if let Some(err) = stderr_file {
+            command.stderr(Stdio::from(err));
+        } else {
+            command.stderr(Stdio::null());
+        }
+
+        let mut child = command.spawn().ok()?;
+        let deadline = Instant::now() + UNIFIED_STARTUP_TIMEOUT;
+        while Instant::now() < deadline {
+            if let Some(connected) = self.try_attach_unified_backend() {
+                return Some(connected);
+            }
+            if let Ok(Some(_)) = child.try_wait() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        None
     }
 
     fn reuse_managed_if_alive(&self) -> Option<(Endpoint, HostIdentity)> {
@@ -350,6 +533,7 @@ impl BackendManager {
                 .map_err(|e| format!("falha ao localizar executável atual: {e}"))?,
         };
 
+        let workspace = self.workspace();
         let mut command = Command::new(&exe);
         command
             .arg(INTERNAL_HOST_FLAG)
@@ -358,7 +542,7 @@ impl BackendManager {
             .arg("--profile")
             .arg(&self.config.profile)
             .arg("--workspace")
-            .arg(&self.config.workspace)
+            .arg(&workspace)
             .arg("--base-url")
             .arg(&self.config.proxy_base_url)
             .arg("--port")
@@ -451,6 +635,70 @@ impl Drop for BackendManager {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn find_unified_cli_script() -> Option<(PathBuf, PathBuf)> {
+    let mut roots = Vec::new();
+    if let Some(dir) = std::env::var_os("NOVIDIA_BACKEND_DIR").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(dir));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd.clone());
+        if let Some(parent) = cwd.parent() {
+            roots.push(parent.to_path_buf());
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cursor = exe.parent();
+        for _ in 0..5 {
+            if let Some(dir) = cursor {
+                roots.push(dir.to_path_buf());
+                cursor = dir.parent();
+            }
+        }
+    }
+    if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(xdg_data).join("novidia").join("backend"));
+    } else if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        roots.push(
+            PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("novidia")
+                .join("backend"),
+        );
+    }
+    for root in roots {
+        let cli = root.join("src").join("cli.ts");
+        if cli.is_file() && root.join("package.json").is_file() {
+            return Some((cli, root));
+        }
+    }
+    None
+}
+
+fn find_bun_binary() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("BUN_BIN").filter(|v| !v.is_empty()) {
+        let candidate = PathBuf::from(path);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        let home_bun = PathBuf::from(home).join(".bun").join("bin").join("bun");
+        if home_bun.is_file() {
+            return Some(home_bun);
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("bun");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 fn spawn_stderr_drain(
@@ -648,9 +896,10 @@ mod tests {
             home: dir.clone(),
             profile: "default".to_string(),
             workspace: dir.clone(),
-            proxy_base_url: "http://127.0.0.1:8788".to_string(),
+            proxy_base_url: "http://127.0.0.1:1".to_string(),
             model: None,
             host_bin: None,
+            auto_start_unified: false,
         });
 
         let (connected, ownership, identity) = manager
@@ -697,9 +946,10 @@ mod tests {
             home: dir.clone(),
             profile: "default".to_string(),
             workspace: dir.clone(),
-            proxy_base_url: "http://127.0.0.1:8788".to_string(),
+            proxy_base_url: "http://127.0.0.1:1".to_string(),
             model: None,
             host_bin: None,
+            auto_start_unified: false,
         });
         assert!(manager.try_attach_endpoint_file().is_none());
         let _ = std::fs::remove_dir_all(&dir);

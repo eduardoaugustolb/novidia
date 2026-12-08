@@ -1,10 +1,11 @@
 use std::cell::RefCell;
 
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, StatefulInteractiveElement, div, px};
+use gpui::{AnimationExt, Div, SharedString, Stateful, StatefulInteractiveElement, div, px};
 
 use crate::app::Playground;
 use crate::theme::{ThemeMode, mode, palette, radius, set_mode, solid};
+use crate::ui::layout::{PAGE_PAD_X, PAGE_PAD_Y, SECTION_GAP};
 
 /// Paleta ativa (respeita a troca de tema em runtime).
 fn pal() -> &'static crate::theme::Palette {
@@ -33,7 +34,7 @@ impl SettingsSection {
         match self {
             SettingsSection::General => "Geral",
             SettingsSection::Models => "Modelos",
-            SettingsSection::Proxy => "Proxy",
+            SettingsSection::Proxy => "Backend",
             SettingsSection::Shortcuts => "Atalhos",
         }
     }
@@ -71,7 +72,20 @@ fn set_active_section(section: SettingsSection) {
 pub fn settings(app: &Playground, cx: &mut Context<Playground>) -> impl IntoElement {
     let section = active_section();
     let cols = crate::ui::shell::columns(app);
-    let compact = cols.center < 640.0;
+    let compact = cols.center < 740.0;
+
+    let section_body = match section {
+        SettingsSection::General => general_section(app, cx),
+        SettingsSection::Models => models_section(app, cx),
+        SettingsSection::Proxy => proxy_section(app, cx),
+        SettingsSection::Shortcuts => shortcuts_section(cx),
+    }
+    .with_animation(
+        ("settings-section-enter", section as usize),
+        gpui::Animation::new(crate::ui::motion::DURATION_FAST)
+            .with_easing(crate::ui::motion::ease_out_emil),
+        |el, delta| el.opacity(delta),
+    );
 
     let content = div()
         .id("settings-content")
@@ -79,13 +93,9 @@ pub fn settings(app: &Playground, cx: &mut Context<Playground>) -> impl IntoElem
         .min_w_0()
         .min_h_0()
         .overflow_y_scroll()
-        .p(px(if compact { 16. } else { 24. }))
-        .child(div().w_full().max_w(px(760.)).child(match section {
-            SettingsSection::General => general_section(app, cx),
-            SettingsSection::Models => models_section(app, cx),
-            SettingsSection::Proxy => proxy_section(app, cx),
-            SettingsSection::Shortcuts => shortcuts_section(cx),
-        }));
+        .px(px(if compact { 16. } else { PAGE_PAD_X }))
+        .py(px(if compact { 16. } else { PAGE_PAD_Y }))
+        .child(div().w_full().max_w(px(820.)).mx_auto().child(section_body));
 
     let body = if compact {
         let mut strip = div()
@@ -394,10 +404,12 @@ fn status_row(label: &str, ok: bool) -> Div {
         )
 }
 
-/// Mini swatch visual de tema (fundo + ponto de destaque azul).
+/// Mini swatch visual de tema (fundo + ponto de destaque centralizado).
+/// 14px com borda de 1px = 12px internos; ponto de 6px garante 3px exatos de cada lado.
 fn theme_swatch(bg_hex: u32, accent_hex: u32) -> Div {
     div()
         .flex()
+        .flex_none()
         .items_center()
         .justify_center()
         .size(px(14.))
@@ -405,7 +417,7 @@ fn theme_swatch(bg_hex: u32, accent_hex: u32) -> Div {
         .bg(solid(bg_hex))
         .border_1()
         .border_color(pal().border_l3)
-        .child(div().size(px(5.)).rounded_full().bg(solid(accent_hex)))
+        .child(div().size(px(6.)).rounded_full().bg(solid(accent_hex)))
 }
 
 /// Seção General: todos os controles interativos e persistidos em `layout.json`.
@@ -576,6 +588,19 @@ fn general_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
                     .into_any_element(),
                 ),
             ),
+            preference_row(
+                "Assistente inicial",
+                "Reabre a configuração guiada de tema, projeto e modelo padrão.",
+                Some(
+                    small_button(
+                        "Reabrir onboarding",
+                        cx.listener(|app, _event, _window, cx| {
+                            app.open_onboarding(cx);
+                        }),
+                    )
+                    .into_any_element(),
+                ),
+            ),
         ]))
 }
 
@@ -677,6 +702,7 @@ fn model_choice_row(
 
 /// Seção Proxy: endpoint em uso, status de conexão e ações públicas do app.
 fn proxy_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
+    let openai_endpoint = format!("{}/v1", app.origin.trim_end_matches('/'));
     let sync = small_button(
         "Sincronizar chaves",
         cx.listener(|app, _event, _window, cx| app.sync_keys(cx)),
@@ -695,8 +721,8 @@ fn proxy_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(16.))
-        .child(section_title("Proxy"))
+        .gap(px(SECTION_GAP))
+        .child(section_title("Backend"))
         .child(preference_card(vec![
             preference_row(
                 "Endpoint",
@@ -704,11 +730,16 @@ fn proxy_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
                 Some(select_pill(&app.origin).into_any_element()),
             ),
             preference_row(
+                "API OpenAI (/v1)",
+                "Base usada para listar modelos (/v1/models) e chat (/v1/chat/completions).",
+                Some(select_pill(&openai_endpoint).into_any_element()),
+            ),
+            preference_row(
                 "Conexão",
                 if app.online {
-                    "O proxy responde às consultas de estado."
+                    "O proxy responde às consultas de estado e modelos."
                 } else {
-                    "O proxy não respondeu à última consulta."
+                    "O proxy não respondeu. Inicie com `bun run playground serve`."
                 },
                 Some(
                     status_row(if app.online { "Online" } else { "Offline" }, app.online)

@@ -7,6 +7,7 @@ use gpui::{
     px,
 };
 
+use crate::api::models::TurnDiff;
 use crate::app::Playground;
 use crate::host::{WorkspaceEntry, WorkspaceFile};
 use crate::theme::{palette, radius};
@@ -52,20 +53,109 @@ pub fn filter_entries<'a>(entries: &'a [WorkspaceEntry], query: &str) -> Vec<&'a
         .collect()
 }
 
-/// Renderiza a aba `Arquivos` do dock direito (prévia aberta ou árvore do workspace).
+/// Renderiza a aba `Arquivos` do dock direito (prévia aberta, revisão de diffs ou árvore do workspace).
 pub fn render(app: &Playground, window: &Window, cx: &mut Context<Playground>) -> Div {
     if let Some(preview) = &app.workspace_preview {
         return render_preview(preview, cx);
     }
 
     let p = palette();
+    let session_diffs: Option<&Vec<TurnDiff>> = app
+        .active_session
+        .as_ref()
+        .and_then(|sid| app.turn_diffs.get(sid))
+        .filter(|list| !list.is_empty());
+
+    let total_changed_files: usize = session_diffs
+        .map(|turns| turns.iter().map(|t| t.files.len()).sum())
+        .unwrap_or(0);
+
     let mut root = div()
         .flex()
         .flex_col()
         .gap(px(10.))
         .size_full()
-        .min_h_0()
-        .child(toolbar(app, window, cx));
+        .min_h_0();
+
+    if total_changed_files > 0 {
+        let showing_diffs = app.show_diffs_in_files;
+        root = root.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .p(px(3.))
+                .rounded(px(radius::SM))
+                .bg(p.bg_layer_1)
+                .border_1()
+                .border_color(p.border_l1)
+                .child(
+                    div()
+                        .id("files-mode-tree")
+                        .cursor_pointer()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(26.))
+                        .rounded(px(6.))
+                        .bg(if !showing_diffs {
+                            p.bg_layer_2
+                        } else {
+                            gpui::Rgba { a: 0., ..p.bg_layer_1 }
+                        })
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if !showing_diffs {
+                            p.label_primary
+                        } else {
+                            p.label_tertiary
+                        })
+                        .on_click(cx.listener(|app, _event, _window, cx| {
+                            app.show_diffs_in_files = false;
+                            cx.notify();
+                        }))
+                        .child("Arquivos"),
+                )
+                .child(
+                    div()
+                        .id("files-mode-diffs")
+                        .cursor_pointer()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(5.))
+                        .h(px(26.))
+                        .rounded(px(6.))
+                        .bg(if showing_diffs {
+                            p.bg_layer_2
+                        } else {
+                            gpui::Rgba { a: 0., ..p.bg_layer_1 }
+                        })
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if showing_diffs {
+                            p.label_primary
+                        } else {
+                            p.label_tertiary
+                        })
+                        .on_click(cx.listener(|app, _event, _window, cx| {
+                            app.show_diffs_in_files = true;
+                            cx.notify();
+                        }))
+                        .child(format!("Alterações ({total_changed_files})")),
+                ),
+        );
+    }
+
+    if app.show_diffs_in_files
+        && let Some(diffs) = session_diffs
+    {
+        return root.child(render_diffs(diffs, cx));
+    }
+
+    root = root.child(toolbar(app, window, cx));
 
     if let Some(err) = &app.workspace_preview_error {
         root = root.child(
@@ -555,6 +645,178 @@ fn render_preview(file: &WorkspaceFile, cx: &mut Context<Playground>) -> Div {
         .min_h_0()
         .child(header)
         .child(lines)
+}
+
+fn render_diffs(turns: &[TurnDiff], cx: &mut Context<Playground>) -> Div {
+    let p = palette();
+    let total_added: usize = turns.iter().map(|t| t.total_added).sum();
+    let total_removed: usize = turns.iter().map(|t| t.total_removed).sum();
+    let total_files: usize = turns.iter().map(|t| t.files.len()).sum();
+
+    let mut container = div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(radius::SM))
+                .bg(p.card_fill)
+                .border_1()
+                .border_color(p.border_l2)
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.label_primary)
+                        .child(format!("{total_files} arquivo(s) alterado(s)")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .font_family("monospace")
+                        .text_xs()
+                        .child(div().text_color(p.diff_add_fg).child(format!("+{total_added}")))
+                        .child(div().text_color(p.diff_del_fg).child(format!("-{total_removed}"))),
+                ),
+        );
+
+    for (t_idx, turn) in turns.iter().enumerate() {
+        for (f_idx, file) in turn.files.iter().enumerate() {
+            let open_path = file.path.clone();
+            let op_label = match file.operation.as_str() {
+                "create" | "write" => "Novo",
+                "delete" | "remove" => "Removido",
+                _ => "Editado",
+            };
+            let patch_lines: Vec<Div> = file
+                .patch
+                .lines()
+                .take(240)
+                .map(|line| {
+                    let (bg, fg) = if line.starts_with('+') && !line.starts_with("+++") {
+                        (Some(p.diff_add_bg), p.diff_add_fg)
+                    } else if line.starts_with('-') && !line.starts_with("---") {
+                        (Some(p.diff_del_bg), p.diff_del_fg)
+                    } else if line.starts_with("@@") {
+                        (None, p.state_business_primary)
+                    } else {
+                        (None, p.label_secondary)
+                    };
+                    let mut row = div()
+                        .w_full()
+                        .px(px(8.))
+                        .py(px(1.))
+                        .font_family("monospace")
+                        .text_size(px(11.5))
+                        .line_height(px(16.))
+                        .text_color(fg)
+                        .child(if line.is_empty() {
+                            " ".to_string()
+                        } else {
+                            line.to_string()
+                        });
+                    if let Some(bg) = bg {
+                        row = row.bg(bg);
+                    }
+                    row
+                })
+                .collect();
+
+            container = container.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(radius::MD))
+                    .bg(p.card_fill)
+                    .border_1()
+                    .border_color(p.border_l2)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .px(px(10.))
+                            .py(px(8.))
+                            .bg(p.bg_layer_2)
+                            .border_b_1()
+                            .border_color(p.border_l1)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(badge(op_label, Tone::Api))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_family("monospace")
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.label_primary)
+                                            .child(file.path.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .flex_none()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .font_family("monospace")
+                                            .text_xs()
+                                            .child(
+                                                div()
+                                                    .text_color(p.diff_add_fg)
+                                                    .child(format!("+{}", file.added)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_color(p.diff_del_fg)
+                                                    .child(format!("-{}", file.removed)),
+                                            ),
+                                    )
+                                    .child(button_small(
+                                        "Abrir",
+                                        false,
+                                        cx.listener(move |app, _event, _window, cx| {
+                                            app.open_workspace_file(open_path.clone(), cx);
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .when(!patch_lines.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .id(SharedString::from(format!("diff-scroll-{t_idx}-{f_idx}")))
+                                .max_h(px(280.))
+                                .overflow_y_scroll()
+                                .overflow_x_scroll()
+                                .py(px(6.))
+                                .bg(p.markdown_code_block)
+                                .children(patch_lines),
+                        )
+                    }),
+            );
+        }
+    }
+
+    container
 }
 
 fn notice_box(title: &str, body: &str) -> Div {

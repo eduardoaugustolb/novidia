@@ -1,27 +1,32 @@
-//! Barra lateral do frame, no visual do harness: fundo dedicado, marca com
-//! badge de versão copiável, botão de nova sessão, rows de painéis globais,
-//! navegador de sessões com fixação/arquivamento e rodapé com atalhos e
-//! configurações.
+//! Barra lateral do frame no padrão Obsidian Monochrome: top bar de 44px com
+//! gravura da marca, navegação voltar/avançar e ações rápidas; botão full-width
+//! de nova conversa; navegação principal (Automação, Plugins, Backend); pastas
+//! colapsáveis de Projetos isoladas por `workdir`; e Configurações fixada no rodapé.
+
+use std::collections::HashSet;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, ClipboardItem, Context, Div, ElementId, FontWeight, Rgba,
-    SharedString, Stateful, StatefulInteractiveElement, Window, div, px,
+    Animation, AnimationExt, Context, Div, ElementId, FontWeight, ObjectFit, Rgba, SharedString,
+    Stateful, StatefulInteractiveElement, Window, div, img, px,
 };
 
-use crate::app::{Playground, Section};
+use crate::app::{Playground, RightbarTab, Section};
 use crate::backend::BackendState;
 use crate::host::HostSession;
-use crate::theme::{alpha_of, palette, radius, type_size};
+use crate::projects::normalize_workspace_path;
+use crate::theme::{ThemeMode, engraving_image_source, mode, palette, radius, solid};
 use crate::ui::icons::{self, IconKind};
-use crate::ui::motion::{DURATION_CURSOR, ease_out_apple, shadow_cream_glow};
+use crate::ui::layout::{HEADER_H, RightbarMode};
+use crate::ui::motion::{DURATION_CURSOR, ease_out_apple};
 
-/// Altura das rows de painel.
-const ROW_HEIGHT: f32 = 36.;
-/// Altura do botão "Nova sessão".
-const NEW_SESSION_HEIGHT: f32 = 40.;
+/// Altura das rows de navegação.
+const ROW_HEIGHT: f32 = 34.;
+/// Altura do botão full-width "+ Nova conversa".
+const NEW_SESSION_HEIGHT: f32 = 36.;
 /// Altura do trigger de configurações no rodapé.
-const FOOTER_HEIGHT: f32 = 40.;
+const FOOTER_HEIGHT: f32 = 36.;
 /// Tamanho dos controles quadrados no trilho recolhido.
 const RAIL_CONTROL_SIZE: f32 = 36.;
 
@@ -30,7 +35,7 @@ fn section_icon_kind(section: Section) -> IconKind {
     match section {
         Section::Conversation => IconKind::Chat,
         Section::Proxy => IconKind::Layers,
-        Section::Automation => IconKind::Gear,
+        Section::Automation => IconKind::Bolt,
         Section::Plugins => IconKind::Puzzle,
         Section::Settings => IconKind::Gear,
     }
@@ -77,12 +82,85 @@ fn format_updated_hint(raw: &str) -> Option<String> {
     None
 }
 
+/// Converte um timestamp ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`) em idade relativa curta (`2m`, `3h`, `6d`).
+pub fn format_relative_age(raw: &str) -> String {
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    format_relative_age_at(raw, now_secs)
+}
+
+/// Versão determinística de [`format_relative_age`] para cálculo relativo a `now_secs`.
+pub fn format_relative_age_at(raw: &str, now_secs: i64) -> String {
+    let Some(ts) = parse_iso_utc_seconds(raw) else {
+        return String::new();
+    };
+    let diff = (now_secs - ts).max(0);
+    if diff < 60 {
+        "agora".to_string()
+    } else if diff < 3_600 {
+        format!("{}m", diff / 60)
+    } else if diff < 86_400 {
+        format!("{}h", diff / 3_600)
+    } else if diff < 86_400 * 30 {
+        format!("{}d", diff / 86_400)
+    } else if diff < 86_400 * 365 {
+        format!("{}mo", diff / (86_400 * 30))
+    } else {
+        format!("{}a", diff / (86_400 * 365))
+    }
+}
+
+fn parse_iso_utc_seconds(raw: &str) -> Option<i64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(epoch) = trimmed.parse::<i64>() {
+        return Some(if epoch > 10_000_000_000 {
+            epoch / 1000
+        } else {
+            epoch
+        });
+    }
+    let (date_part, rest) = trimmed.split_once('T')?;
+    let mut d_it = date_part.split('-');
+    let year: i64 = d_it.next()?.parse().ok()?;
+    let month: i64 = d_it.next()?.parse().ok()?;
+    let day: i64 = d_it.next()?.parse().ok()?;
+    let time_clean = rest
+        .trim_end_matches('Z')
+        .split(['.', '+', '-'])
+        .next()
+        .unwrap_or("");
+    let mut t_it = time_clean.split(':');
+    let hour: i64 = t_it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let min: i64 = t_it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let sec: i64 = t_it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let days = days_from_civil(year, month, day)?;
+    Some(days * 86_400 + hour * 3_600 + min * 60 + sec)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = month;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
 /// Anel de foco discreto para os itens acionáveis da sidebar.
 fn focused(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
     style.border_color(palette().border_selected)
 }
 
-/// Barra lateral completa.
+/// Barra lateral completa (`248px` padrão).
 pub fn sidebar(app: &Playground, window: &Window, cx: &mut Context<Playground>) -> Div {
     let p = palette();
     div()
@@ -92,12 +170,19 @@ pub fn sidebar(app: &Playground, window: &Window, cx: &mut Context<Playground>) 
         .bg(p.specific_sidebar_fill)
         .border_r_1()
         .border_color(p.border_l1)
-        .px(px(8.))
-        .py(px(6.))
-        .child(brand_row(app, cx))
-        .child(new_session_button(cx))
+        .child(top_bar(app, cx))
         .child(
-            // Área rolável: navegação de painéis + navegador de sessões.
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .px(px(10.))
+                .pt(px(8.))
+                .pb(px(6.))
+                .child(new_session_button(cx))
+                .child(section_nav(app, cx)),
+        )
+        .child(
             div()
                 .id("sidebar-scroll")
                 .flex_1()
@@ -105,21 +190,217 @@ pub fn sidebar(app: &Playground, window: &Window, cx: &mut Context<Playground>) 
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(px(12.))
-                .pt(px(8.))
-                .child(section_nav(app, cx))
-                .child(session_browser(app, window, cx)),
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(6.))
+                .child(projects_browser(app, window, cx)),
         )
         .child(footer(app, cx))
+}
+
+/// Barra superior da sidebar (`44px`): gravura da marca, recolher, voltar/avançar,
+/// busca à esquerda; alternar painel, terminal e atalhos à direita.
+fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
+    let p = palette();
+    let is_drawer = app.layout.is_narrow();
+    let can_back = app.can_go_back();
+    let can_fwd = app.can_go_forward();
+
+    let left = div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .child(
+            div()
+                .id("sidebar-brand")
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded(px(radius::SM))
+                .hover(|style| style.bg(palette().interactive_bg_hover))
+                .on_click(cx.listener(|app, _event, _window, cx| {
+                    app.section = Section::Conversation;
+                    app.active_session = None;
+                    app.messages.clear();
+                    app.live_text.clear();
+                    app.tool_events.clear();
+                    app.layout.narrow_expanded = false;
+                    cx.notify();
+                }))
+                .child(
+                    img(engraving_image_source())
+                        .size(px(20.))
+                        .object_fit(ObjectFit::Contain),
+                ),
+        )
+        .child(top_icon_button(
+            "sidebar-collapse-btn",
+            true,
+            cx.listener(|app, _event, _window, cx| {
+                app.layout.toggle_sidebar();
+                cx.notify();
+            }),
+            icons::icon(
+                if is_drawer {
+                    IconKind::Close
+                } else {
+                    IconKind::SidebarToggle
+                },
+                14.,
+                p.label_secondary,
+            ),
+        ))
+        .child(top_glyph_button(
+            "sidebar-nav-back",
+            "‹",
+            can_back,
+            cx.listener(|app, _event, _window, cx| {
+                app.go_back(cx);
+            }),
+        ))
+        .child(top_glyph_button(
+            "sidebar-nav-forward",
+            "›",
+            can_fwd,
+            cx.listener(|app, _event, _window, cx| {
+                app.go_forward(cx);
+            }),
+        ))
+        .child(top_icon_button(
+            "sidebar-top-search",
+            true,
+            cx.listener(|app, _event, window, cx| {
+                app.sidebar_search_focus.focus(window);
+                cx.notify();
+            }),
+            icons::icon(IconKind::Search, 13.5, p.label_secondary),
+        ));
+
+    let right = div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .child(top_icon_button(
+            "sidebar-top-rightbar",
+            true,
+            cx.listener(|app, _event, _window, cx| {
+                if app.layout.rightbar_shown {
+                    app.layout.close_rightbar();
+                } else {
+                    app.layout.open_rightbar(RightbarMode::Normal);
+                }
+                cx.notify();
+            }),
+            icons::icon(
+                IconKind::Layers,
+                13.5,
+                if app.layout.rightbar_shown {
+                    p.label_primary
+                } else {
+                    p.label_secondary
+                },
+            ),
+        ))
+        .child(top_icon_button(
+            "sidebar-top-terminal",
+            true,
+            cx.listener(|app, _event, window, cx| {
+                app.rightbar_tab = RightbarTab::Terminal;
+                app.layout.open_rightbar(RightbarMode::Normal);
+                if app.terminal.is_none() {
+                    app.start_terminal(cx);
+                }
+                app.terminal_focus.focus(window);
+                cx.notify();
+            }),
+            icons::icon(
+                IconKind::Terminal,
+                13.5,
+                if app.layout.rightbar_shown && app.rightbar_tab == RightbarTab::Terminal {
+                    p.label_primary
+                } else {
+                    p.label_secondary
+                },
+            ),
+        ))
+        .child(top_glyph_button(
+            "sidebar-top-more",
+            "···",
+            true,
+            cx.listener(|app, _event, window, cx| {
+                app.toggle_shortcuts_dialog(window, cx);
+            }),
+        ));
+
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(HEADER_H))
+        .flex_none()
+        .px(px(10.))
+        .border_b_1()
+        .border_color(p.border_l1)
+        .child(left)
+        .child(right)
+}
+
+fn top_icon_button(
+    id: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    child: impl IntoElement,
+) -> Stateful<Div> {
+    let mut btn = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(26.))
+        .rounded(px(radius::SM))
+        .child(child);
+    if enabled {
+        btn = btn
+            .cursor_pointer()
+            .hover(|style| style.bg(palette().interactive_bg_hover))
+            .active(|style| style.bg(palette().interactive_bg_active))
+            .on_click(on_click);
+    } else {
+        btn = btn.opacity(0.35);
+    }
+    btn
+}
+
+fn top_glyph_button(
+    id: &'static str,
+    glyph: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Stateful<Div> {
+    let p = palette();
+    top_icon_button(
+        id,
+        enabled,
+        on_click,
+        div()
+            .text_size(px(14.))
+            .line_height(px(14.))
+            .text_color(if enabled {
+                p.label_secondary
+            } else {
+                p.label_caption
+            })
+            .child(glyph),
+    )
 }
 
 /// Trilho compacto de ícones (56px) quando a sidebar está recolhida em telas médias/largas.
 pub fn sidebar_rail(app: &Playground, cx: &mut Context<Playground>) -> Div {
     let p = palette();
-    let main_sections: Vec<_> = Section::ALL
-        .iter()
-        .copied()
-        .filter(|section| *section != Section::Settings)
+    let main_sections: Vec<_> = [Section::Automation, Section::Plugins, Section::Proxy]
+        .into_iter()
         .map(|section| rail_section_button(app, section, cx))
         .collect();
 
@@ -132,7 +413,7 @@ pub fn sidebar_rail(app: &Playground, cx: &mut Context<Playground>) -> Div {
         .size_full()
         .bg(p.specific_sidebar_fill)
         .border_r_1()
-        .border_color(p.border_l2)
+        .border_color(p.border_l1)
         .py(px(10.))
         .px(px(8.))
         .gap(px(8.))
@@ -145,16 +426,17 @@ pub fn sidebar_rail(app: &Playground, cx: &mut Context<Playground>) -> Div {
                 .justify_center()
                 .size(px(RAIL_CONTROL_SIZE))
                 .rounded(px(radius::MD))
-                .text_size(px(16.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(p.label_primary)
                 .hover(|style| style.bg(palette().interactive_bg_hover))
                 .active(|style| style.bg(palette().interactive_bg_active))
                 .on_click(cx.listener(|app, _event, _window, cx| {
                     app.layout.toggle_sidebar();
                     cx.notify();
                 }))
-                .child("N"),
+                .child(
+                    img(engraving_image_source())
+                        .size(px(20.))
+                        .object_fit(ObjectFit::Contain),
+                ),
         )
         .child(
             div()
@@ -165,17 +447,18 @@ pub fn sidebar_rail(app: &Playground, cx: &mut Context<Playground>) -> Div {
                 .justify_center()
                 .size(px(RAIL_CONTROL_SIZE))
                 .rounded(px(radius::MD))
-                .bg(p.brand_primary)
-                .shadow(shadow_cream_glow())
-                .hover(|style| style.bg(palette().brand_primary_hover))
+                .bg(p.bg_layer_2)
+                .border_1()
+                .border_color(p.border_l2)
+                .hover(|style| style.bg(palette().bg_layer_3))
                 .active(|style| style.opacity(0.88))
                 .on_click(cx.listener(|app, _event, window, cx| {
                     app.create_session(cx);
                     app.focus.focus(window);
                 }))
-                .child(icons::icon(IconKind::Plus, 15., p.label_on_color)),
+                .child(icons::icon(IconKind::Plus, 15., p.label_primary)),
         )
-        .child(div().w(px(24.)).h(px(1.)).bg(p.border_l2).my(px(2.)))
+        .child(div().w(px(24.)).h(px(1.)).bg(p.border_l1).my(px(2.)))
         .child(
             div()
                 .flex_1()
@@ -210,38 +493,6 @@ pub fn sidebar_rail(app: &Playground, cx: &mut Context<Playground>) -> Div {
         )
         .child(
             div()
-                .id("rail-shortcuts")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(RAIL_CONTROL_SIZE))
-                .rounded(px(radius::MD))
-                .bg(if app.shortcuts_open {
-                    p.sidebar_nav_item_active
-                } else {
-                    Rgba {
-                        a: 0.,
-                        ..p.specific_sidebar_fill
-                    }
-                })
-                .hover(|style| style.bg(palette().interactive_bg_hover))
-                .active(|style| style.bg(palette().interactive_bg_active))
-                .on_click(cx.listener(|app, _event, window, cx| {
-                    app.toggle_shortcuts_dialog(window, cx);
-                }))
-                .child(icons::icon(
-                    IconKind::Bolt,
-                    15.,
-                    if app.shortcuts_open {
-                        p.brand_primary
-                    } else {
-                        p.label_tertiary
-                    },
-                )),
-        )
-        .child(
-            div()
                 .id("rail-settings")
                 .cursor_pointer()
                 .flex()
@@ -260,14 +511,13 @@ pub fn sidebar_rail(app: &Playground, cx: &mut Context<Playground>) -> Div {
                 .hover(|style| style.bg(palette().interactive_bg_hover))
                 .active(|style| style.bg(palette().interactive_bg_active))
                 .on_click(cx.listener(|app, _event, _window, cx| {
-                    app.section = Section::Settings;
-                    cx.notify();
+                    app.navigate_section(Section::Settings, cx);
                 }))
                 .child(icons::icon(
                     section_icon_kind(Section::Settings),
                     15.,
                     if settings_active {
-                        p.brand_primary
+                        p.label_primary
                     } else {
                         p.label_tertiary
                     },
@@ -310,137 +560,33 @@ fn rail_section_button(
         })
         .active(|style| style.bg(palette().interactive_bg_active))
         .on_click(cx.listener(move |app, _event, _window, cx| {
-            app.section = section;
-            cx.notify();
+            app.navigate_section(section, cx);
         }))
         .child(icons::icon(
             section_icon_kind(section),
             15.,
             if active {
-                p.brand_primary
+                p.label_primary
             } else {
                 p.label_tertiary
             },
         ))
 }
 
-/// Linha da marca (~60px): monograma + NOVIDIA + badge de versão copiável + botão recolher.
-fn brand_row(app: &Playground, cx: &mut Context<Playground>) -> Div {
-    let p = palette();
-    let is_drawer = app.layout.is_narrow();
-    let version = format!("v{}", env!("CARGO_PKG_VERSION"));
-    let version_copy = version.clone();
-
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .h(px(60.))
-        .flex_none()
-        .pl(px(6.))
-        .pr(px(4.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .min_w_0()
-                .child(
-                    div()
-                        .id("sidebar-brand")
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(6.))
-                        .py(px(4.))
-                        .rounded(px(radius::SM))
-                        .tab_index(0)
-                        .focus(focused)
-                        .hover(|style| style.bg(palette().interactive_bg_hover))
-                        .active(|style| style.bg(palette().interactive_bg_active))
-                        .on_click(cx.listener(|app, _event, _window, cx| {
-                            app.section = Section::Conversation;
-                            app.layout.narrow_expanded = false;
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(24.))
-                                .rounded(px(6.))
-                                .bg(p.brand_primary)
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.label_on_color)
-                                .child("N"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(type_size::BRAND))
-                                .line_height(px(24.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.label_primary)
-                                .child("NOVIDIA"),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("sidebar-version-badge")
-                        .cursor_pointer()
-                        .px(px(8.))
-                        .py(px(2.))
-                        .rounded_full()
-                        .bg(p.bg_layer_1)
-                        .border_1()
-                        .border_color(p.border_l2)
-                        .text_size(px(11.))
-                        .font_family("monospace")
-                        .text_color(p.label_tertiary)
-                        .hover(|style| {
-                            style
-                                .bg(palette().interactive_bg_hover)
-                                .text_color(palette().label_primary)
-                        })
-                        .on_click(cx.listener(move |app, _event, _window, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(version_copy.clone()));
-                            app.notify_toast("Versão copiada.", cx);
-                        }))
-                        .child(version),
-                ),
-        )
-        .child(
-            div()
-                .id("sidebar-collapse-btn")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(28.))
-                .rounded(px(radius::SM))
-                .hover(|style| style.bg(palette().interactive_bg_hover))
-                .active(|style| style.bg(palette().interactive_bg_active))
-                .on_click(cx.listener(|app, _event, _window, cx| {
-                    app.layout.toggle_sidebar();
-                    cx.notify();
-                }))
-                .child(icons::icon(
-                    if is_drawer {
-                        IconKind::Close
-                    } else {
-                        IconKind::SidebarToggle
-                    },
-                    15.,
-                    p.label_tertiary,
-                )),
-        )
-}
-
-/// Botão "Nova sessão": 40px, raio 12, fundo sólido warm cream com brilho suave.
+/// Botão "+ Nova conversa": largura total, `#1C1C20` com borda hairline no dark.
 fn new_session_button(cx: &mut Context<Playground>) -> Stateful<Div> {
     let p = palette();
+    let bg = if mode() == ThemeMode::Dark {
+        solid(0x1C1C20)
+    } else {
+        p.bg_layer_1
+    };
+    let hover_bg = if mode() == ThemeMode::Dark {
+        solid(0x232329)
+    } else {
+        p.bg_layer_2
+    };
+
     div()
         .id("sidebar-new-session")
         .group("new-session")
@@ -450,15 +596,16 @@ fn new_session_button(cx: &mut Context<Playground>) -> Stateful<Div> {
         .flex_none()
         .w_full()
         .h(px(NEW_SESSION_HEIGHT))
-        .px(px(14.))
-        .rounded(px(radius::MD))
-        .bg(p.brand_primary)
-        .shadow(shadow_cream_glow())
+        .px(px(12.))
+        .rounded(px(10.))
+        .bg(bg)
+        .border_1()
+        .border_color(p.border_l2)
         .cursor_pointer()
         .tab_index(0)
         .focus(focused)
-        .hover(|style| style.bg(palette().brand_primary_hover))
-        .active(|style| style.opacity(0.88))
+        .hover(move |style| style.bg(hover_bg).border_color(palette().border_l3))
+        .active(|style| style.bg(palette().interactive_bg_active))
         .on_click(cx.listener(|app, _event, window, cx| {
             app.create_session(cx);
             app.focus.focus(window);
@@ -473,68 +620,48 @@ fn new_session_button(cx: &mut Context<Playground>) -> Stateful<Div> {
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .child(icons::icon(IconKind::Plus, 15., p.label_on_color))
+                .gap(px(9.))
+                .child(icons::icon(IconKind::Plus, 14., p.label_primary))
                 .child(
                     div()
-                        .text_size(px(type_size::BODY))
-                        .line_height(px(22.))
+                        .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.label_on_color)
-                        .child("Nova sessão"),
+                        .text_color(p.label_primary)
+                        .child("Nova conversa"),
                 ),
         )
         .child(
             div()
-                .px(px(6.))
-                .py(px(1.))
-                .rounded(px(5.))
-                .bg(alpha_of(p.label_on_color, 0.12))
-                .text_size(px(11.))
-                .line_height(px(16.))
-                .text_color(alpha_of(p.label_on_color, 0.72))
+                .font_family("monospace")
+                .text_size(px(10.5))
+                .text_color(p.label_caption)
                 .opacity(0.)
                 .group_hover("new-session", |style| style.opacity(1.))
                 .child("Ctrl N"),
         )
 }
 
-/// Cabeçalho de um grupo da navegação.
-fn nav_label(text: &str) -> Div {
-    div()
-        .px(px(8.))
-        .pt(px(4.))
-        .pb(px(2.))
-        .text_size(px(type_size::CAPTION))
-        .line_height(px(18.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette().label_caption)
-        .child(text.to_string())
-}
-
-/// Navegação dos painéis globais logo abaixo de Nova sessão.
+/// Navegação principal logo abaixo de Nova conversa: Automação, Plugins, Backend.
 fn section_nav(app: &Playground, cx: &mut Context<Playground>) -> Div {
-    let items = Section::ALL
-        .iter()
-        .copied()
-        .filter(|section| *section != Section::Settings)
+    let items = [Section::Automation, Section::Plugins, Section::Proxy]
+        .into_iter()
         .map(|section| section_item(app, section, cx));
 
     div().flex().flex_col().gap(px(2.)).children(items)
 }
 
-/// Row de um painel global: 36px, raio 12, ícone vetorial 16px + rótulo.
+/// Row de um painel global: 34px, raio 8, ícone vetorial 15px + rótulo, alinhamento flush.
 fn section_item(app: &Playground, section: Section, cx: &mut Context<Playground>) -> Stateful<Div> {
     let active = app.section == section;
     let p = palette();
     div()
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(px(10.))
         .h(px(ROW_HEIGHT))
         .flex_none()
         .px(px(10.))
-        .rounded(px(radius::MD))
+        .rounded(px(8.))
         .bg(if active {
             p.sidebar_nav_item_active
         } else {
@@ -552,29 +679,25 @@ fn section_item(app: &Playground, section: Section, cx: &mut Context<Playground>
         .focus(focused)
         .hover(move |style| {
             style.bg(if active {
-                palette().interactive_bg_active
+                palette().sidebar_nav_item_active
             } else {
                 palette().interactive_bg_hover
             })
         })
         .active(|style| style.bg(palette().interactive_bg_active))
         .on_click(cx.listener(move |app, _event, _window, cx| {
-            app.section = section;
-            app.layout.narrow_expanded = false;
-            cx.notify();
+            app.navigate_section(section, cx);
         }))
         .on_key_down(
             cx.listener(move |app, event: &gpui::KeyDownEvent, _window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "return" | "space") {
-                    app.section = section;
-                    app.layout.narrow_expanded = false;
-                    cx.notify();
+                    app.navigate_section(section, cx);
                 }
             }),
         )
         .child(icons::icon(
             section_icon_kind(section),
-            16.,
+            15.,
             if active {
                 p.label_primary
             } else {
@@ -585,8 +708,8 @@ fn section_item(app: &Playground, section: Section, cx: &mut Context<Playground>
             div()
                 .flex_1()
                 .truncate()
-                .text_size(px(type_size::BODY))
-                .line_height(px(22.))
+                .text_size(px(13.))
+                .line_height(px(20.))
                 .font_weight(if active {
                     FontWeight::MEDIUM
                 } else {
@@ -601,157 +724,336 @@ fn section_item(app: &Playground, section: Section, cx: &mut Context<Playground>
         )
 }
 
-/// Navegador de sessões: busca, fixadas, recentes e arquivadas.
-fn session_browser(app: &Playground, window: &Window, cx: &mut Context<Playground>) -> Div {
+/// Navegador de projetos colapsáveis e suas sessões isoladas por workdir.
+fn projects_browser(app: &Playground, window: &Window, cx: &mut Context<Playground>) -> Div {
+    let p = palette();
     let query = app.sidebar_search.trim().to_lowercase();
-    let matches: Vec<&HostSession> = app
-        .sessions
-        .iter()
-        .filter(|session| {
-            query.is_empty()
-                || session.title.to_lowercase().contains(&query)
-                || session.model.to_lowercase().contains(&query)
-                || session.id.to_lowercase().contains(&query)
-        })
-        .collect();
+    let is_searching = !query.is_empty() || app.sidebar_search_focus.is_focused(window);
 
-    let mut pinned = Vec::new();
-    let mut recent = Vec::new();
-    let mut archived = Vec::new();
-    for session in matches {
-        if app.layout.is_session_archived(&session.id) {
-            archived.push(session);
-        } else if app.layout.is_session_pinned(&session.id) {
-            pinned.push(session);
-        } else {
-            recent.push(session);
-        }
-    }
-
-    let list =
-        if app.sessions.is_empty() {
-            empty_note(if app.host_online {
-                "Nenhuma sessão ainda. Crie uma para começar."
-            } else {
-                "Host local offline. Inicie `novidia serve` ou crie uma sessão ao enviar."
-            })
-        } else if pinned.is_empty() && recent.is_empty() && archived.is_empty() {
-            empty_note("Nenhuma sessão corresponde à busca.")
-        } else {
-            let mut stack = div().flex().flex_col().gap(px(4.));
-            let has_pinned = !pinned.is_empty();
-            if has_pinned {
-                stack = stack.child(nav_label("Fixadas")).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .children(pinned.into_iter().map(|s| session_item(app, s, false, cx))),
-                );
-            }
-            if !recent.is_empty() {
-                if has_pinned {
-                    stack = stack.child(nav_label("Recentes"));
-                }
-                stack = stack.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .children(recent.into_iter().map(|s| session_item(app, s, false, cx))),
-                );
-            }
-            if !archived.is_empty() {
-                let arch_count = archived.len();
-                let shown = app.layout.show_archived;
-                stack = stack.child(
-                    div()
-                        .id("sidebar-toggle-archived")
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(px(8.))
-                        .py(px(4.))
-                        .rounded(px(radius::SM))
-                        .text_xs()
-                        .text_color(palette().label_caption)
-                        .hover(|style| style.bg(palette().interactive_bg_hover))
-                        .on_click(cx.listener(|app, _event, _window, cx| {
-                            app.layout.show_archived = !app.layout.show_archived;
-                            app.layout.dirty = true;
-                            cx.notify();
-                        }))
-                        .child(format!("Arquivadas ({})", arch_count))
-                        .child(if shown { "▾" } else { "▸" }),
-                );
-                if shown {
-                    stack =
-                        stack.child(div().flex().flex_col().gap(px(2.)).children(
-                            archived.into_iter().map(|s| session_item(app, s, true, cx)),
-                        ));
-                }
-            }
-            stack
-        };
-
-    div()
+    let mut root = div()
         .flex()
         .flex_col()
         .gap(px(6.))
+        .pt(px(6.))
+        .border_t_1()
+        .border_color(p.border_l1)
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .pr(px(4.))
+                .px(px(10.))
                 .pt(px(4.))
                 .child(
                     div()
-                        .px(px(8.))
-                        .text_size(px(11.))
-                        .line_height(px(16.))
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette().label_tertiary)
-                        .child("SESSÕES"),
+                        .text_color(p.label_tertiary)
+                        .child("Projetos"),
                 )
-                .when(!app.sessions.is_empty(), |this| {
-                    let p = palette();
-                    this.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .min_w(px(22.))
-                            .h(px(20.))
-                            .px(px(6.))
-                            .rounded(px(6.))
-                            .bg(p.bg_layer_1)
-                            .border_1()
-                            .border_color(p.border_l2)
-                            .font_family("monospace")
-                            .text_size(px(11.))
-                            .text_color(p.label_secondary)
-                            .child(format!("{}", app.sessions.len())),
-                    )
-                }),
-        )
-        .child(search_field(app, window, cx))
-        .child(list)
+                .child(
+                    div()
+                        .id("sidebar-add-project")
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(22.))
+                        .rounded(px(6.))
+                        .text_color(p.label_tertiary)
+                        .hover(|style| {
+                            style
+                                .bg(palette().interactive_bg_hover)
+                                .text_color(palette().label_primary)
+                        })
+                        .on_click(cx.listener(|app, _event, window, cx| {
+                            app.open_projects_dialog(window, cx);
+                        }))
+                        .child(icons::icon(IconKind::Plus, 13., p.label_tertiary)),
+                ),
+        );
+
+    if is_searching {
+        root = root.child(search_field(app, window, cx));
+    }
+
+    let registered_paths: HashSet<std::path::PathBuf> = app
+        .projects
+        .projects
+        .iter()
+        .map(|proj| normalize_workspace_path(&proj.path.to_string_lossy()))
+        .collect();
+
+    let active_proj_id = app.projects.active_project_id.as_deref();
+
+    if app.projects.projects.is_empty() {
+        let active_ws = app.backend.workspace();
+        let ws_name = app.active_project_name();
+        let sessions = filter_sessions(app, app.sessions_for_workspace(&active_ws), &query);
+        root = root.child(project_folder_block(
+            app,
+            "default-project",
+            &ws_name,
+            active_ws,
+            true,
+            true,
+            sessions,
+            window,
+            cx,
+        ));
+    } else {
+        for project in &app.projects.projects {
+            let path_key = project.path.display().to_string();
+            let expanded = !query.is_empty()
+                || app.expanded_projects.contains(&project.id)
+                || app.expanded_projects.contains(&path_key);
+            let is_active_proj = active_proj_id == Some(project.id.as_str());
+            let sessions = filter_sessions(app, app.sessions_for_workspace(&project.path), &query);
+
+            if !query.is_empty() && sessions.is_empty() {
+                continue;
+            }
+
+            root = root.child(project_folder_block(
+                app,
+                &project.id,
+                &project.name,
+                project.path.clone(),
+                expanded,
+                is_active_proj,
+                sessions,
+                window,
+                cx,
+            ));
+        }
+    }
+
+    // Sessões legadas ou sem workspace correspondente a nenhum projeto registrado.
+    let unassigned: Vec<&HostSession> = app
+        .sessions
+        .iter()
+        .filter(|s| match s.workspace.as_deref() {
+            Some(ws) if !ws.trim().is_empty() => {
+                !registered_paths.contains(&normalize_workspace_path(ws))
+                    && normalize_workspace_path(ws)
+                        != normalize_workspace_path(&app.backend.workspace().to_string_lossy())
+            }
+            _ => true,
+        })
+        .collect();
+    let unassigned_filtered = filter_sessions(app, unassigned, &query);
+    if !unassigned_filtered.is_empty() {
+        let expanded = !query.is_empty() || app.expanded_projects.contains("__unassigned__");
+        root = root.child(unassigned_folder_block(
+            app,
+            expanded,
+            unassigned_filtered,
+            window,
+            cx,
+        ));
+    }
+
+    root
 }
 
-/// Mensagem discreta para lista vazia ou sem resultados.
-fn empty_note(text: &str) -> Div {
-    div()
+fn filter_sessions<'a>(
+    app: &Playground,
+    sessions: Vec<&'a HostSession>,
+    query: &str,
+) -> Vec<&'a HostSession> {
+    let mut visible: Vec<&HostSession> = sessions
+        .into_iter()
+        .filter(|session| {
+            let archived = session.archived || app.layout.is_session_archived(&session.id);
+            if archived && !app.layout.show_archived && query.is_empty() {
+                return false;
+            }
+            query.is_empty()
+                || session.title.to_lowercase().contains(query)
+                || session.model.to_lowercase().contains(query)
+                || session.id.to_lowercase().contains(query)
+        })
+        .collect();
+
+    visible.sort_by(|a, b| {
+        let a_pin = a.pinned || app.layout.is_session_pinned(&a.id);
+        let b_pin = b.pinned || app.layout.is_session_pinned(&b.id);
+        b_pin
+            .cmp(&a_pin)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+    });
+    visible
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_folder_block(
+    app: &Playground,
+    project_id: &str,
+    project_name: &str,
+    project_path: std::path::PathBuf,
+    expanded: bool,
+    is_active: bool,
+    sessions: Vec<&HostSession>,
+    window: &Window,
+    cx: &mut Context<Playground>,
+) -> Div {
+    let p = palette();
+    let toggle_key = project_id.to_string();
+    let new_chat_path = project_path;
+    let group_name: SharedString = format!("sidebar-proj-group-{}", project_id).into();
+
+    let folder_row = div()
+        .id(SharedString::from(format!("sidebar-proj-{}", project_id)))
+        .group(group_name.clone())
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.))
+        .h(px(30.))
         .px(px(8.))
-        .py(px(8.))
-        .text_size(px(type_size::CAPTION))
-        .line_height(px(18.))
-        .text_color(palette().label_caption)
-        .child(text.to_string())
+        .rounded(px(8.))
+        .hover(|style| style.bg(palette().interactive_bg_hover))
+        .on_click(cx.listener(move |app, _event, _window, cx| {
+            app.toggle_project_expanded(toggle_key.clone(), cx);
+        }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .min_w_0()
+                .flex_1()
+                .child(icons::icon(
+                    if expanded {
+                        IconKind::ChevronDown
+                    } else {
+                        IconKind::ChevronRight
+                    },
+                    11.,
+                    p.label_caption,
+                ))
+                .child(icons::icon(
+                    IconKind::Folder,
+                    13.5,
+                    if is_active {
+                        p.label_primary
+                    } else {
+                        p.label_secondary
+                    },
+                ))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.))
+                        .font_weight(if is_active {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if is_active {
+                            p.label_primary
+                        } else {
+                            p.label_secondary
+                        })
+                        .child(project_name.to_string()),
+                ),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!(
+                    "sidebar-proj-new-{}",
+                    project_id
+                )))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(20.))
+                .rounded(px(5.))
+                .opacity(0.)
+                .group_hover(group_name, |style| style.opacity(1.))
+                .hover(|style| style.bg(palette().interactive_bg_active))
+                .on_click(cx.listener(move |app, _event, window, cx| {
+                    cx.stop_propagation();
+                    app.create_session_in_workspace(new_chat_path.clone(), cx);
+                    app.focus.focus(window);
+                }))
+                .child(icons::icon(IconKind::Plus, 12., p.label_secondary)),
+        );
+
+    let mut block = div().flex().flex_col().gap(px(2.)).child(folder_row);
+    if expanded {
+        let mut children_col = div().flex().flex_col().gap(px(1.)).pl(px(12.));
+        if sessions.is_empty() {
+            children_col = children_col.child(
+                div()
+                    .px(px(10.))
+                    .py(px(5.))
+                    .text_size(px(11.5))
+                    .text_color(p.label_caption)
+                    .child("Sem conversas"),
+            );
+        } else {
+            for session in sessions {
+                children_col = children_col.child(session_item(app, session, window, cx));
+            }
+        }
+        block = block.child(children_col);
+    }
+    block
 }
 
-/// Campo de busca de sessões: 32px, raio 12, foco real via `FocusHandle`.
+fn unassigned_folder_block(
+    app: &Playground,
+    expanded: bool,
+    sessions: Vec<&HostSession>,
+    window: &Window,
+    cx: &mut Context<Playground>,
+) -> Div {
+    let p = palette();
+    let folder_row = div()
+        .id("sidebar-proj-unassigned")
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(28.))
+        .px(px(8.))
+        .rounded(px(8.))
+        .hover(|style| style.bg(palette().interactive_bg_hover))
+        .on_click(cx.listener(|app, _event, _window, cx| {
+            app.toggle_project_expanded("__unassigned__".to_string(), cx);
+        }))
+        .child(icons::icon(
+            if expanded {
+                IconKind::ChevronDown
+            } else {
+                IconKind::ChevronRight
+            },
+            11.,
+            p.label_caption,
+        ))
+        .child(
+            div()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(p.label_caption)
+                .child("Outras conversas"),
+        );
+
+    let mut block = div().flex().flex_col().gap(px(2.)).child(folder_row);
+    if expanded {
+        let mut children_col = div().flex().flex_col().gap(px(1.)).pl(px(12.));
+        for session in sessions {
+            children_col = children_col.child(session_item(app, session, window, cx));
+        }
+        block = block.child(children_col);
+    }
+    block
+}
+
+/// Campo de busca de sessões: 32px, raio 8, foco real via `FocusHandle`.
 fn search_field(app: &Playground, window: &Window, cx: &mut Context<Playground>) -> Stateful<Div> {
     let focus = app.sidebar_search_focus.clone();
     let is_focused = focus.is_focused(window);
@@ -764,13 +1066,13 @@ fn search_field(app: &Playground, window: &Window, cx: &mut Context<Playground>)
         .flex()
         .items_center()
         .gap(px(6.))
-        .h(px(34.))
-        .px(px(10.))
-        .rounded(px(10.))
+        .h(px(30.))
+        .px(px(8.))
+        .rounded(px(8.))
         .border_1()
-        .border_color(if is_focused { p.border_l4 } else { p.border_l2 })
+        .border_color(if is_focused { p.border_l3 } else { p.border_l1 })
         .bg(p.bg_layer_1)
-        .text_size(px(type_size::SECONDARY))
+        .text_size(px(12.))
         .text_color(p.label_primary)
         .cursor_text()
         .tab_index(0)
@@ -805,11 +1107,11 @@ fn search_field(app: &Playground, window: &Window, cx: &mut Context<Playground>)
         }))
         .child(icons::icon(
             IconKind::Search,
-            14.,
+            13.,
             if is_focused {
-                p.brand_primary
+                p.label_primary
             } else {
-                p.label_tertiary
+                p.label_caption
             },
         ));
 
@@ -823,7 +1125,7 @@ fn search_field(app: &Playground, window: &Window, cx: &mut Context<Playground>)
         if is_focused {
             placeholder = placeholder.child(search_cursor());
         }
-        placeholder.child("Buscar sessões…")
+        placeholder.child("Filtrar conversas…")
     } else {
         let mut value = div()
             .flex_1()
@@ -847,29 +1149,17 @@ fn search_field(app: &Playground, window: &Window, cx: &mut Context<Playground>)
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(18.))
+                .size(px(16.))
                 .rounded_full()
                 .text_xs()
                 .text_color(p.label_caption)
-                .hover(|style| {
-                    style
-                        .bg(palette().interactive_bg_hover)
-                        .text_color(palette().label_primary)
-                })
-                .active(|style| style.bg(palette().interactive_bg_active))
+                .hover(|style| style.text_color(palette().label_primary))
                 .on_click(cx.listener(|app, _event, _window, cx| {
                     app.sidebar_search.clear();
                     cx.stop_propagation();
                     cx.notify();
                 }))
                 .child("×"),
-        );
-    } else if !is_focused {
-        row = row.child(
-            div()
-                .text_size(px(11.))
-                .text_color(p.label_caption)
-                .child("Ctrl K"),
         );
     }
 
@@ -879,7 +1169,7 @@ fn search_field(app: &Playground, window: &Window, cx: &mut Context<Playground>)
 fn search_cursor() -> impl IntoElement {
     div()
         .w(px(1.5))
-        .h(px(14.))
+        .h(px(13.))
         .mr(px(1.))
         .flex_none()
         .bg(palette().state_business_primary)
@@ -895,89 +1185,106 @@ fn search_cursor() -> impl IntoElement {
         )
 }
 
-/// Row de uma sessão: altura controlada pela densidade, wash sutil no hover/ativo
-/// e ações de fixar/arquivar reveladas no hover.
+/// Row de uma sessão dentro de sua pasta de projeto.
 fn session_item(
     app: &Playground,
     session: &HostSession,
-    archived: bool,
+    _window: &Window,
     cx: &mut Context<Playground>,
 ) -> Stateful<Div> {
     let active = app.active_session.as_deref() == Some(session.id.as_str())
         && app.section == Section::Conversation;
     let running = session.status == "running" || session.status == "busy";
-    let pinned = app.layout.is_session_pinned(&session.id);
-    let compact = app.layout.density == 1;
-    let row_height = app.layout.session_row_height();
-    let pad_y = match app.layout.density {
-        1 => 5.0,
-        2 => 9.0,
-        _ => 7.0,
+    let pinned = session.pinned || app.layout.is_session_pinned(&session.id);
+    let archived = session.archived || app.layout.is_session_archived(&session.id);
+    let is_renaming = app.renaming_session_id.as_deref() == Some(session.id.as_str());
+    let row_height = match app.layout.density {
+        1 => 28.0,
+        2 => 36.0,
+        _ => 32.0,
     };
 
     let id = session.id.clone();
     let id_key = session.id.clone();
     let id_pin = session.id.clone();
+    let id_rename = session.id.clone();
     let id_archive = session.id.clone();
+    let id_delete = session.id.clone();
     let p = palette();
-    let title = if session.title.trim().is_empty() {
-        "Nova sessão".to_string()
+    let raw_title = if session.title.trim().is_empty() {
+        "Nova conversa".to_string()
     } else {
-        crate::ui::harness::short(&session.title, 28)
+        session.title.clone()
     };
-    let meta = session_meta(session);
+    let title = crate::ui::harness::short(&raw_title, 26);
+    let age = format_relative_age(&session.updated_at);
     let group_name: SharedString = format!("session-row-group-{}", session.id).into();
 
-    let mut text_col = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(
-            div()
-                .truncate()
-                .text_size(px(type_size::BODY))
-                .line_height(px(20.))
-                .font_weight(if active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if active {
-                    p.session_active_fg
-                } else if archived {
-                    p.label_caption
-                } else {
-                    p.label_primary
-                })
-                .child(title),
-        );
-    if !compact {
-        text_col = text_col.child(
-            div()
-                .truncate()
-                .text_size(px(type_size::CAPTION))
-                .line_height(px(15.))
-                .text_color(if active {
-                    p.session_active_meta
-                } else {
-                    p.label_caption
-                })
-                .child(meta),
-        );
+    if is_renaming {
+        let focus = app.rename_session_focus.clone();
+        return div()
+            .id(SharedString::from(format!(
+                "sidebar-session-rename-{}",
+                session.id
+            )))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(row_height))
+            .px(px(8.))
+            .rounded(px(8.))
+            .bg(p.bg_layer_2)
+            .border_1()
+            .border_color(p.state_business_primary)
+            .track_focus(&focus)
+            .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _window, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" | "return" => {
+                        app.commit_rename_session(cx);
+                        cx.stop_propagation();
+                    }
+                    "escape" => {
+                        app.cancel_rename_session(cx);
+                        cx.stop_propagation();
+                    }
+                    "backspace" => {
+                        app.rename_session_input.pop();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                    _ => {
+                        if let Some(ch) = crate::ui::composer::key_to_char(event) {
+                            app.rename_session_input.push(ch);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }
+                }
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(p.label_primary)
+                    .child(if app.rename_session_input.is_empty() {
+                        "Novo título…".to_string()
+                    } else {
+                        app.rename_session_input.clone()
+                    }),
+            );
     }
 
-    div()
+    let mut row = div()
         .group(group_name.clone())
         .flex()
         .items_center()
-        .gap(px(8.))
-        .min_h(px(row_height))
+        .gap(px(7.))
+        .h(px(row_height))
         .flex_none()
-        .px(px(10.))
-        .py(px(pad_y))
-        .rounded(px(radius::MD))
+        .px(px(8.))
+        .rounded(px(8.))
         .bg(if active {
             p.session_active_bg
         } else {
@@ -1010,107 +1317,147 @@ fn session_item(
                     app.select_session(id_key.clone(), cx);
                 }
             }),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(14.))
-                .flex_none()
-                .child(
+        );
+
+    // Dot de execução / sessão ativa
+    row = row.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(10.))
+            .flex_none()
+            .when(running || active, |this| {
+                this.child(
                     div()
-                        .size(px(if active { 7. } else { 6. }))
+                        .size(px(6.))
                         .rounded_full()
-                        .bg(if active {
-                            p.session_active_dot
-                        } else if running {
-                            p.state_success
-                        } else {
-                            p.label_primary
-                        }),
-                ),
-        )
-        .child(text_col)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .flex_none()
-                .opacity(if pinned { 1.0 } else { 0.0 })
-                .group_hover(group_name.clone(), |style| style.opacity(1.0))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("sidebar-pin-{}", session.id)))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(20.))
-                        .rounded(px(5.))
-                        .text_size(px(11.))
-                        .text_color(if active {
-                            p.session_active_fg
-                        } else if pinned {
-                            p.brand_primary
-                        } else {
-                            p.label_caption
-                        })
-                        .hover(|style| {
-                            style
-                                .bg(palette().interactive_bg_hover)
-                                .text_color(palette().label_primary)
-                        })
-                        .on_click(cx.listener(move |app, _event, _window, cx| {
-                            cx.stop_propagation();
-                            app.layout.toggle_pin_session(&id_pin);
-                            cx.notify();
-                        }))
-                        .child(if pinned { "★" } else { "☆" }),
+                        .bg(p.session_active_dot),
                 )
-                .child(
+            }),
+    );
+
+    row = row.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(12.5))
+            .font_weight(if active {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if active {
+                p.session_active_fg
+            } else if archived {
+                p.label_caption
+            } else {
+                p.label_primary
+            })
+            .child(title),
+    );
+
+    let actions = div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .flex_none()
+        .opacity(0.)
+        .group_hover(group_name.clone(), |style| style.opacity(1.0))
+        .child(row_mini_action(
+            SharedString::from(format!("sidebar-pin-{}", session.id)),
+            if pinned { "★" } else { "☆" },
+            if pinned {
+                p.state_business_primary
+            } else {
+                p.label_caption
+            },
+            cx.listener(move |app, _event, _window, cx| {
+                cx.stop_propagation();
+                app.layout.toggle_pin_session(&id_pin);
+                app.pin_session(id_pin.clone(), !pinned, cx);
+            }),
+        ))
+        .child(row_mini_action(
+            SharedString::from(format!("sidebar-rename-{}", session.id)),
+            "✎",
+            p.label_caption,
+            cx.listener(move |app, _event, window, cx| {
+                cx.stop_propagation();
+                app.start_rename_session(id_rename.clone(), raw_title.clone(), window, cx);
+            }),
+        ))
+        .child(row_mini_action(
+            SharedString::from(format!("sidebar-archive-{}", session.id)),
+            if archived { "↺" } else { "⊟" },
+            p.label_caption,
+            cx.listener(move |app, _event, _window, cx| {
+                cx.stop_propagation();
+                app.layout.toggle_archive_session(&id_archive);
+                app.archive_session(id_archive.clone(), !archived, cx);
+            }),
+        ))
+        .child(row_mini_action(
+            SharedString::from(format!("sidebar-delete-{}", session.id)),
+            "×",
+            p.label_caption,
+            cx.listener(move |app, _event, _window, cx| {
+                cx.stop_propagation();
+                app.delete_session(id_delete.clone(), cx);
+            }),
+        ));
+
+    row.child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .flex_none()
+            .child(actions)
+            .when(!age.is_empty(), |this| {
+                this.child(
                     div()
-                        .id(SharedString::from(format!(
-                            "sidebar-archive-{}",
-                            session.id
-                        )))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(20.))
-                        .rounded(px(5.))
                         .text_size(px(11.))
-                        .text_color(if active {
-                            p.session_active_fg
-                        } else {
-                            p.label_caption
-                        })
-                        .opacity(0.)
-                        .group_hover(group_name, |style| style.opacity(1.))
-                        .hover(|style| {
-                            style
-                                .bg(palette().interactive_bg_hover)
-                                .text_color(palette().label_primary)
-                        })
-                        .on_click(cx.listener(move |app, _event, _window, cx| {
-                            cx.stop_propagation();
-                            app.layout.toggle_archive_session(&id_archive);
-                            cx.notify();
-                        }))
-                        .child(if archived { "↺" } else { "⊟" }),
-                ),
-        )
+                        .text_color(p.label_caption)
+                        .child(age),
+                )
+            }),
+    )
 }
 
-/// Linha discreta de saúde do host local (permite reconectar/reiniciar com clique ou teclado).
+fn row_mini_action(
+    id: SharedString,
+    glyph: &'static str,
+    fg: Rgba,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(18.))
+        .rounded(px(4.))
+        .text_size(px(10.5))
+        .text_color(fg)
+        .hover(|style| {
+            style
+                .bg(palette().interactive_bg_active)
+                .text_color(palette().label_primary)
+        })
+        .on_click(on_click)
+        .child(glyph)
+}
+
+/// Linha discreta de saúde do host local.
 fn backend_status_row(app: &Playground, cx: &mut Context<Playground>) -> Stateful<Div> {
     let p = palette();
     let (dot_color, action_label) = match &app.backend_state {
-        BackendState::Connected { .. } => (p.state_success, "Reiniciar"),
+        BackendState::Connected { .. } => (p.state_success, ""),
         BackendState::Starting | BackendState::Attaching | BackendState::Reconnecting { .. } => {
-            (p.state_warn, "Aguardar")
+            (p.state_warn, "Aguardando")
         }
         BackendState::Failed { .. } => (p.state_error, "Reconectar"),
     };
@@ -1123,23 +1470,12 @@ fn backend_status_row(app: &Playground, cx: &mut Context<Playground>) -> Statefu
         .items_center()
         .justify_between()
         .gap(px(8.))
-        .h(px(30.))
+        .h(px(28.))
         .px(px(10.))
-        .rounded(px(radius::MD))
-        .border_1()
-        .border_color(Rgba {
-            a: 0.,
-            ..p.border_l2
-        })
+        .rounded(px(8.))
         .hover(|style| style.bg(palette().interactive_bg_hover))
-        .active(|style| style.bg(palette().interactive_bg_active))
         .on_click(cx.listener(|app, _event, _window, cx| {
             app.reconnect_backend(cx);
-        }))
-        .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _window, cx| {
-            if matches!(event.keystroke.key.as_str(), "enter" | "return" | "space") {
-                app.reconnect_backend(cx);
-            }
         }))
         .child(
             div()
@@ -1147,24 +1483,26 @@ fn backend_status_row(app: &Playground, cx: &mut Context<Playground>) -> Statefu
                 .items_center()
                 .gap(px(8.))
                 .min_w_0()
-                .child(div().size(px(7.)).rounded(px(99.)).bg(dot_color))
+                .child(div().size(px(6.)).rounded_full().bg(dot_color))
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(type_size::CAPTION))
-                        .text_color(p.label_secondary)
+                        .text_size(px(11.5))
+                        .text_color(p.label_caption)
                         .child(app.backend_state.label()),
                 ),
         )
-        .child(
-            div()
-                .text_size(px(11.))
-                .text_color(p.label_tertiary)
-                .child(action_label),
-        )
+        .when(!action_label.is_empty(), |this| {
+            this.child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(p.label_tertiary)
+                    .child(action_label),
+            )
+        })
 }
 
-/// Rodapé fixo com status do host, Atalhos (`Ctrl /`) e Configurações (`Ctrl ,`).
+/// Rodapé fixo: status discreto do backend e Configurações alinhada ao fundo.
 fn footer(app: &Playground, cx: &mut Context<Playground>) -> Div {
     let active = app.section == Section::Settings;
     let p = palette();
@@ -1173,56 +1511,11 @@ fn footer(app: &Playground, cx: &mut Context<Playground>) -> Div {
         .flex()
         .flex_col()
         .gap(px(2.))
-        .pt(px(8.))
-        .mt(px(4.))
+        .px(px(10.))
+        .py(px(8.))
         .border_t_1()
-        .border_color(p.border_l2)
+        .border_color(p.border_l1)
         .child(backend_status_row(app, cx))
-        .child(
-            div()
-                .id("sidebar-shortcuts")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .h(px(36.))
-                .px(px(10.))
-                .rounded(px(radius::MD))
-                .bg(if app.shortcuts_open {
-                    p.sidebar_nav_item_active
-                } else {
-                    Rgba {
-                        a: 0.,
-                        ..p.specific_sidebar_fill
-                    }
-                })
-                .hover(|style| style.bg(palette().interactive_bg_hover))
-                .active(|style| style.bg(palette().interactive_bg_active))
-                .on_click(cx.listener(|app, _event, window, cx| {
-                    app.toggle_shortcuts_dialog(window, cx);
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(icons::icon(IconKind::Bolt, 15., p.label_secondary))
-                        .child(
-                            div()
-                                .text_size(px(type_size::BODY))
-                                .text_color(p.label_primary)
-                                .child("Atalhos"),
-                        ),
-                )
-                .child(
-                    div()
-                        .font_family("monospace")
-                        .text_size(px(11.))
-                        .text_color(p.label_tertiary)
-                        .child("Ctrl /"),
-                ),
-        )
         .child(
             div()
                 .flex()
@@ -1232,7 +1525,7 @@ fn footer(app: &Playground, cx: &mut Context<Playground>) -> Div {
                 .h(px(FOOTER_HEIGHT))
                 .flex_none()
                 .px(px(10.))
-                .rounded(px(radius::MD))
+                .rounded(px(8.))
                 .bg(if active {
                     p.sidebar_nav_item_active
                 } else {
@@ -1247,35 +1540,31 @@ fn footer(app: &Playground, cx: &mut Context<Playground>) -> Div {
                 .focus(focused)
                 .hover(move |style| {
                     style.bg(if active {
-                        palette().interactive_bg_active
+                        palette().sidebar_nav_item_active
                     } else {
                         palette().interactive_bg_hover
                     })
                 })
                 .active(|style| style.bg(palette().interactive_bg_active))
                 .on_click(cx.listener(|app, _event, _window, cx| {
-                    app.section = Section::Settings;
-                    app.layout.narrow_expanded = false;
-                    cx.notify();
+                    app.navigate_section(Section::Settings, cx);
                 }))
                 .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _window, cx| {
                     if matches!(event.keystroke.key.as_str(), "enter" | "return" | "space") {
-                        app.section = Section::Settings;
-                        app.layout.narrow_expanded = false;
-                        cx.notify();
+                        app.navigate_section(Section::Settings, cx);
                     }
                 }))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
+                        .gap(px(10.))
                         .min_w_0()
                         .child(icons::icon(
                             section_icon_kind(Section::Settings),
                             15.,
                             if active {
-                                p.brand_primary
+                                p.label_primary
                             } else {
                                 p.label_secondary
                             },
@@ -1283,18 +1572,25 @@ fn footer(app: &Playground, cx: &mut Context<Playground>) -> Div {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(type_size::BODY))
-                                .line_height(px(22.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.label_primary)
+                                .text_size(px(13.))
+                                .font_weight(if active {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(if active {
+                                    p.label_primary
+                                } else {
+                                    p.label_secondary
+                                })
                                 .child(Section::Settings.label()),
                         ),
                 )
                 .child(
                     div()
                         .font_family("monospace")
-                        .text_size(px(11.))
-                        .text_color(p.label_tertiary)
+                        .text_size(px(10.5))
+                        .text_color(p.label_caption)
                         .child("Ctrl ,"),
                 ),
         )
@@ -1311,6 +1607,7 @@ mod tests {
             model: model.to_string(),
             status: "idle".to_string(),
             updated_at: updated_at.to_string(),
+            ..Default::default()
         }
     }
 
@@ -1324,5 +1621,14 @@ mod tests {
 
         let with_time = sample_session("997f88f9", "openai/gpt-4o", "2026-12-05T20:43:08Z");
         assert_eq!(session_meta(&with_time), "gpt-4o · 20:43");
+    }
+
+    #[test]
+    fn relative_age_formats_minutes_hours_and_days() {
+        let now = parse_iso_utc_seconds("2026-12-08T12:00:00Z").unwrap();
+        assert_eq!(format_relative_age_at("2026-12-08T11:59:30Z", now), "agora");
+        assert_eq!(format_relative_age_at("2026-12-08T11:55:00Z", now), "5m");
+        assert_eq!(format_relative_age_at("2026-12-08T09:00:00Z", now), "3h");
+        assert_eq!(format_relative_age_at("2026-12-02T12:00:00Z", now), "6d");
     }
 }

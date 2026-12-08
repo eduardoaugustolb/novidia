@@ -7,11 +7,11 @@ use gpui::px;
 /// Largura mínima da coluna central enquanto a coluna direita está aberta.
 pub const CENTER_MIN: f32 = 400.0;
 /// Menor largura aceita para a barra lateral arrastada.
-pub const SIDEBAR_MIN: f32 = 264.0;
+pub const SIDEBAR_MIN: f32 = 220.0;
 /// Maior largura aceita para a barra lateral arrastada.
 pub const SIDEBAR_MAX: f32 = 420.0;
 /// Largura da barra lateral antes de qualquer arrasto do usuário.
-pub const SIDEBAR_DEFAULT: f32 = 280.0;
+pub const SIDEBAR_DEFAULT: f32 = 248.0;
 /// Trilho de ícones da barra lateral recolhida, entre 16px de padding.
 pub const SIDEBAR_COLLAPSED: f32 = 56.0;
 /// Abaixo dessa largura a barra lateral sobrepõe o conteúdo principal.
@@ -97,16 +97,16 @@ mod tests {
     #[test]
     fn three_columns_fit_a_wide_window() {
         let columns = compute_columns(1600.0, SIDEBAR_DEFAULT, 400.0, SIDEBAR_COLLAPSED, false);
-        assert_eq!(columns.sidebar, 280.0);
+        assert_eq!(columns.sidebar, 248.0);
         assert_eq!(columns.rightbar, 400.0);
-        assert_eq!(columns.center, 920.0);
+        assert_eq!(columns.center, 952.0);
     }
 
     #[test]
     fn rightbar_loses_its_track_before_the_center_shrinks() {
         let columns = compute_columns(800.0, SIDEBAR_DEFAULT, 400.0, SIDEBAR_COLLAPSED, false);
         assert_eq!(columns.rightbar, 0.0);
-        assert_eq!(columns.center, 520.0);
+        assert_eq!(columns.center, 552.0);
     }
 
     #[test]

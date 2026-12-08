@@ -2,13 +2,17 @@ use std::io::{BufRead, BufReader};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use novidia_host::{CREDENTIAL_HEADER, HostIdentity};
+use novidia_host::{
+    ApprovalDecisionInput, ApprovalMode, ApprovalModeResponse, ApprovalOutcome, BtwRequest,
+    BtwResponse, CREDENTIAL_HEADER, HostIdentity, MessageBlock, SessionDetail, SessionDiffsResponse,
+    UpdateSessionRequest,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::api::models;
 
-/// Cliente do host local do harness (o processo `novidia serve` ou `--internal-host`).
+/// Cliente do host local do harness (o processo `novidia serve`, `/api/*` do hub unificado ou `--internal-host`).
 #[derive(Clone)]
 pub struct HostClient {
     endpoint: Arc<RwLock<Endpoint>>,
@@ -16,35 +20,166 @@ pub struct HostClient {
     stream_http: reqwest::blocking::Client,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct HostSession {
     pub id: String,
     pub title: String,
     pub model: String,
     pub status: String,
     pub updated_at: String,
+    pub workspace: Option<String>,
+    pub pinned: bool,
+    pub archived: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct HostMessage {
+    pub id: String,
     pub role: String,
     pub text: String,
+    pub created_at: String,
+    pub blocks: Vec<MessageBlock>,
 }
 
 /// Aprovação de tool pendente.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct HostApproval {
     pub id: String,
     pub tool: String,
     pub arguments: String,
+    pub session_id: Option<String>,
+    pub human_title: Option<String>,
+    pub human_description: Option<String>,
+    pub target: Option<String>,
+    pub risk_level: Option<String>,
+    pub diff_stats: Option<(usize, usize)>,
+    pub created_at: Option<String>,
 }
 
-/// Evento recebido do stream SSE do host.
+/// Evento recebido do stream SSE de uma sessão do host.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HostEvent {
     pub id: u64,
     pub kind: String,
     pub data: Value,
+}
+
+/// Evento recebido do stream SSE global (`/api/events` ou `/events`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobalSseEvent {
+    pub id: String,
+    pub kind: String,
+    pub session_id: Option<String>,
+    pub data: Value,
+    pub at: Option<String>,
+}
+
+/// Acumulador de frames SSE multi-linha (`id:`, `event:`, `data:` + linha em branco).
+#[derive(Debug, Default)]
+pub struct SseFrameAccumulator {
+    event_id: String,
+    event_type: String,
+    data_lines: Vec<String>,
+}
+
+impl SseFrameAccumulator {
+    pub fn push_line(&mut self, raw_line: &str) -> Option<GlobalSseEvent> {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            return self.flush();
+        }
+        if line.starts_with(':') {
+            return None;
+        }
+        if let Some(rest) = line.strip_prefix("id:") {
+            self.event_id = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("event:") {
+            self.event_type = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("data:") {
+            self.data_lines.push(rest.trim_start().to_string());
+        }
+        None
+    }
+
+    pub fn flush(&mut self) -> Option<GlobalSseEvent> {
+        if self.data_lines.is_empty() && self.event_type.is_empty() {
+            self.event_id.clear();
+            return None;
+        }
+        let raw_data = self.data_lines.join("\n");
+        let parsed: Value = if raw_data.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&raw_data).unwrap_or(Value::String(raw_data))
+        };
+
+        let id = if !self.event_id.is_empty() {
+            std::mem::take(&mut self.event_id)
+        } else {
+            parsed
+                .get("id")
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .or_else(|| v.as_u64().map(|n| n.to_string()))
+                })
+                .unwrap_or_default()
+        };
+
+        let frame_type = std::mem::take(&mut self.event_type);
+        let kind = if !frame_type.is_empty() {
+            frame_type
+        } else {
+            parsed
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+
+        let data = if parsed.is_object() && parsed.get("data").is_some() {
+            parsed.get("data").cloned().unwrap_or(Value::Null)
+        } else {
+            parsed.clone()
+        };
+
+        let session_id = parsed
+            .get("sessionId")
+            .or_else(|| parsed.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| {
+                data.get("sessionId")
+                    .or_else(|| data.get("session_id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .or_else(|| {
+                data.get("session")
+                    .and_then(|s| s.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+
+        let at = parsed
+            .get("at")
+            .or_else(|| parsed.get("createdAt"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+
+        self.data_lines.clear();
+        if kind.is_empty() {
+            None
+        } else {
+            Some(GlobalSseEvent {
+                id,
+                kind,
+                session_id,
+                data,
+                at,
+            })
+        }
+    }
 }
 
 /// Faz o parse de uma linha `data: {...}` do stream SSE do host.
@@ -126,6 +261,119 @@ pub fn encode_query_component(input: &str) -> String {
         }
     }
     encoded
+}
+
+fn parse_host_session(item: &Value) -> HostSession {
+    let status = item
+        .get("state")
+        .or_else(|| item.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("idle")
+        .to_string();
+    let updated_at = item
+        .get("updatedAt")
+        .or_else(|| item.get("updated_at"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    HostSession {
+        id: item
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        title: item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Sessão sem título")
+            .to_string(),
+        model: item
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        status,
+        updated_at,
+        workspace: item
+            .get("workspace")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned),
+        pinned: item.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+        archived: item
+            .get("archived")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    }
+}
+
+pub fn approval_from_pending(pending: novidia_host::PendingApproval) -> HostApproval {
+    HostApproval {
+        id: pending.id,
+        tool: pending.tool,
+        arguments: pending.arguments.to_string(),
+        session_id: pending.session_id,
+        human_title: pending.human_title,
+        human_description: pending.human_description,
+        target: pending.target,
+        risk_level: pending.risk_level,
+        diff_stats: pending.diff_stats,
+        created_at: Some(pending.created_at),
+    }
+}
+
+fn parse_host_approval(approval: &Value) -> HostApproval {
+    let diff_stats = approval
+        .get("diffStats")
+        .or_else(|| approval.get("diff_stats"))
+        .and_then(|v| serde_json::from_value::<(usize, usize)>(v.clone()).ok());
+    HostApproval {
+        id: approval
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        tool: approval
+            .get("tool")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        arguments: approval
+            .get("arguments")
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        session_id: approval
+            .get("sessionId")
+            .or_else(|| approval.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        human_title: approval
+            .get("humanTitle")
+            .or_else(|| approval.get("human_title"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        human_description: approval
+            .get("humanDescription")
+            .or_else(|| approval.get("human_description"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        target: approval
+            .get("target")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        risk_level: approval
+            .get("riskLevel")
+            .or_else(|| approval.get("risk_level"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        diff_stats,
+        created_at: approval
+            .get("createdAt")
+            .or_else(|| approval.get("created_at"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    }
 }
 
 impl HostClient {
@@ -233,44 +481,37 @@ impl HostClient {
             .and_then(|value| value.as_array())
             .cloned()
             .unwrap_or_default();
-        Ok(items
-            .into_iter()
-            .map(|item| HostSession {
-                id: item
-                    .get("id")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-                title: item
-                    .get("title")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("Sessão sem título")
-                    .to_string(),
-                model: item
-                    .get("model")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-                status: item
-                    .get("status")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("idle")
-                    .to_string(),
-                updated_at: item
-                    .get("updated_at")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-            })
-            .collect())
+        Ok(items.iter().map(parse_host_session).collect())
+    }
+
+    pub fn session_detail(&self, session: &str) -> Result<SessionDetail, String> {
+        let payload = self.request(
+            reqwest::Method::GET,
+            &format!("/sessions/{}", encode_query_component(session)),
+            None,
+        )?;
+        serde_json::from_value(payload).map_err(|error| error.to_string())
     }
 
     pub fn messages(&self, session: &str) -> Result<Vec<HostMessage>, String> {
         let payload = self.request(
             reqwest::Method::GET,
-            &format!("/sessions/{}", session),
+            &format!("/sessions/{}", encode_query_component(session)),
             None,
         )?;
+        if let Ok(detail) = serde_json::from_value::<SessionDetail>(payload.clone()) {
+            return Ok(detail
+                .messages
+                .into_iter()
+                .map(|m| HostMessage {
+                    id: m.id,
+                    role: m.role,
+                    text: m.text,
+                    created_at: m.created_at,
+                    blocks: m.blocks,
+                })
+                .collect());
+        }
         let items = payload
             .get("messages")
             .and_then(|value| value.as_array())
@@ -279,16 +520,31 @@ impl HostClient {
         Ok(items
             .into_iter()
             .map(|item| HostMessage {
+                id: item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
                 role: item
                     .get("role")
-                    .and_then(|value| value.as_str())
+                    .and_then(Value::as_str)
                     .unwrap_or("assistant")
                     .to_string(),
                 text: item
                     .get("text")
-                    .and_then(|value| value.as_str())
+                    .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
+                created_at: item
+                    .get("createdAt")
+                    .or_else(|| item.get("created_at"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                blocks: item
+                    .get("blocks")
+                    .and_then(|v| serde_json::from_value::<Vec<MessageBlock>>(v.clone()).ok())
+                    .unwrap_or_default(),
             })
             .collect())
     }
@@ -312,7 +568,7 @@ impl HostClient {
         }
         self.request(
             reqwest::Method::POST,
-            &format!("/sessions/{}/messages", session),
+            &format!("/sessions/{}/messages", encode_query_component(session)),
             Some(serde_json::Value::Object(body)),
         )
         .map(|_| ())
@@ -323,6 +579,7 @@ impl HostClient {
         &self,
         title: Option<&str>,
         model: Option<&str>,
+        workspace: Option<&str>,
     ) -> Result<HostSession, String> {
         let mut body = serde_json::Map::new();
         if let Some(title) = title {
@@ -331,45 +588,126 @@ impl HostClient {
         if let Some(model) = model {
             body.insert("model".into(), Value::String(model.to_string()));
         }
+        if let Some(workspace) = workspace.map(str::trim).filter(|w| !w.is_empty()) {
+            body.insert("workspace".into(), Value::String(workspace.to_string()));
+        }
         let payload = self.request(
             reqwest::Method::POST,
             "/sessions",
             Some(Value::Object(body)),
         )?;
-        Ok(HostSession {
-            id: payload
-                .get("id")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            title: payload
-                .get("title")
-                .and_then(|value| value.as_str())
-                .unwrap_or("Sessão sem título")
-                .to_string(),
-            model: payload
-                .get("model")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            status: payload
-                .get("state")
-                .and_then(|value| value.as_str())
-                .unwrap_or("idle")
-                .to_string(),
-            updated_at: payload
-                .get("updatedAt")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
+        Ok(parse_host_session(&payload))
+    }
+
+    /// Atualiza título, workspace, pin ou archive da sessão (`PATCH /sessions/{id}`).
+    pub fn update_session(
+        &self,
+        session: &str,
+        patch: &UpdateSessionRequest,
+    ) -> Result<HostSession, String> {
+        let body = serde_json::to_value(patch).map_err(|error| error.to_string())?;
+        let payload = self.request(
+            reqwest::Method::PATCH,
+            &format!("/sessions/{}", encode_query_component(session)),
+            Some(body),
+        )?;
+        Ok(parse_host_session(&payload))
+    }
+
+    /// Remove uma sessão (`DELETE /sessions/{id}`).
+    pub fn delete_session(&self, session: &str) -> Result<(), String> {
+        self.request(
+            reqwest::Method::DELETE,
+            &format!("/sessions/{}", encode_query_component(session)),
+            None,
+        )
+        .map(|_| ())
+    }
+
+    /// Lista os diffs registrados na sessão (`GET /sessions/{id}/diffs`).
+    pub fn session_diffs(&self, session: &str) -> Result<SessionDiffsResponse, String> {
+        let payload = self.request(
+            reqwest::Method::GET,
+            &format!("/sessions/{}/diffs", encode_query_component(session)),
+            None,
+        )?;
+        serde_json::from_value(payload).map_err(|error| error.to_string())
+    }
+
+    /// Envia uma pergunta lateral `/btw` sem poluir o histórico principal (`POST /sessions/{id}/btw`).
+    pub fn btw(
+        &self,
+        session: &str,
+        question: &str,
+        model: Option<&str>,
+    ) -> Result<BtwResponse, String> {
+        let body = serde_json::to_value(BtwRequest {
+            question: question.to_string(),
+            model: model.map(str::to_owned),
         })
+        .map_err(|error| error.to_string())?;
+        let payload = self.request(
+            reqwest::Method::POST,
+            &format!("/sessions/{}/btw", encode_query_component(session)),
+            Some(body),
+        )?;
+        serde_json::from_value(payload).map_err(|error| error.to_string())
+    }
+
+    /// Consulta o modo global de aprovação (`GET /approval-mode`).
+    pub fn approval_mode(&self) -> Result<ApprovalMode, String> {
+        let payload = self.request(reqwest::Method::GET, "/approval-mode", None)?;
+        let resp: ApprovalModeResponse =
+            serde_json::from_value(payload).map_err(|error| error.to_string())?;
+        Ok(resp.mode)
+    }
+
+    /// Altera o modo global de aprovação (`POST /approval-mode`).
+    pub fn set_approval_mode(&self, mode: ApprovalMode) -> Result<ApprovalMode, String> {
+        let payload = self.request(
+            reqwest::Method::POST,
+            "/approval-mode",
+            Some(serde_json::json!({ "mode": mode })),
+        )?;
+        let resp: ApprovalModeResponse =
+            serde_json::from_value(payload).map_err(|error| error.to_string())?;
+        Ok(resp.mode)
+    }
+
+    /// Resolve uma aprovação explícita por ID (`POST /approvals/{id}`) com decisão.
+    pub fn approve_decision(
+        &self,
+        approval_id: &str,
+        decision: ApprovalDecisionInput,
+        session_id: Option<&str>,
+    ) -> Result<ApprovalOutcome, String> {
+        let approved = matches!(
+            decision,
+            ApprovalDecisionInput::Approve | ApprovalDecisionInput::AllowSession
+        );
+        let mut body = serde_json::Map::new();
+        body.insert("approvalId".into(), Value::String(approval_id.to_string()));
+        body.insert("approved".into(), Value::Bool(approved));
+        body.insert(
+            "decision".into(),
+            serde_json::to_value(decision).map_err(|e| e.to_string())?,
+        );
+        if let Some(session) = session_id {
+            body.insert("sessionId".into(), Value::String(session.to_string()));
+        }
+        let payload = self.request(
+            reqwest::Method::POST,
+            &format!("/approvals/{}", encode_query_component(approval_id)),
+            Some(Value::Object(body)),
+        )?;
+        serde_json::from_value(payload).map_err(|error| error.to_string())
     }
 
     /// Aprovação de tool pendente na sessão.
     pub fn pending_approval(&self, session: &str) -> Result<Option<HostApproval>, String> {
         let payload = self.request(
             reqwest::Method::GET,
-            &format!("/sessions/{}", session),
+            &format!("/sessions/{}", encode_query_component(session)),
             None,
         )?;
         let Some(approval) = payload.get("pendingApproval") else {
@@ -378,25 +716,10 @@ impl HostClient {
         if approval.is_null() {
             return Ok(None);
         }
-        Ok(Some(HostApproval {
-            id: approval
-                .get("id")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            tool: approval
-                .get("tool")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            arguments: approval
-                .get("arguments")
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-        }))
+        Ok(Some(parse_host_approval(approval)))
     }
 
-    /// Resolve uma aprovação de tool.
+    /// Resolve uma aprovação de tool (compatibilidade legada).
     pub fn approve_tool(
         &self,
         tool: &str,
@@ -414,7 +737,7 @@ impl HostClient {
         body.insert("approved".into(), Value::Bool(approved));
         self.request(
             reqwest::Method::POST,
-            &format!("/tools/{}/approve", tool),
+            &format!("/tools/{}/approve", encode_query_component(tool)),
             Some(Value::Object(body)),
         )
         .map(|_| ())
@@ -423,7 +746,7 @@ impl HostClient {
     pub fn cancel(&self, session: &str) -> Result<(), String> {
         self.request(
             reqwest::Method::POST,
-            &format!("/sessions/{}/cancel", session),
+            &format!("/sessions/{}/cancel", encode_query_component(session)),
             None,
         )
         .map(|_| ())
@@ -492,6 +815,58 @@ impl HostClient {
         Ok(response.matches)
     }
 
+    /// Consome o stream SSE global (`/events` no host ou `/api/events` no backend unificado).
+    pub fn stream_global_events_after(
+        &self,
+        after_id: Option<&str>,
+        mut on_event: impl FnMut(GlobalSseEvent),
+    ) -> Result<(), String> {
+        let endpoint = self.endpoint();
+        let base = endpoint.base.trim_end_matches('/');
+        let url = match after_id.filter(|id| !id.is_empty()) {
+            Some(cursor) => format!(
+                "{}/events?lastEventId={}",
+                base,
+                encode_query_component(cursor)
+            ),
+            None => format!("{}/events", base),
+        };
+        let mut request = self.stream_http.get(url);
+        if let Some(token) = &endpoint.token {
+            request = request
+                .header(CREDENTIAL_HEADER, token)
+                .header("authorization", format!("Bearer {}", token));
+        }
+        if let Some(cursor) = after_id.filter(|id| !id.is_empty()) {
+            request = request.header("last-event-id", cursor);
+        }
+        let response = request.send().map_err(|error| error.to_string())?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("o stream global recusou a conexão ({}).", status));
+        }
+
+        let mut reader = BufReader::new(response);
+        let mut acc = SseFrameAccumulator::default();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = reader
+                .read_line(&mut line)
+                .map_err(|error| error.to_string())?;
+            if read == 0 {
+                if let Some(event) = acc.flush() {
+                    on_event(event);
+                }
+                break;
+            }
+            if let Some(event) = acc.push_line(&line) {
+                on_event(event);
+            }
+        }
+        Ok(())
+    }
+
     /// Consome o stream SSE da sessão, chamando `on_event` para cada evento.
     ///
     /// A leitura é bloqueante: use em uma thread dedicada.
@@ -515,12 +890,13 @@ impl HostClient {
     ) -> Result<(), String> {
         let endpoint = self.endpoint();
         let base = endpoint.base.trim_end_matches('/');
+        let encoded_session = encode_query_component(session);
         let url = match after_id {
             Some(cursor) => format!(
                 "{}/sessions/{}/events?lastEventId={}",
-                base, session, cursor
+                base, encoded_session, cursor
             ),
-            None => format!("{}/sessions/{}/events", base, session),
+            None => format!("{}/sessions/{}/events", base, encoded_session),
         };
         let mut request = self.stream_http.get(url);
         if let Some(token) = &endpoint.token {
@@ -692,5 +1068,45 @@ mod tests {
 
         assert!(parse_sse_data_line("event: assistant.delta").is_none());
         assert!(parse_sse_data_line("data: not-json").is_none());
+    }
+
+    #[test]
+    fn parse_host_session_prefers_camel_case_state_and_updated_at() {
+        let json = serde_json::json!({
+            "id": "s1",
+            "title": "Teste",
+            "model": "m1",
+            "state": "running",
+            "updatedAt": "2026-12-07T10:00:00Z",
+            "workspace": "/tmp/ws",
+            "pinned": true,
+            "archived": false
+        });
+        let session = parse_host_session(&json);
+        assert_eq!(session.id, "s1");
+        assert_eq!(session.status, "running");
+        assert_eq!(session.updated_at, "2026-12-07T10:00:00Z");
+        assert_eq!(session.workspace.as_deref(), Some("/tmp/ws"));
+        assert!(session.pinned);
+        assert!(!session.archived);
+    }
+
+    #[test]
+    fn sse_frame_accumulator_parses_hub_and_host_events() {
+        let mut acc = SseFrameAccumulator::default();
+        assert!(acc.push_line(": keepalive\n").is_none());
+        assert!(acc.push_line("id: 7\n").is_none());
+        assert!(acc.push_line("event: session.created\n").is_none());
+        assert!(
+            acc.push_line(
+                "data: {\"id\":7,\"type\":\"session.created\",\"data\":{\"session\":{\"id\":\"s9\",\"state\":\"idle\"}}}\n"
+            )
+            .is_none()
+        );
+        let ev = acc.push_line("\n").expect("evento completo");
+        assert_eq!(ev.id, "7");
+        assert_eq!(ev.kind, "session.created");
+        assert_eq!(ev.session_id.as_deref(), Some("s9"));
+        assert_eq!(ev.data["session"]["state"], "idle");
     }
 }

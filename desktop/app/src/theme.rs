@@ -1,6 +1,23 @@
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, LazyLock};
 
-use gpui::Rgba;
+use gpui::{Image, ImageFormat, ImageSource, Rgba};
+
+/// Bytes embutidos da gravura oficial da marca (`brand/engraving.png`).
+pub const ENGRAVING_PNG_BYTES: &[u8] = include_bytes!("../../../brand/engraving.png");
+
+static ENGRAVING_IMAGE: LazyLock<Arc<Image>> =
+    LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Png, ENGRAVING_PNG_BYTES.to_vec())));
+
+/// Retorna a instância compartilhada da imagem embutida `brand/engraving.png`.
+pub fn engraving_image() -> Arc<Image> {
+    Arc::clone(&ENGRAVING_IMAGE)
+}
+
+/// Retorna o `ImageSource` pronto para `gpui::img(...)` com `brand/engraving.png`.
+pub fn engraving_image_source() -> ImageSource {
+    ImageSource::Image(engraving_image())
+}
 
 /// Modo de tema disponível em runtime. Dark é o padrão do clone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -36,7 +53,7 @@ impl ThemeMode {
     }
 }
 
-/// Paleta completa do design system (ver `DESIGN-SPEC.md`, seção 1).
+/// Paleta completa do design system (Obsidian Monochrome Dark & Crisp Light).
 ///
 /// Todos os aliases das tabelas dark/light estão presentes como campos
 /// públicos; os componentes leem sempre a paleta ativa via [`palette`].
@@ -102,86 +119,86 @@ pub struct Palette {
     pub diff_del_fg: Rgba,
 }
 
-/// Escala neutra "Warm Obsidian & Cream" comum aos tokens legados (hex RGB sem alfa).
+/// Escala neutra Obsidian Monochrome comum aos tokens legados (hex RGB sem alfa).
 pub mod neutral {
     pub const N00: u32 = 0xFFFFFF;
-    pub const N50: u32 = 0xF5EFE6;
-    pub const N55: u32 = 0xF7F3EC;
-    pub const N60: u32 = 0xF2EDE4;
-    pub const N75: u32 = 0xECE5D8;
-    pub const N90: u32 = 0xE7DFD2;
-    pub const N100: u32 = 0xE3DACB;
-    pub const N150: u32 = 0xDED4C4;
-    pub const N200: u32 = 0xD5CBB9;
-    pub const N300: u32 = 0xC9C0B1;
-    pub const N400: u32 = 0x9B9284;
-    pub const N500: u32 = 0x888072;
-    pub const N600: u32 = 0x787064;
-    pub const N700: u32 = 0x524B41;
-    pub const N750: u32 = 0x26231F;
-    pub const N800: u32 = 0x24211D;
-    pub const N850: u32 = 0x1A1815;
-    pub const N875: u32 = 0x151412;
-    pub const N900: u32 = 0x0E0D0C;
-    pub const N950: u32 = 0x11100F;
-    pub const N1000: u32 = 0x141311;
+    pub const N50: u32 = 0xEDEDF2;
+    pub const N55: u32 = 0xE2E2EA;
+    pub const N60: u32 = 0xD4D4DE;
+    pub const N75: u32 = 0xC4C4D0;
+    pub const N90: u32 = 0xB4B4C2;
+    pub const N100: u32 = 0xA8A8B6;
+    pub const N150: u32 = 0x9A9AA6;
+    pub const N200: u32 = 0x8A8A96;
+    pub const N300: u32 = 0x7E7E8A;
+    pub const N400: u32 = 0x6E6E78;
+    pub const N500: u32 = 0x5A5A64;
+    pub const N600: u32 = 0x484852;
+    pub const N700: u32 = 0x32323A;
+    pub const N750: u32 = 0x25252D;
+    pub const N800: u32 = 0x1E1E24;
+    pub const N850: u32 = 0x16161A;
+    pub const N875: u32 = 0x141418;
+    pub const N900: u32 = 0x121215;
+    pub const N950: u32 = 0x0D0D0F;
+    pub const N1000: u32 = 0x09090B;
 }
 
 const DARK: Palette = Palette {
-    bg_base: solid(0x11100F),
-    bg_layer_1: solid(0x151412),
-    bg_layer_2: solid(0x1A1815),
-    bg_layer_3: solid(0x24211D),
-    bg_overlay: solid(0x2B2722),
-    card_fill: solid(0x151412),
-    card_fill_hover: solid(0x1C1A17),
-    border_l1: transparent(0xF2E4CB14),
-    border_l2: transparent(0xF2E4CB26),
-    border_l3: transparent(0xF2E4CB40),
-    border_l4: transparent(0xF2E4CB66),
-    border_selected: solid(0xF2E4CB),
-    brand_primary: solid(0xF2E4CB),
-    brand_primary_hover: solid(0xFAF0DC),
-    label_on_color: solid(0x141311),
-    button_ghost_active: solid(0x2A2723),
-    button_ghost_hover: solid(0x332F2A),
-    button_elevated_fill: solid(0x1C1A17),
-    button_elevated_hover: solid(0x26231F),
-    button_elevated_active: solid(0x171513),
-    button_info_fill: solid(0xF2E4CB),
-    button_info_hover: solid(0xFAF0DC),
-    label_primary: solid(0xF5EFE6),
-    label_secondary: solid(0xC9C0B1),
-    label_tertiary: solid(0x9B9284),
-    label_caption: solid(0x787064),
-    interactive_bg_hover: transparent(0xF2E4CB12),
-    interactive_bg_active: transparent(0xF2E4CB20),
-    state_business_primary: solid(0xF2E4CB),
-    specific_bubble: solid(0x151412),
-    specific_bubble_highlight: solid(0x23201C),
-    specific_input_major: solid(0x141311),
-    specific_sidebar_fill: solid(0x0E0D0C),
-    sidebar_nav_item_active: transparent(0xF2E4CB16),
-    session_active_bg: solid(0x9D907E),
-    session_active_hover: solid(0xA89B89),
-    session_active_fg: solid(0x141311),
-    session_active_meta: solid(0x2E2A24),
-    session_active_dot: solid(0xFAF3E6),
-    specific_selector: solid(0x161513),
-    markdown_code_block: solid(0x141311),
-    surface_floating: solid(0x181613),
-    scrim: transparent(0x00000080),
-    tooltip_bg: solid(0x26231F),
+    bg_base: solid(0x0D0D0F),
+    bg_layer_1: solid(0x16161A),
+    bg_layer_2: solid(0x1E1E24),
+    bg_layer_3: solid(0x25252D),
+    bg_overlay: solid(0x2C2C36),
+    card_fill: solid(0x16161A),
+    card_fill_hover: solid(0x1E1E24),
+    border_l1: transparent(0xFFFFFF0F),
+    border_l2: transparent(0xFFFFFF17),
+    border_l3: transparent(0xFFFFFF1F),
+    border_l4: transparent(0xFFFFFF2E),
+    border_selected: solid(0xEFEFEF),
+    brand_primary: solid(0xEFEFEF),
+    brand_primary_hover: solid(0xFFFFFF),
+    label_on_color: solid(0x0D0D0F),
+    button_ghost_active: solid(0x25252D),
+    button_ghost_hover: solid(0x1E1E24),
+    button_elevated_fill: solid(0x16161A),
+    button_elevated_hover: solid(0x1E1E24),
+    button_elevated_active: solid(0x121215),
+    button_info_fill: solid(0xEFEFEF),
+    button_info_hover: solid(0xFFFFFF),
+    label_primary: solid(0xEDEDF2),
+    label_secondary: solid(0x9A9AA6),
+    label_tertiary: solid(0x6E6E78),
+    label_caption: solid(0x6E6E78),
+    interactive_bg_hover: transparent(0xFFFFFF0D),
+    interactive_bg_active: transparent(0xFFFFFF17),
+    state_business_primary: solid(0xE8833A),
+    specific_bubble: solid(0x16161A),
+    specific_bubble_highlight: solid(0x1E1E24),
+    specific_input_major: solid(0x16161A),
+    specific_sidebar_fill: solid(0x121215),
+    sidebar_nav_item_active: solid(0x1E1E24),
+    session_active_bg: solid(0x1E1E24),
+    session_active_hover: solid(0x25252D),
+    session_active_fg: solid(0xEDEDF2),
+    session_active_meta: solid(0x9A9AA6),
+    session_active_dot: solid(0xE8833A),
+    specific_selector: solid(0x16161A),
+    markdown_code_block: solid(0x121215),
+    surface_floating: solid(0x16161A),
+    scrim: transparent(0x00000099),
+    tooltip_bg: solid(0x1E1E24),
     state_success: solid(0x4ADE80),
     state_warn: solid(0xF59E0B),
     state_error: solid(0xF25A5A),
     state_error_wash: transparent(0xF25A5A24),
-    state_done: solid(0xD8B480),
-    approval_amber: solid(0xF7AD31),
-    approval_amber_wash: transparent(0xF7AD311F),
-    send_icon: solid(0x141311),
-    code_inline_bg: transparent(0xF2E4CB14),
-    accent_wash: transparent(0xF2E4CB1A),
+    state_done: solid(0xE8833A),
+    approval_amber: solid(0xE8833A),
+    approval_amber_wash: transparent(0xE8833A1F),
+    send_icon: solid(0x0D0D0F),
+    code_inline_bg: transparent(0xFFFFFF12),
+    accent_wash: transparent(0xE8833A1F),
     diff_add_bg: transparent(0x22C55E22),
     diff_add_fg: solid(0x4ADE80),
     diff_del_bg: transparent(0xF25A5A22),
@@ -227,7 +244,7 @@ const LIGHT: Palette = Palette {
     session_active_hover: solid(0xDAD0BF),
     session_active_fg: solid(0x161412),
     session_active_meta: solid(0x5A5145),
-    session_active_dot: solid(0x7A6348),
+    session_active_dot: solid(0xE8833A),
     specific_selector: solid(0xF4EFE6),
     markdown_code_block: solid(0xF4EFE6),
     surface_floating: solid(0xFFFFFF),
@@ -320,107 +337,84 @@ pub fn alpha_of(base: Rgba, alpha: f32) -> Rgba {
     Rgba { a: alpha, ..base }
 }
 
-/// Aliases de compatibilidade com o código existente (tema dark).
-///
-/// Consumidores antigos continuam compilando com `solid(color::X)`; telas
-/// novas devem preferir `theme::palette()` para respeitar a troca em runtime.
+/// Aliases de compatibilidade com o código existente (tema dark Obsidian Monochrome).
 pub mod color {
     use super::neutral::*;
 
-    /// Ação principal (brand-primary do dark: warm cream).
-    pub const ACCENT: u32 = 0xF2E4CB;
-    /// Texto sobre a ação principal.
-    pub const ACCENT_INK: u32 = 0x141311;
-    /// Fundo da janela.
-    pub const CANVAS: u32 = 0x11100F;
-    /// Barra lateral.
-    pub const RAIL: u32 = 0x0E0D0C;
-    /// Superfície de painéis (card-fill).
-    pub const PANEL: u32 = 0x151412;
-    /// Controles e campos (bg-layer-2).
-    pub const CONTROL: u32 = 0x1A1815;
-    /// Linha de um pixel (aproximação sólida de border-l4).
-    pub const LINE: u32 = 0x3A342D;
-    /// Texto principal.
-    pub const INK: u32 = 0xF5EFE6;
-    /// Texto secundário.
-    pub const MUTED: u32 = 0x9B9284;
-    /// Estado de sucesso.
+    pub const ACCENT: u32 = 0xEFEFEF;
+    pub const ACCENT_INK: u32 = 0x0D0D0F;
+    pub const CANVAS: u32 = 0x0D0D0F;
+    pub const RAIL: u32 = 0x121215;
+    pub const PANEL: u32 = 0x16161A;
+    pub const CONTROL: u32 = 0x1E1E24;
+    pub const LINE: u32 = 0x2A2A32;
+    pub const INK: u32 = 0xEDEDF2;
+    pub const MUTED: u32 = 0x9A9AA6;
     pub const READY: u32 = 0x4ADE80;
-    /// Erro.
     pub const ERROR: u32 = 0xF25A5A;
-    /// Superfície de ação destrutiva.
-    pub const DANGER_SURFACE: u32 = 0x1A1815;
+    pub const DANGER_SURFACE: u32 = 0x1E1E24;
 
-    /// Rampa de calor (do escuro ao claro).
     pub const HEAT_0: u32 = N800;
     pub const HEAT_1: u32 = N700;
     pub const HEAT_2: u32 = N600;
     pub const HEAT_3: u32 = N400;
     pub const HEAT_4: u32 = N300;
 
-    /// Rampa dos gráficos (do claro ao escuro).
     pub const CHART_1: u32 = N400;
     pub const CHART_2: u32 = N600;
     pub const CHART_3: u32 = N700;
     pub const CHART_4: u32 = N750;
 
-    // Aliases UPPER_SNAKE da DESIGN-SPEC (tema dark) para consumidores novos.
-    pub const BG_BASE: u32 = 0x11100F;
-    pub const BG_LAYER_1: u32 = 0x151412;
-    pub const BG_LAYER_2: u32 = 0x1A1815;
-    pub const BG_LAYER_3: u32 = 0x24211D;
-    pub const BG_OVERLAY: u32 = 0x2B2722;
-    pub const CARD_FILL: u32 = 0x151412;
-    pub const CARD_FILL_HOVER: u32 = 0x1C1A17;
-    /// Aproximação sólida de border-l1.
-    pub const BORDER_L1: u32 = 0x24211D;
-    /// Aproximação sólida de border-l2.
-    pub const BORDER_L2: u32 = 0x322D27;
-    /// Aproximação sólida de border-l3.
-    pub const BORDER_L3: u32 = 0x463F36;
-    /// Aproximação sólida de border-l4.
-    pub const BORDER_L4: u32 = 0x62584B;
-    pub const BORDER_SELECTED: u32 = 0xF2E4CB;
-    pub const BRAND_PRIMARY: u32 = 0xF2E4CB;
-    pub const BRAND_PRIMARY_HOVER: u32 = 0xFAF0DC;
-    pub const LABEL_PRIMARY: u32 = 0xF5EFE6;
-    pub const LABEL_SECONDARY: u32 = 0xC9C0B1;
-    pub const LABEL_TERTIARY: u32 = 0x9B9284;
-    pub const LABEL_CAPTION: u32 = 0x787064;
-    pub const LABEL_ON_COLOR: u32 = 0x141311;
-    pub const BUTTON_GHOST_ACTIVE: u32 = 0x2A2723;
-    pub const BUTTON_GHOST_HOVER: u32 = 0x332F2A;
-    pub const BUTTON_ELEVATED_FILL: u32 = 0x1C1A17;
-    pub const INFO_FILL: u32 = 0xF2E4CB;
-    pub const INFO_HOVER: u32 = 0xFAF0DC;
-    pub const BUSINESS_PRIMARY: u32 = 0xF2E4CB;
-    pub const BUBBLE: u32 = 0x151412;
-    pub const BUBBLE_HIGHLIGHT: u32 = 0x23201C;
-    pub const INPUT_MAJOR: u32 = 0x141311;
-    pub const SIDEBAR_FILL: u32 = 0x0E0D0C;
-    pub const SIDEBAR_NAV_ITEM_ACTIVE: u32 = 0x24211D;
-    pub const NAV_ITEM_ACTIVE: u32 = 0x24211D;
-    pub const SELECTOR: u32 = 0x161513;
-    pub const MARKDOWN_CODE_BLOCK: u32 = 0x141311;
-    pub const TOOLTIP_BG: u32 = 0x26231F;
+    pub const BG_BASE: u32 = 0x0D0D0F;
+    pub const BG_LAYER_1: u32 = 0x16161A;
+    pub const BG_LAYER_2: u32 = 0x1E1E24;
+    pub const BG_LAYER_3: u32 = 0x25252D;
+    pub const BG_OVERLAY: u32 = 0x2C2C36;
+    pub const CARD_FILL: u32 = 0x16161A;
+    pub const CARD_FILL_HOVER: u32 = 0x1E1E24;
+    pub const BORDER_L1: u32 = 0x1E1E24;
+    pub const BORDER_L2: u32 = 0x26262E;
+    pub const BORDER_L3: u32 = 0x30303A;
+    pub const BORDER_L4: u32 = 0x42424E;
+    pub const BORDER_SELECTED: u32 = 0xEFEFEF;
+    pub const BRAND_PRIMARY: u32 = 0xEFEFEF;
+    pub const BRAND_PRIMARY_HOVER: u32 = 0xFFFFFF;
+    pub const LABEL_PRIMARY: u32 = 0xEDEDF2;
+    pub const LABEL_SECONDARY: u32 = 0x9A9AA6;
+    pub const LABEL_TERTIARY: u32 = 0x6E6E78;
+    pub const LABEL_CAPTION: u32 = 0x6E6E78;
+    pub const LABEL_ON_COLOR: u32 = 0x0D0D0F;
+    pub const BUTTON_GHOST_ACTIVE: u32 = 0x25252D;
+    pub const BUTTON_GHOST_HOVER: u32 = 0x1E1E24;
+    pub const BUTTON_ELEVATED_FILL: u32 = 0x16161A;
+    pub const INFO_FILL: u32 = 0xEFEFEF;
+    pub const INFO_HOVER: u32 = 0xFFFFFF;
+    pub const BUSINESS_PRIMARY: u32 = 0xE8833A;
+    pub const BUBBLE: u32 = 0x16161A;
+    pub const BUBBLE_HIGHLIGHT: u32 = 0x1E1E24;
+    pub const INPUT_MAJOR: u32 = 0x16161A;
+    pub const SIDEBAR_FILL: u32 = 0x121215;
+    pub const SIDEBAR_NAV_ITEM_ACTIVE: u32 = 0x1E1E24;
+    pub const NAV_ITEM_ACTIVE: u32 = 0x1E1E24;
+    pub const SELECTOR: u32 = 0x16161A;
+    pub const MARKDOWN_CODE_BLOCK: u32 = 0x121215;
+    pub const TOOLTIP_BG: u32 = 0x1E1E24;
     pub const SUCCESS: u32 = 0x4ADE80;
     pub const STATE_SUCCESS: u32 = 0x4ADE80;
     pub const WARN: u32 = 0xF59E0B;
     pub const STATE_WARN: u32 = 0xF59E0B;
-    pub const DONE: u32 = 0xD8B480;
-    pub const STATE_DONE: u32 = 0xD8B480;
+    pub const DONE: u32 = 0xE8833A;
+    pub const STATE_DONE: u32 = 0xE8833A;
     pub const STATE_ERROR: u32 = 0xF25A5A;
-    pub const APPROVAL_AMBER: u32 = 0xF7AD31;
+    pub const APPROVAL_AMBER: u32 = 0xE8833A;
 
-    // Aliases em RGBA (0xRRGGBBAA) para `gpui::rgba`.
-    pub const BORDER_L1_RGBA: u32 = 0xF2E4CB14;
-    pub const BORDER_L2_RGBA: u32 = 0xF2E4CB26;
-    pub const BORDER_L3_RGBA: u32 = 0xF2E4CB40;
-    pub const BORDER_L4_RGBA: u32 = 0xF2E4CB66;
-    pub const HOVER_WASH_RGBA: u32 = 0xF2E4CB12;
-    pub const APPROVAL_AMBER_STRIP_RGBA: u32 = 0xF7AD311F;
-    pub const STATE_ERROR_WASH_RGBA: u32 = 0xF25A5A26;
+    pub const BORDER_L1_RGBA: u32 = 0xFFFFFF0F;
+    pub const BORDER_L2_RGBA: u32 = 0xFFFFFF17;
+    pub const BORDER_L3_RGBA: u32 = 0xFFFFFF1F;
+    pub const BORDER_L4_RGBA: u32 = 0xFFFFFF2E;
+    pub const HOVER_WASH_RGBA: u32 = 0xFFFFFF0D;
+    pub const APPROVAL_AMBER_STRIP_RGBA: u32 = 0xE8833A1F;
+    pub const STATE_ERROR_WASH_RGBA: u32 = 0xF25A5A24;
 }
 
 /// Raios de canto do design system, em pixels.
@@ -467,7 +461,9 @@ mod tests {
     #[test]
     fn dark_e_padrao_e_paleta_respeita_o_modo() {
         assert_eq!(mode(), ThemeMode::Dark);
-        assert_eq!(palette().bg_base, solid(0x11100F));
+        assert_eq!(palette().bg_base, solid(0x0D0D0F));
+        assert_eq!(palette().specific_sidebar_fill, solid(0x121215));
+        assert_eq!(palette().session_active_dot, solid(0xE8833A));
         set_mode(ThemeMode::Light);
         assert_eq!(mode(), ThemeMode::Light);
         assert_eq!(palette().bg_base, solid(0xFAF7F2));
@@ -489,5 +485,11 @@ mod tests {
             assert!(p.brand_primary.b <= p.brand_primary.r);
             assert!(p.state_business_primary.b <= p.state_business_primary.r);
         }
+    }
+
+    #[test]
+    fn embedded_engraving_asset_is_valid_png() {
+        assert!(ENGRAVING_PNG_BYTES.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(matches!(engraving_image_source(), ImageSource::Image(_)));
     }
 }

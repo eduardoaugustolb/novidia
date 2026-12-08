@@ -11,8 +11,10 @@ use gpui::{
 use crate::app::{DragKind, DragState, Playground, Section, drag_target_width};
 use crate::theme::palette;
 use crate::ui::frame::{self, Columns, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT};
+use crate::ui::layout::{HEADER_H, PAGE_PAD_X, PAGE_PAD_Y};
 use crate::ui::motion::{
-    DURATION_SHEET, DURATION_TOAST, ease_drawer, ease_out_emil, shadow_sheet, shadow_toast,
+    DURATION_EXIT, DURATION_FAST, DURATION_NORMAL, DURATION_SHEET, DURATION_TOAST, ease_drawer,
+    ease_in_out_emil, ease_out_emil, shadow_sheet, shadow_toast,
 };
 
 /// Largura da faixa sensível ao arrasto das colunas.
@@ -76,15 +78,17 @@ pub fn header(
     let title: SharedString = title.into();
     let subtitle: SharedString = subtitle.into();
     let palette = palette();
+    let show_sidebar_btn = app.layout.is_collapsed() || app.layout.is_narrow();
     div()
         .flex()
         .flex_col()
+        .justify_center()
+        .min_h(px(HEADER_H + 16.))
         .gap(px(2.))
-        .px(px(20.))
-        .pt(px(16.))
-        .pb(px(12.))
+        .px(px(PAGE_PAD_X))
+        .py(px(12.))
         .border_b_1()
-        .border_color(palette.border_l2)
+        .border_color(palette.border_l1)
         .child(
             div()
                 .flex()
@@ -97,7 +101,9 @@ pub fn header(
                         .items_center()
                         .gap(px(10.))
                         .min_w_0()
-                        .child(sidebar_toggle_button(app, cx))
+                        .when(show_sidebar_btn, |this| {
+                            this.child(sidebar_toggle_button(app, cx))
+                        })
                         .child(
                             div()
                                 .flex()
@@ -125,9 +131,15 @@ pub fn header(
         )
 }
 
-/// Conteúdo do slot `main`: a conversa (padrão) ou um painel global.
-pub fn main_slot(app: &Playground, window: &Window, cx: &mut Context<Playground>) -> Div {
-    match app.section {
+/// Conteúdo do slot `main`: a conversa (padrão) ou um painel global,
+/// com transição suave ao alternar entre seções.
+pub fn main_slot(
+    app: &Playground,
+    window: &Window,
+    cx: &mut Context<Playground>,
+) -> gpui::AnyElement {
+    let section_key = app.section as usize;
+    let inner = match app.section {
         Section::Conversation => div()
             .flex_1()
             .min_w_0()
@@ -144,7 +156,24 @@ pub fn main_slot(app: &Playground, window: &Window, cx: &mut Context<Playground>
             .h_full()
             .child(crate::ui::settings::settings(app, cx)),
         Section::Automation => {
-            let actions = div().flex().items_center().gap(px(8.));
+            let actions = div().flex().items_center().gap(px(8.)).child(
+                crate::ui::widgets::button(
+                    if app.schedule_form_open {
+                        "Fechar formulário"
+                    } else {
+                        "+ Agendar tarefa"
+                    },
+                    !app.schedule_form_open,
+                    cx.listener(|app, _event, window, cx| {
+                        app.schedule_form_open = !app.schedule_form_open;
+                        app.schedule_form_error = None;
+                        if app.schedule_form_open {
+                            app.schedule_prompt_focus.focus(window);
+                        }
+                        cx.notify();
+                    }),
+                ),
+            );
             div()
                 .flex()
                 .flex_col()
@@ -163,30 +192,67 @@ pub fn main_slot(app: &Playground, window: &Window, cx: &mut Context<Playground>
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .px(px(20.))
-                        .pb(px(24.))
-                        .child(crate::ui::schedule::render(app, cx)),
+                        .px(px(PAGE_PAD_X))
+                        .py(px(PAGE_PAD_Y))
+                        .child(crate::ui::schedule::render(app, window, cx)),
                 )
         }
-        Section::Plugins => div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_w_0()
-            .child(header(
-                app,
-                cx,
-                app.section.label(),
-                app.section.note(),
-                div(),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(crate::ui::views::plugins_panel(app, cx)),
-            ),
-    }
+        Section::Plugins => {
+            let actions = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(crate::ui::widgets::button(
+                    "Importar pasta…",
+                    false,
+                    cx.listener(|app, _event, _window, cx| {
+                        app.import_skill_folder(cx);
+                    }),
+                ))
+                .child(crate::ui::widgets::button(
+                    if app.skill_form_open {
+                        "Fechar"
+                    } else {
+                        "+ Nova skill"
+                    },
+                    !app.skill_form_open,
+                    cx.listener(|app, _event, window, cx| {
+                        app.skill_form_open = !app.skill_form_open;
+                        app.skill_form_error = None;
+                        if app.skill_form_open {
+                            app.skill_name_focus.focus(window);
+                        }
+                        cx.notify();
+                    }),
+                ));
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .min_w_0()
+                .child(header(
+                    app,
+                    cx,
+                    app.section.label(),
+                    app.section.note(),
+                    actions,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(crate::ui::views::plugins_panel(app, window, cx)),
+                )
+        }
+    };
+
+    inner
+        .with_animation(
+            ("main-slot-enter", section_key),
+            Animation::new(DURATION_NORMAL).with_easing(ease_out_emil),
+            |element, delta| element.opacity(delta),
+        )
+        .into_any_element()
 }
 
 /// Handle de resize entre duas colunas.
@@ -263,25 +329,36 @@ fn drag_handle(app: &Playground, cx: &mut Context<Playground>, side: DragKind) -
         )
 }
 
-/// Coluna do painel direito, ancorada à borda direita do frame.
+/// Coluna do painel direito, ancorada à borda direita do frame com abertura deslizante.
 fn rightbar_column(
     app: &Playground,
     window: &Window,
     cx: &mut Context<Playground>,
     width: f32,
-) -> Div {
+) -> gpui::AnyElement {
     if width <= 0.0 || !app.layout.rightbar_shown {
-        return div().w(px(0.)).flex_none();
+        return div().w(px(0.)).flex_none().into_any_element();
     }
     let palette = palette();
     div()
         .w(px(width))
         .flex_none()
         .h_full()
+        .overflow_hidden()
         .border_l_1()
         .border_color(palette.border_l2)
         .bg(palette.bg_base)
         .child(crate::ui::rightbar::rightbar(app, window, cx))
+        .with_animation(
+            "rightbar-column-enter",
+            Animation::new(DURATION_SHEET).with_easing(ease_drawer),
+            move |element, delta| {
+                element
+                    .w(px(width * (0.25 + 0.75 * delta)))
+                    .opacity(0.2 + 0.8 * delta)
+            },
+        )
+        .into_any_element()
 }
 
 /// Drawer sobreposto para a sidebar quando a janela é estreita e o usuário abriu o menu.
@@ -397,6 +474,69 @@ fn toast_overlay(app: &Playground, cx: &mut Context<Playground>) -> Option<gpui:
         palette.state_success
     };
 
+    let pill = div()
+        .id("shell-toast-pill")
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .max_w(px(480.))
+        .px(px(14.))
+        .py(px(9.))
+        .rounded(px(14.))
+        .bg(palette.surface_floating)
+        .border_1()
+        .border_color(palette.border_l2)
+        .shadow(shadow_toast())
+        .occlude()
+        .child(div().size(px(7.)).rounded_full().flex_none().bg(dot_color))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(palette.label_primary)
+                .child(message),
+        )
+        .child(
+            div()
+                .id("shell-toast-close")
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(20.))
+                .rounded_full()
+                .text_xs()
+                .text_color(palette.label_caption)
+                .hover(|style| {
+                    style
+                        .bg(palette.interactive_bg_hover)
+                        .text_color(palette.label_primary)
+                })
+                .active(|style| style.bg(palette.interactive_bg_active))
+                .on_click(cx.listener(|app, _event, _window, cx| {
+                    app.dismiss_toast(cx);
+                }))
+                .child("×"),
+        );
+
+    let animated_pill = if app.toast_closing {
+        pill.with_animation(
+            ("shell-toast-exit", app.toast_id),
+            Animation::new(DURATION_EXIT).with_easing(ease_in_out_emil),
+            |element, delta| element.mt(px(-10.0 * delta)).opacity(1.0 - delta),
+        )
+        .into_any_element()
+    } else {
+        pill.with_animation(
+            ("shell-toast-enter", app.toast_id),
+            Animation::new(DURATION_TOAST).with_easing(ease_out_emil),
+            |element, delta| element.mt(px(-10.0 * (1.0 - delta))).opacity(delta),
+        )
+        .into_any_element()
+    };
+
     Some(
         deferred(
             div()
@@ -408,59 +548,7 @@ fn toast_overlay(app: &Playground, cx: &mut Context<Playground>) -> Option<gpui:
                 .flex()
                 .justify_center()
                 .px(px(16.))
-                .child(
-                    div()
-                        .id("shell-toast-pill")
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .max_w(px(480.))
-                        .px(px(14.))
-                        .py(px(9.))
-                        .rounded(px(14.))
-                        .bg(palette.surface_floating)
-                        .border_1()
-                        .border_color(palette.border_l2)
-                        .shadow(shadow_toast())
-                        .occlude()
-                        .child(div().size(px(7.)).rounded_full().flex_none().bg(dot_color))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(palette.label_primary)
-                                .child(message),
-                        )
-                        .child(
-                            div()
-                                .id("shell-toast-close")
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(20.))
-                                .rounded_full()
-                                .text_xs()
-                                .text_color(palette.label_caption)
-                                .hover(|style| {
-                                    style
-                                        .bg(palette.interactive_bg_hover)
-                                        .text_color(palette.label_primary)
-                                })
-                                .active(|style| style.bg(palette.interactive_bg_active))
-                                .on_click(cx.listener(|app, _event, _window, cx| {
-                                    app.dismiss_toast(cx);
-                                }))
-                                .child("×"),
-                        )
-                        .with_animation(
-                            ("shell-toast-enter", app.toast_id),
-                            Animation::new(DURATION_TOAST).with_easing(ease_out_emil),
-                            |element, delta| element.mt(px(-8.0 * (1.0 - delta))).opacity(delta),
-                        ),
-                )
+                .child(animated_pill)
                 .into_any_element(),
         )
         .into_any_element(),
@@ -530,7 +618,12 @@ pub fn frame(app: &Playground, window: &Window, cx: &mut Context<Playground>) ->
                     .w(px(cols.sidebar))
                     .flex_none()
                     .h_full()
-                    .child(crate::ui::sidebar::sidebar(app, window, cx)),
+                    .child(crate::ui::sidebar::sidebar(app, window, cx))
+                    .with_animation(
+                        "shell-sidebar-enter",
+                        Animation::new(DURATION_FAST).with_easing(ease_out_emil),
+                        |element, delta| element.opacity(0.35 + 0.65 * delta),
+                    ),
             )
             .child(drag_handle(app, cx, DragKind::Sidebar));
     } else if !is_drawer {
@@ -539,7 +632,12 @@ pub fn frame(app: &Playground, window: &Window, cx: &mut Context<Playground>) ->
                 .w(px(SIDEBAR_COLLAPSED))
                 .flex_none()
                 .h_full()
-                .child(crate::ui::sidebar::sidebar_rail(app, cx)),
+                .child(crate::ui::sidebar::sidebar_rail(app, cx))
+                .with_animation(
+                    "shell-sidebar-rail-enter",
+                    Animation::new(DURATION_FAST).with_easing(ease_out_emil),
+                    |element, delta| element.opacity(0.35 + 0.65 * delta),
+                ),
         );
     }
 
@@ -574,6 +672,12 @@ pub fn frame(app: &Playground, window: &Window, cx: &mut Context<Playground>) ->
     }
     if let Some(shortcuts) = crate::ui::shortcuts::dialog(app, window, cx) {
         root = root.child(shortcuts);
+    }
+    if let Some(projects) = crate::ui::projects::dialog(app, window, cx) {
+        root = root.child(projects);
+    }
+    if let Some(onboarding) = crate::ui::onboarding::dialog(app, window, cx) {
+        root = root.child(onboarding);
     }
     if let Some(toast) = toast_overlay(app, cx) {
         root = root.child(toast);

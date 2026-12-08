@@ -107,9 +107,79 @@ pub fn state_dot(color: gpui::Rgba) -> Div {
     div()
         .size(px(10.))
         .flex()
+        .flex_none()
         .items_center()
         .justify_center()
         .child(div().size(px(6.)).rounded(px(3.)).bg(color))
+}
+
+/// Dimensões exatas do controle radio (16px com borda de 1px = área interna 14px;
+/// núcleo de 6px => margem exata de 4px em todos os lados, sem arredondamento).
+pub const RADIO_OUTER_PX: f32 = 16.0;
+pub const RADIO_INNER_PX: f32 = 6.0;
+
+/// Indicador circular de escolha única (`radio`) com núcleo perfeitamente centralizado.
+pub fn radio_dot(selected: bool) -> Div {
+    let p = palette();
+    div()
+        .size(px(RADIO_OUTER_PX))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if selected {
+            p.state_business_primary
+        } else {
+            p.border_l3
+        })
+        .bg(if selected {
+            alpha_of(p.state_business_primary, 0.16)
+        } else {
+            p.bg_layer_1
+        })
+        .when(selected, |this| {
+            this.child(
+                div()
+                    .size(px(RADIO_INNER_PX))
+                    .rounded_full()
+                    .bg(p.state_business_primary),
+            )
+        })
+}
+
+/// Indicador quadrado de múltipla escolha (`checkbox`) com marca centralizada.
+pub fn checkbox_box(selected: bool) -> Div {
+    let p = palette();
+    div()
+        .size(px(RADIO_OUTER_PX))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if selected {
+            p.state_business_primary
+        } else {
+            p.border_l3
+        })
+        .bg(if selected {
+            p.state_business_primary
+        } else {
+            p.bg_layer_1
+        })
+        .when(selected, |this| {
+            this.child(
+                div()
+                    .text_size(px(10.))
+                    .line_height(px(10.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(p.label_on_color)
+                    .child("✓"),
+            )
+        })
 }
 
 /// Badge/pill com ponto de estado e texto (a cor nunca substitui o rótulo).
@@ -488,5 +558,14 @@ mod tests {
         assert_eq!(radius::MD, 12.0);
         assert_eq!(radius::PANEL, 28.0);
         assert_eq!(type_size::BODY, 14.0);
+    }
+
+    #[test]
+    fn radio_dot_centering_uses_even_margin() {
+        // Borda de 1px de cada lado => área interna = RADIO_OUTER_PX - 2.0
+        let inner_box = RADIO_OUTER_PX - 2.0;
+        let remaining = inner_box - RADIO_INNER_PX;
+        assert_eq!(remaining % 2.0, 0.0);
+        assert_eq!(remaining / 2.0, 4.0);
     }
 }

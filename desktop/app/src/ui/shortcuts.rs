@@ -4,13 +4,16 @@
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Div, FontWeight, MouseButton, SharedString, StatefulInteractiveElement, Window,
-    deferred, div, px,
+    Animation, AnimationExt, Context, Div, FontWeight, MouseButton, SharedString,
+    StatefulInteractiveElement, Window, deferred, div, px,
 };
 
 use crate::app::Playground;
 use crate::theme::{palette, radius};
-use crate::ui::motion::shadow_sheet;
+use crate::ui::motion::{
+    DURATION_EXIT, DURATION_NORMAL, DURATION_SHEET, ease_drawer, ease_in_out_emil, ease_out_emil,
+    shadow_sheet,
+};
 
 /// Descrição de um atalho de teclado do aplicativo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,97 +188,128 @@ pub fn dialog(
 
     let list_body = grouped_list(&items);
 
-    Some(
-        deferred(
+    let closing = app.shortcuts_closing;
+    let panel_base = div()
+        .id("shortcuts-dialog-panel")
+        .w(px(480.))
+        .max_h(px(560.))
+        .flex()
+        .flex_col()
+        .rounded(px(radius::XL))
+        .bg(p.surface_floating)
+        .border_1()
+        .border_color(p.border_l3)
+        .shadow(shadow_sheet())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+            cx.stop_propagation();
+        })
+        .child(
             div()
-                .id("shortcuts-dialog-backdrop")
-                .absolute()
-                .inset_0()
                 .flex()
                 .items_center()
-                .justify_center()
-                .p(px(24.))
-                .bg(p.scrim)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|app, _event, _window, cx| {
-                        app.shortcuts_open = false;
-                        app.shortcuts_search.clear();
-                        cx.notify();
-                    }),
+                .justify_between()
+                .px(px(18.))
+                .pt(px(16.))
+                .pb(px(12.))
+                .border_b_1()
+                .border_color(p.border_l2)
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.label_primary)
+                        .child("Atalhos de teclado"),
                 )
                 .child(
                     div()
-                        .id("shortcuts-dialog-panel")
-                        .w(px(480.))
-                        .max_h(px(560.))
+                        .id("shortcuts-dialog-close")
+                        .cursor_pointer()
                         .flex()
-                        .flex_col()
-                        .rounded(px(radius::XL))
-                        .bg(p.surface_floating)
-                        .border_1()
-                        .border_color(p.border_l3)
-                        .shadow(shadow_sheet())
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                            cx.stop_propagation();
+                        .items_center()
+                        .justify_center()
+                        .size(px(26.))
+                        .rounded(px(radius::SM))
+                        .text_sm()
+                        .text_color(p.label_caption)
+                        .hover(|style| {
+                            style
+                                .bg(palette().interactive_bg_hover)
+                                .text_color(palette().label_primary)
                         })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .px(px(18.))
-                                .pt(px(16.))
-                                .pb(px(12.))
-                                .border_b_1()
-                                .border_color(p.border_l2)
-                                .child(
-                                    div()
-                                        .text_size(px(16.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.label_primary)
-                                        .child("Atalhos de teclado"),
-                                )
-                                .child(
-                                    div()
-                                        .id("shortcuts-dialog-close")
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .size(px(26.))
-                                        .rounded(px(radius::SM))
-                                        .text_sm()
-                                        .text_color(p.label_caption)
-                                        .hover(|style| {
-                                            style
-                                                .bg(palette().interactive_bg_hover)
-                                                .text_color(palette().label_primary)
-                                        })
-                                        .on_click(cx.listener(|app, _event, _window, cx| {
-                                            app.shortcuts_open = false;
-                                            app.shortcuts_search.clear();
-                                            cx.notify();
-                                        }))
-                                        .child("×"),
-                                ),
-                        )
-                        .child(div().px(px(16.)).pt(px(12.)).child(search_bar))
-                        .child(
-                            div()
-                                .id("shortcuts-dialog-scroll")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .p(px(16.))
-                                .child(list_body),
-                        ),
-                )
-                .into_any_element(),
+                        .on_click(cx.listener(|app, _event, _window, cx| {
+                            app.shortcuts_search.clear();
+                            app.close_shortcuts_dialog(cx);
+                        }))
+                        .child("×"),
+                ),
         )
-        .into_any_element(),
-    )
+        .child(div().px(px(16.)).pt(px(12.)).child(search_bar))
+        .child(
+            div()
+                .id("shortcuts-dialog-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(16.))
+                .child(list_body),
+        );
+
+    let panel = if closing {
+        panel_base
+            .with_animation(
+                "shortcuts-panel-exit",
+                Animation::new(DURATION_EXIT).with_easing(ease_in_out_emil),
+                |el, delta| el.mt(px(12.0 * delta)).opacity(1.0 - delta),
+            )
+            .into_any_element()
+    } else {
+        panel_base
+            .with_animation(
+                "shortcuts-panel-enter",
+                Animation::new(DURATION_SHEET).with_easing(ease_drawer),
+                |el, delta| el.mt(px(16.0 * (1.0 - delta))).opacity(delta),
+            )
+            .into_any_element()
+    };
+
+    let backdrop = div()
+        .id("shortcuts-dialog-backdrop")
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.))
+        .bg(p.scrim)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, _event, _window, cx| {
+                app.shortcuts_search.clear();
+                app.close_shortcuts_dialog(cx);
+            }),
+        )
+        .child(panel);
+
+    let animated_backdrop = if closing {
+        backdrop
+            .with_animation(
+                "shortcuts-backdrop-exit",
+                Animation::new(DURATION_EXIT).with_easing(ease_in_out_emil),
+                |el, delta| el.opacity(1.0 - delta),
+            )
+            .into_any_element()
+    } else {
+        backdrop
+            .with_animation(
+                "shortcuts-backdrop-enter",
+                Animation::new(DURATION_NORMAL).with_easing(ease_out_emil),
+                |el, delta| el.opacity(delta),
+            )
+            .into_any_element()
+    };
+
+    Some(deferred(animated_backdrop).into_any_element())
 }
 
 /// Linhas agrupadas por categoria, reutilizadas no diálogo e em Settings > Atalhos.

@@ -2,12 +2,14 @@ use std::cell::RefCell;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton,
-    SharedString, StatefulInteractiveElement, Window, deferred, div, px,
+    Animation, AnimationExt, ClipboardItem, Context, Div, FocusHandle, HighlightStyle, Hsla,
+    KeyDownEvent, MouseButton, SharedString, StatefulInteractiveElement, StyledText, Window,
+    deferred, div, px,
 };
 
+use crate::api::ApprovalMode;
 use crate::app::{Playground, RightbarTab, Section};
-use crate::theme::{ThemeMode, mode, palette, radius, set_mode};
+use crate::theme::{ThemeMode, alpha_of, mode, palette, radius, set_mode};
 use crate::ui::icons::{self, IconKind};
 use crate::ui::layout::RightbarMode;
 use crate::ui::motion::{
@@ -48,13 +50,12 @@ const HISTORY_LIMIT: usize = 100;
 const UNDO_LIMIT: usize = 50;
 
 /// Métricas do card do compositor.
-const CARD_RADIUS: f32 = 18.0;
-const FIELD_MIN_HEIGHT: f32 = 36.0;
-const FIELD_HERO_MIN_HEIGHT: f32 = 52.0;
-/// Máximo de ~14 linhas de 20px antes de rolar o campo.
-const FIELD_MAX_HEIGHT: f32 = 280.0;
+const CARD_RADIUS: f32 = 16.0;
+const FIELD_MIN_HEIGHT: f32 = 44.0;
+const FIELD_HERO_MIN_HEIGHT: f32 = 44.0;
+const FIELD_MAX_HEIGHT: f32 = 220.0;
 const SEND_SIZE: f32 = 32.0;
-const PILL_HEIGHT: f32 = 30.0;
+const PILL_HEIGHT: f32 = 28.0;
 
 /// Definição de um comando slash (`/`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +87,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "proxy",
-        description: "Ir para o painel consolidado do Proxy",
+        description: "Ir para o painel consolidado do Backend",
     },
     SlashCommand {
         name: "settings",
@@ -457,15 +458,34 @@ pub fn can_send_draft(sending: bool, draft: &str) -> bool {
     !sending && !draft.trim().is_empty()
 }
 
-/// Campo de entrada da conversa, no padrão do dsh: card raio 28px sobre
-/// `specific-input-major`, área de texto rolável até 14 linhas, popups de `/` e `@`,
-/// controle de modo plano, seletor de modelo e botão de envio circular com ícone branco.
+/// Rótulo amigável para cada modo de aprovação.
+pub fn approval_mode_label(mode: ApprovalMode) -> &'static str {
+    match mode {
+        ApprovalMode::Normal => "Normal",
+        ApprovalMode::AcceptEdits => "Accept Edits",
+        ApprovalMode::Yolo => "Auto Approve (YOLO)",
+    }
+}
+
+fn approval_mode_description(mode: ApprovalMode) -> &'static str {
+    match mode {
+        ApprovalMode::Normal => "Pede confirmação antes de editar arquivos ou rodar comandos.",
+        ApprovalMode::AcceptEdits => "Aprova edições de arquivo automaticamente; confirma comandos.",
+        ApprovalMode::Yolo => "Aprova automaticamente ferramentas e comandos nesta sessão.",
+    }
+}
+
+/// Campo de entrada da conversa no padrão Obsidian Monochrome: barra de contexto
+/// superior (`Este computador · 📁 projeto · ⎇ branch`), área de texto auto-expansível
+/// com soft-wrapping nativo, barra de ações inferior com seletor de modelo, `+`,
+/// `ContextMeter`, dropdown de Modo de Aprovação e botão circular de envio.
 pub fn composer(
     app: &Playground,
     window: &Window,
     hero_mode: bool,
     cx: &mut Context<Playground>,
 ) -> impl IntoElement {
+    let p = pal();
     let focus = app.focus.clone();
     let is_focused = focus.is_focused(window);
     let sending = app.sending;
@@ -504,25 +524,40 @@ pub fn composer(
     let lines: Vec<&str> = app.draft.split('\n').collect();
     let empty = app.draft.is_empty();
 
-    let mut lines_host = div().flex().flex_col().flex_1().min_w_0();
+    // Renderiza cada linha como um único run `StyledText` para preservar soft-wrapping
+    // sem quebrar `before` / `cursor` / `after` em células flex separadas.
+    let mut lines_host = div().flex().flex_col().w_full().min_w_0();
     for (index, line) in lines.iter().enumerate() {
-        let row = if is_focused && index == cursor_line {
-            let chars: Vec<char> = line.chars().collect();
-            let col = cursor_col.min(chars.len());
-            let before: String = chars[..col].iter().collect();
-            let after: String = chars[col..].iter().collect();
+        let row: gpui::AnyElement = if is_focused && index == cursor_line {
+            let char_count = line.chars().count();
+            let col = cursor_col.min(char_count);
+            let display_text = if col >= char_count {
+                format!("{line} ")
+            } else {
+                (*line).to_string()
+            };
+            let start_byte = byte_index(&display_text, col);
+            let end_byte = byte_index(&display_text, col + 1);
+            let cursor_style = HighlightStyle {
+                color: Some(Hsla::from(p.label_on_color)),
+                background_color: Some(Hsla::from(p.state_business_primary)),
+                ..Default::default()
+            };
             div()
-                .flex()
-                .flex_wrap()
-                .items_center()
+                .w_full()
+                .min_w_0()
                 .min_h(px(20.))
-                .child(before)
-                .child(cursor_block())
-                .child(after)
+                .child(StyledText::new(display_text).with_highlights([(start_byte..end_byte, cursor_style)]))
+                .into_any_element()
         } else if line.is_empty() {
-            div().min_h(px(20.))
+            div().w_full().min_h(px(20.)).into_any_element()
         } else {
-            div().min_h(px(20.)).child((*line).to_string())
+            div()
+                .w_full()
+                .min_w_0()
+                .min_h(px(20.))
+                .child((*line).to_string())
+                .into_any_element()
         };
         lines_host = lines_host.child(row);
     }
@@ -535,31 +570,29 @@ pub fn composer(
 
     let mut field = div()
         .id("composer-field")
-        .flex_1()
+        .w_full()
         .min_w_0()
         .min_h(px(min_height))
         .max_h(px(FIELD_MAX_HEIGHT))
         .overflow_y_scroll()
-        .px(px(16.))
+        .track_scroll(&app.composer_scroll)
+        .px(px(14.))
         .py(px(10.))
         .text_sm()
         .line_height(px(20.))
         .text_color(if empty {
-            pal().label_caption
+            p.label_caption
         } else {
-            pal().label_primary
+            p.label_primary
         })
         .cursor_text()
         .track_focus(&focus)
         .on_click(cx.listener({
             let focus = focus.clone();
             move |app, _event, window, cx| {
-                if app.model_picker_open {
-                    app.model_picker_open = false;
-                }
-                if app.context_popover_open {
-                    app.context_popover_open = false;
-                }
+                app.model_picker_open = false;
+                app.mode_picker_open = false;
+                app.context_popover_open = false;
                 with_state(|state| state.plus_menu_open = false);
                 window.focus(&focus);
                 cx.notify();
@@ -578,61 +611,56 @@ pub fn composer(
         field = field.child(lines_host);
     }
 
-    // Linha de botões: `+` quadrado, seletor de modelo, toggle Modo Plano, dica, waveform, ContextMeter, enviar.
+    let context_bar = top_context_bar(app, cx);
+
     let actions = div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(6.))
         .px(px(12.))
-        .pt(px(4.))
-        .pb(px(12.))
+        .pt(px(2.))
+        .pb(px(10.))
         .child(plus_circle_button(plus_open, cx))
         .child(model_pill(app, cx))
         .child(plan_mode_pill(app.layout.plan_mode, cx))
         .child(char_counter(&app.draft, app.layout.enter_to_send))
         .child(div().flex_1())
-        .child(div().mr(px(4.)).child(icons::equalizer_bars(
-            "composer-eq",
-            if streaming {
-                pal().brand_primary
-            } else {
-                pal().label_secondary
-            },
-            streaming,
-            18.0,
-        )))
         .child(context_meter_pill(app, cx))
+        .child(approval_mode_pill(app, cx))
         .child(action_circle_button(can_send, streaming, cx));
 
     let mut card = div()
         .relative()
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .pt(px(6.))
+        .gap(px(2.))
         .rounded(px(CARD_RADIUS))
-        .bg(pal().specific_input_major)
+        .bg(p.specific_input_major)
         .border_1()
         .border_color(if is_focused {
-            pal().border_l4
+            p.border_l4
         } else {
-            pal().border_l3
+            p.border_l2
         })
         .shadow(shadow_composer())
+        .child(context_bar)
         .child(field)
         .child(actions);
 
+    let center_w = crate::ui::shell::columns(app).center;
     if let Some(commands) = slash_commands {
         if !commands.is_empty() {
-            card = card.child(slash_popover(&commands, popup_index, cx));
+            card = card.child(slash_popover(&commands, popup_index, center_w, cx));
         }
     } else if let Some((at_idx, query)) = mention_ctx {
         let candidates = mention_candidates(app, &query);
-        card = card.child(mention_popover(at_idx, &candidates, popup_index, cx));
+        card = card.child(mention_popover(at_idx, &candidates, popup_index, center_w, cx));
     } else if plus_open {
         card = card.child(plus_popover(cx));
     } else if app.model_picker_open {
         card = card.child(model_popover(app, cx));
+    } else if app.mode_picker_open {
+        card = card.child(approval_mode_popover(app, cx));
     } else if app.context_popover_open {
         card = card.child(context_popover(app, cx));
     }
@@ -640,7 +668,74 @@ pub fn composer(
     card
 }
 
-/// Botão `+` (30×30, quadrado arredondado delineado) à esquerda da barra de ações.
+/// Barra superior discreta dentro do card do compositor:
+/// `Este computador` · `📁 <projeto>` · `⎇ <branch>`.
+fn top_context_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
+    let p = pal();
+    let project_name = app.active_project_name();
+    let branch = app.active_project_branch();
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(14.))
+        .pt(px(9.))
+        .pb(px(4.))
+        .border_b_1()
+        .border_color(p.border_l1)
+        .text_xs()
+        .text_color(p.label_tertiary)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .text_color(p.label_secondary)
+                .child("Este computador")
+                .child(icons::icon(IconKind::ChevronDown, 10., p.label_caption)),
+        )
+        .child(div().text_color(p.label_caption).child("·"))
+        .child(
+            div()
+                .id("composer-ctx-project")
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(6.))
+                .py(px(2.))
+                .rounded(px(6.))
+                .text_color(p.label_secondary)
+                .hover(|style| {
+                    style
+                        .bg(pal().interactive_bg_hover)
+                        .text_color(pal().label_primary)
+                })
+                .on_click(cx.listener(|app, _event, window, cx| {
+                    app.open_projects_dialog(window, cx);
+                }))
+                .child(icons::icon(IconKind::Folder, 12., p.label_secondary))
+                .child(project_name)
+                .child(icons::icon(IconKind::ChevronDown, 10., p.label_caption)),
+        )
+        .when_some(branch, |this, branch_name| {
+            this.child(div().text_color(p.label_caption).child("·"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .font_family("monospace")
+                        .text_size(px(11.))
+                        .text_color(p.label_tertiary)
+                        .child(icons::icon(IconKind::Branch, 11.5, p.label_tertiary))
+                        .child(branch_name),
+                )
+        })
+}
+
+/// Botão `+` (28×28) à esquerda da barra de ações.
 fn plus_circle_button(open: bool, cx: &mut Context<Playground>) -> gpui::Stateful<gpui::Div> {
     let p = pal();
     div()
@@ -656,17 +751,27 @@ fn plus_circle_button(open: bool, cx: &mut Context<Playground>) -> gpui::Statefu
             p.specific_selector
         })
         .border_1()
-        .border_color(if open { p.border_l4 } else { p.border_l3 })
+        .border_color(if open { p.border_l4 } else { p.border_l2 })
         .cursor_pointer()
         .hover(|style| style.bg(pal().interactive_bg_hover))
         .active(|style| style.bg(pal().interactive_bg_active))
-        .on_click(cx.listener(|app, _event, _window, cx| {
-            app.model_picker_open = false;
-            app.context_popover_open = false;
-            with_state(|state| state.plus_menu_open = !state.plus_menu_open);
-            cx.notify();
-        }))
-        .child(icons::icon(IconKind::Plus, 14., p.label_primary))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, _event, _window, cx| {
+                cx.stop_propagation();
+                if app.consume_popover_guard() {
+                    with_state(|state| state.plus_menu_open = false);
+                    cx.notify();
+                    return;
+                }
+                app.model_picker_open = false;
+                app.mode_picker_open = false;
+                app.context_popover_open = false;
+                with_state(|state| state.plus_menu_open = !state.plus_menu_open);
+                cx.notify();
+            }),
+        )
+        .child(icons::icon(IconKind::Plus, 13.5, p.label_secondary))
 }
 
 fn plus_menu_row(
@@ -776,7 +881,8 @@ fn plus_popover(cx: &mut Context<Playground>) -> gpui::AnyElement {
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })
-            .on_mouse_down_out(cx.listener(|_app, _event, _window, cx| {
+            .on_mouse_down_out(cx.listener(|app, _event, _window, cx| {
+                app.note_popover_dismissed();
                 with_state(|state| state.plus_menu_open = false);
                 cx.notify();
             }))
@@ -792,7 +898,7 @@ fn plus_popover(cx: &mut Context<Playground>) -> gpui::AnyElement {
             .with_animation(
                 "composer-plus-popover-enter",
                 Animation::new(DURATION_POPOVER).with_easing(ease_out_emil),
-                |element, delta| element.mb(px(-5.0 * (1.0 - delta))).opacity(delta),
+                |element, delta| element.opacity(delta),
             )
             .into_any_element(),
     )
@@ -806,23 +912,23 @@ fn plan_mode_pill(active: bool, cx: &mut Context<Playground>) -> gpui::Stateful<
         .id("composer-plan-pill")
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(5.))
         .h(px(PILL_HEIGHT))
-        .px(px(12.))
-        .rounded(px(9.))
+        .px(px(10.))
+        .rounded(px(8.))
         .bg(if active {
             p.accent_wash
         } else {
             p.specific_selector
         })
         .border_1()
-        .border_color(if active { p.brand_primary } else { p.border_l3 })
-        .text_size(px(12.5))
+        .border_color(if active { p.state_business_primary } else { p.border_l2 })
+        .text_size(px(12.))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(if active {
-            p.brand_primary
+            p.state_business_primary
         } else {
-            p.label_primary
+            p.label_secondary
         })
         .cursor_pointer()
         .hover(|style| style.bg(pal().interactive_bg_hover))
@@ -833,9 +939,9 @@ fn plan_mode_pill(active: bool, cx: &mut Context<Playground>) -> gpui::Stateful<
         }))
         .child(icons::icon(
             IconKind::Target,
-            14.,
+            13.,
             if active {
-                p.brand_primary
+                p.state_business_primary
             } else {
                 p.label_secondary
             },
@@ -847,6 +953,7 @@ fn plan_mode_pill(active: bool, cx: &mut Context<Playground>) -> gpui::Stateful<
 fn slash_popover(
     commands: &[&'static SlashCommand],
     selected_idx: usize,
+    center_w: f32,
     cx: &mut Context<Playground>,
 ) -> gpui::AnyElement {
     let p = pal();
@@ -900,13 +1007,14 @@ fn slash_popover(
                 )
         }));
 
+    let max_pop_w = (center_w - 24.0).clamp(240.0, 360.0);
     deferred(
         div()
             .id("composer-slash-popover")
             .absolute()
             .bottom(px(46.))
             .left(px(10.))
-            .w(px(360.))
+            .w(px(max_pop_w))
             .max_h(px(280.))
             .overflow_y_scroll()
             .p(px(6.))
@@ -930,6 +1038,7 @@ fn mention_popover(
     at_idx: usize,
     candidates: &[MentionCandidate],
     selected_idx: usize,
+    center_w: f32,
     cx: &mut Context<Playground>,
 ) -> gpui::AnyElement {
     let p = pal();
@@ -1001,13 +1110,14 @@ fn mention_popover(
             .into_any_element()
     };
 
+    let max_pop_w = (center_w - 24.0).clamp(240.0, 380.0);
     deferred(
         div()
             .id("composer-mention-popover")
             .absolute()
             .bottom(px(46.))
             .left(px(10.))
-            .w(px(380.))
+            .w(px(max_pop_w))
             .max_h(px(260.))
             .overflow_y_scroll()
             .p(px(6.))
@@ -1046,6 +1156,7 @@ fn apply_mention(
         state.dismissed_mention_at = None;
         state.last_seen = app.draft.clone();
     });
+    app.composer_scroll.scroll_to_bottom();
     app.focus.focus(window);
     cx.notify();
 }
@@ -1087,10 +1198,12 @@ fn execute_slash_command(
             app.layout.open_rightbar(RightbarMode::Normal);
         }
         "proxy" => {
-            app.section = Section::Proxy;
+            app.navigate_section(Section::Proxy, cx);
+            return;
         }
         "settings" => {
-            app.section = Section::Settings;
+            app.navigate_section(Section::Settings, cx);
+            return;
         }
         "shortcuts" => {
             app.toggle_shortcuts_dialog(window, cx);
@@ -1119,12 +1232,12 @@ fn execute_slash_command(
     cx.notify();
 }
 
-/// Seletor de modelo como pill de 30px (raio 9, 13px/500) que abre o popover.
+/// Seletor de modelo na barra inferior esquerda (`Orchestrator` ou modelo selecionado).
 fn model_pill(app: &Playground, cx: &mut Context<Playground>) -> gpui::Stateful<gpui::Div> {
     let p = pal();
     let label = match app.selected_model.as_deref() {
-        Some(model) => model.to_string(),
-        None => "Automático".to_string(),
+        Some(model) => model.rsplit('/').next().unwrap_or(model).to_string(),
+        None => "Orchestrator".to_string(),
     };
     let open = app.model_picker_open;
 
@@ -1134,32 +1247,34 @@ fn model_pill(app: &Playground, cx: &mut Context<Playground>) -> gpui::Stateful<
         .items_center()
         .gap(px(6.))
         .h(px(PILL_HEIGHT))
-        .px(px(12.))
-        .rounded(px(9.))
+        .px(px(10.))
+        .rounded(px(8.))
         .bg(if open {
             p.bg_layer_2
         } else {
             p.specific_selector
         })
         .border_1()
-        .border_color(if open { p.border_l4 } else { p.border_l3 })
-        .text_size(px(13.))
+        .border_color(if open { p.border_l4 } else { p.border_l2 })
+        .text_size(px(12.5))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(p.label_primary)
         .cursor_pointer()
         .hover(|style| style.bg(pal().interactive_bg_hover))
         .active(|style| style.bg(pal().interactive_bg_active))
-        .on_click(cx.listener(|app, _event, _window, cx| {
-            with_state(|state| state.plus_menu_open = false);
-            app.context_popover_open = false;
-            app.model_picker_open = !app.model_picker_open;
-            cx.notify();
-        }))
-        .child(div().max_w(px(220.)).truncate().child(label))
-        .child(icons::icon(IconKind::ChevronDown, 12., p.label_secondary))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, _event, _window, cx| {
+                cx.stop_propagation();
+                with_state(|state| state.plus_menu_open = false);
+                app.toggle_model_picker(cx);
+            }),
+        )
+        .child(div().max_w(px(190.)).truncate().child(label))
+        .child(icons::icon(IconKind::ChevronDown, 11., p.label_secondary))
 }
 
-/// Menu flutuante acima da pill para escolher o modelo diretamente sem ciclar um por um.
+/// Menu flutuante acima da pill para escolher o modelo diretamente.
 fn model_popover(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyElement {
     let p = pal();
     let current = app.selected_model.as_deref();
@@ -1167,8 +1282,8 @@ fn model_popover(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyEle
     let mut list = div().flex().flex_col().gap(px(2.));
     list = list.child(model_option_row(
         "composer-model-opt-auto",
-        "Automático",
-        Some("Orquestrador escolhe o melhor modelo".to_string()),
+        "Orchestrator",
+        Some("Waiter Inteligente escolhe o melhor modelo por tarefa".to_string()),
         current.is_none(),
         None,
         cx,
@@ -1189,13 +1304,16 @@ fn model_popover(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyEle
         ));
     }
 
+    let center_w = crate::ui::shell::columns(app).center;
+    let pop_left = if center_w < 480.0 { 10.0 } else { 44.0 };
+    let pop_w = (center_w - pop_left - 12.0).clamp(240.0, 340.0);
     deferred(
         div()
             .id("composer-model-popover")
             .absolute()
             .bottom(px(46.))
-            .left(px(48.))
-            .w(px(340.))
+            .left(px(pop_left))
+            .w(px(pop_w))
             .max_h(px(280.))
             .overflow_y_scroll()
             .p(px(6.))
@@ -1210,6 +1328,7 @@ fn model_popover(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyEle
             })
             .on_mouse_down_out(cx.listener(|app, _event, _window, cx| {
                 if app.model_picker_open {
+                    app.note_popover_dismissed();
                     app.model_picker_open = false;
                     cx.notify();
                 }
@@ -1218,7 +1337,7 @@ fn model_popover(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyEle
             .with_animation(
                 "composer-model-popover-enter",
                 Animation::new(DURATION_POPOVER).with_easing(ease_out_emil),
-                |element, delta| element.mb(px(-5.0 * (1.0 - delta))).opacity(delta),
+                |element, delta| element.opacity(delta),
             )
             .into_any_element(),
     )
@@ -1302,6 +1421,176 @@ fn model_option_row(
         })
 }
 
+/// Seletor do modo global de aprovação (`Normal` / `Accept Edits` / `Auto Approve (YOLO)`).
+fn approval_mode_pill(app: &Playground, cx: &mut Context<Playground>) -> gpui::Stateful<gpui::Div> {
+    let p = pal();
+    let mode = app.approval_mode;
+    let open = app.mode_picker_open;
+
+    let (bg, border, fg, dot_color) = match mode {
+        ApprovalMode::Normal => (
+            if open {
+                p.bg_layer_2
+            } else {
+                p.specific_selector
+            },
+            if open { p.border_l4 } else { p.border_l2 },
+            p.label_secondary,
+            p.label_tertiary,
+        ),
+        ApprovalMode::AcceptEdits => (
+            p.approval_amber_wash,
+            alpha_of(p.approval_amber, 0.55),
+            p.approval_amber,
+            p.approval_amber,
+        ),
+        ApprovalMode::Yolo => (
+            p.state_error_wash,
+            alpha_of(p.state_error, 0.55),
+            p.state_error,
+            p.state_error,
+        ),
+    };
+
+    div()
+        .id("composer-approval-mode-pill")
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(PILL_HEIGHT))
+        .px(px(10.))
+        .rounded(px(8.))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_size(px(12.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(fg)
+        .hover(|style| style.bg(pal().interactive_bg_hover))
+        .active(|style| style.bg(pal().interactive_bg_active))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, _event, _window, cx| {
+                cx.stop_propagation();
+                with_state(|state| state.plus_menu_open = false);
+                app.toggle_mode_picker(cx);
+            }),
+        )
+        .child(div().size(px(6.)).rounded_full().bg(dot_color))
+        .child(approval_mode_label(mode))
+        .child(icons::icon(IconKind::ChevronDown, 10.5, fg))
+}
+
+fn approval_mode_popover(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyElement {
+    let p = pal();
+    let active_mode = app.approval_mode;
+    let modes = [
+        ApprovalMode::Normal,
+        ApprovalMode::AcceptEdits,
+        ApprovalMode::Yolo,
+    ];
+
+    let rows = modes.into_iter().map(|mode_opt| {
+        let selected = mode_opt == active_mode;
+        let accent = match mode_opt {
+            ApprovalMode::Normal => p.label_primary,
+            ApprovalMode::AcceptEdits => p.approval_amber,
+            ApprovalMode::Yolo => p.state_error,
+        };
+        div()
+            .id(SharedString::from(format!(
+                "composer-approval-opt-{:?}",
+                mode_opt
+            )))
+            .cursor_pointer()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(radius::SM))
+            .bg(if selected {
+                p.sidebar_nav_item_active
+            } else {
+                gpui::Rgba {
+                    a: 0.,
+                    ..p.surface_floating
+                }
+            })
+            .hover(|style| style.bg(pal().interactive_bg_hover))
+            .on_click(cx.listener(move |app, _event, _window, cx| {
+                app.set_approval_mode(mode_opt, cx);
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(accent)
+                            .child(approval_mode_label(mode_opt)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .line_height(px(15.))
+                            .text_color(p.label_caption)
+                            .child(approval_mode_description(mode_opt)),
+                    ),
+            )
+            .when(selected, |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(accent)
+                        .child("✓"),
+                )
+            })
+    });
+
+    deferred(
+        div()
+            .id("composer-approval-mode-popover")
+            .absolute()
+            .bottom(px(46.))
+            .right(px(44.))
+            .w(px(300.))
+            .p(px(6.))
+            .rounded(px(radius::MD))
+            .bg(p.surface_floating)
+            .border_1()
+            .border_color(p.border_l3)
+            .shadow(shadow_popover())
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            })
+            .on_mouse_down_out(cx.listener(|app, _event, _window, cx| {
+                if app.mode_picker_open {
+                    app.note_popover_dismissed();
+                    app.mode_picker_open = false;
+                    cx.notify();
+                }
+            }))
+            .child(div().flex().flex_col().gap(px(2.)).children(rows))
+            .with_animation(
+                "composer-mode-popover-enter",
+                Animation::new(DURATION_POPOVER).with_easing(ease_out_emil),
+                |element, delta| element.opacity(delta),
+            )
+            .into_any_element(),
+    )
+    .into_any_element()
+}
+
 /// Formata contagem de tokens de forma compacta (`850`, `1,4k`, `128k`).
 pub fn format_compact_tokens(tokens: usize) -> String {
     if tokens < 1_000 {
@@ -1331,7 +1620,7 @@ fn context_meter_pill(app: &Playground, cx: &mut Context<Playground>) -> gpui::S
     let open = app.context_popover_open;
 
     let label = format!(
-        "{} / {} · {}%",
+        "{}/{} · {}%",
         format_compact_tokens(used),
         format_compact_tokens(limit),
         pct.round() as usize
@@ -1342,29 +1631,31 @@ fn context_meter_pill(app: &Playground, cx: &mut Context<Playground>) -> gpui::S
         .cursor_pointer()
         .flex()
         .items_center()
-        .gap(px(7.))
+        .gap(px(6.))
         .h(px(PILL_HEIGHT))
-        .px(px(12.))
-        .rounded(px(9.))
+        .px(px(9.))
+        .rounded(px(8.))
         .bg(if open {
             p.bg_layer_2
         } else {
             p.specific_selector
         })
         .border_1()
-        .border_color(if open { p.border_l4 } else { p.border_l3 })
+        .border_color(if open { p.border_l4 } else { p.border_l2 })
         .hover(|style| style.bg(pal().interactive_bg_hover))
         .active(|style| style.bg(pal().interactive_bg_active))
-        .on_click(cx.listener(|app, _event, _window, cx| {
-            app.model_picker_open = false;
-            with_state(|state| state.plus_menu_open = false);
-            app.context_popover_open = !app.context_popover_open;
-            cx.notify();
-        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, _event, _window, cx| {
+                cx.stop_propagation();
+                with_state(|state| state.plus_menu_open = false);
+                app.toggle_context_popover(cx);
+            }),
+        )
         .child(
             div()
                 .font_family("monospace")
-                .text_size(px(12.))
+                .text_size(px(11.5))
                 .text_color(if pct >= 85.0 {
                     p.state_error
                 } else if pct >= 65.0 {
@@ -1372,7 +1663,7 @@ fn context_meter_pill(app: &Playground, cx: &mut Context<Playground>) -> gpui::S
                 } else if open {
                     p.label_primary
                 } else {
-                    p.label_secondary
+                    p.label_tertiary
                 })
                 .child(label),
         )
@@ -1480,13 +1771,16 @@ fn context_popover(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyE
             ));
     }
 
+    let center_w = crate::ui::shell::columns(app).center;
+    let pop_right = if center_w < 480.0 { 10.0 } else { 48.0 };
+    let pop_w = (center_w - pop_right - 12.0).clamp(240.0, 308.0);
     deferred(
         div()
             .id("composer-context-popover")
             .absolute()
             .bottom(px(46.))
-            .right(px(48.))
-            .w(px(308.))
+            .right(px(pop_right))
+            .w(px(pop_w))
             .p(px(14.))
             .rounded(px(radius::MD))
             .bg(p.surface_floating)
@@ -1499,6 +1793,7 @@ fn context_popover(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyE
             })
             .on_mouse_down_out(cx.listener(|app, _event, _window, cx| {
                 if app.context_popover_open {
+                    app.note_popover_dismissed();
                     app.context_popover_open = false;
                     cx.notify();
                 }
@@ -1507,7 +1802,7 @@ fn context_popover(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyE
             .with_animation(
                 "composer-context-popover-enter",
                 Animation::new(DURATION_POPOVER).with_easing(ease_out_emil),
-                |element, delta| element.mb(px(-5.0 * (1.0 - delta))).opacity(delta),
+                |element, delta| element.opacity(delta),
             )
             .into_any_element(),
     )
@@ -1521,7 +1816,7 @@ fn char_counter(draft: &str, enter_to_send: bool) -> gpui::Div {
         return div()
             .text_xs()
             .text_color(pal().label_caption)
-            .child(format!("{} caracteres", count));
+            .child(format!("{} chars", count));
     }
     if count > 0 {
         return div()
@@ -1536,7 +1831,7 @@ fn char_counter(draft: &str, enter_to_send: bool) -> gpui::Div {
     div()
 }
 
-/// Botão squircle warm cream (36×32) com ícone escuro de envio ou interrupção.
+/// Botão circular claro (`32×32`) com ícone escuro de envio ou interrupção.
 fn action_circle_button(
     can_send: bool,
     streaming: bool,
@@ -1549,15 +1844,14 @@ fn action_circle_button(
             .flex()
             .items_center()
             .justify_center()
-            .w(px(36.))
-            .h(px(SEND_SIZE))
-            .rounded(px(9.))
+            .size(px(SEND_SIZE))
+            .rounded_full()
             .bg(p.brand_primary)
             .cursor_pointer()
             .hover(|style| style.bg(pal().brand_primary_hover))
             .active(|style| style.opacity(0.82))
             .on_click(cx.listener(|app, _event, _window, cx| app.cancel_generation(cx)))
-            .child(icons::icon(IconKind::Stop, 12., p.send_icon));
+            .child(icons::icon(IconKind::Stop, 11., p.send_icon));
     }
 
     let mut button = div()
@@ -1565,11 +1859,10 @@ fn action_circle_button(
         .flex()
         .items_center()
         .justify_center()
-        .w(px(36.))
-        .h(px(SEND_SIZE))
-        .rounded(px(9.))
+        .size(px(SEND_SIZE))
+        .rounded_full()
         .bg(p.brand_primary)
-        .child(icons::icon(IconKind::Send, 15., p.send_icon));
+        .child(icons::icon(IconKind::Send, 13.5, p.send_icon));
     if can_send {
         button = button
             .cursor_pointer()
@@ -1577,7 +1870,7 @@ fn action_circle_button(
             .active(|style| style.opacity(0.82))
             .on_click(cx.listener(|app, _event, _window, cx| app.send_draft(cx)));
     } else {
-        button = button.opacity(0.45);
+        button = button.opacity(0.35);
     }
     button
 }
@@ -1743,6 +2036,7 @@ fn handle_composer_key(
                     push_undo(state, &app.draft);
                     insert_text(&mut app.draft, &mut state.cursor, "\n");
                 });
+                app.composer_scroll.scroll_to_bottom();
                 cx.notify();
             }
             cx.stop_propagation();
@@ -1751,6 +2045,9 @@ fn handle_composer_key(
         "escape" => {
             if plus_open {
                 with_state(|state| state.plus_menu_open = false);
+                cx.notify();
+            } else if app.mode_picker_open {
+                app.mode_picker_open = false;
                 cx.notify();
             } else if app.model_picker_open {
                 app.model_picker_open = false;
@@ -1769,6 +2066,7 @@ fn handle_composer_key(
     if key == "z" && accel && !shift {
         let undone = with_state(|state| pop_undo(state, &mut app.draft)).unwrap_or(false);
         if undone {
+            app.composer_scroll.scroll_to_bottom();
             cx.stop_propagation();
             cx.notify();
         }
@@ -1794,6 +2092,7 @@ fn handle_composer_key(
             }
         });
         state_history_pos_reset_if_edited(&app.draft);
+        app.composer_scroll.scroll_to_bottom();
         cx.stop_propagation();
         cx.notify();
         return;
@@ -1801,12 +2100,14 @@ fn handle_composer_key(
 
     let mut handled = true;
     let mut trigger_workspace_fetch = false;
+    let mut edited = false;
     with_state(|state| {
         state.plus_menu_open = false;
         match key {
             "backspace" => {
                 if !app.draft.is_empty() && state.cursor > 0 {
                     push_undo(state, &app.draft);
+                    edited = true;
                 }
                 if word_motion {
                     remove_word_before(&mut app.draft, &mut state.cursor);
@@ -1818,6 +2119,7 @@ fn handle_composer_key(
             "delete" => {
                 if state.cursor < app.draft.chars().count() {
                     push_undo(state, &app.draft);
+                    edited = true;
                 }
                 remove_char(&mut app.draft, &mut state.cursor, false);
                 state.popup_index = 0;
@@ -1867,6 +2169,7 @@ fn handle_composer_key(
                     app.draft.clear();
                     state.cursor = 0;
                     state.history_pos = None;
+                    edited = true;
                 }
             }
             _ => {
@@ -1889,6 +2192,7 @@ fn handle_composer_key(
                         state.dismissed_mention_at = None;
                     }
                 });
+                edited = true;
             }
             None => return,
         }
@@ -1899,6 +2203,9 @@ fn handle_composer_key(
     }
 
     state_history_pos_reset_if_edited(&app.draft);
+    if edited {
+        app.composer_scroll.scroll_to_bottom();
+    }
     cx.stop_propagation();
     cx.notify();
 }
@@ -2017,13 +2324,9 @@ mod tests {
     #[test]
     fn move_cursor_vertical_navigates_multiline_drafts() {
         let draft = "linha longa\na\nultima";
-        // Coluna 5 na primeira linha (índice 5) -> desce para linha curta "a" (offset 12 + 1 = 13)
         assert_eq!(move_cursor_vertical(draft, 5, false), Some(13));
-        // Da última linha ("ultima", offset 14 + 3 = 17) -> sobe para linha curta "a" (13)
         assert_eq!(move_cursor_vertical(draft, 17, true), Some(13));
-        // Na primeira linha não sobe mais
         assert_eq!(move_cursor_vertical(draft, 2, true), None);
-        // Na última linha não desce mais
         assert_eq!(move_cursor_vertical(draft, 17, false), None);
     }
 

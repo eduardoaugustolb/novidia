@@ -7,6 +7,7 @@ mod app;
 mod backend;
 mod daemon;
 mod host;
+mod projects;
 mod terminal;
 mod theme;
 mod ui;

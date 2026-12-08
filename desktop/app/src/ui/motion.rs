@@ -14,16 +14,18 @@ use crate::theme::{ThemeMode, mode};
 
 /// Feedback imediato de pressão/micro-interação (140ms).
 pub const DURATION_PRESS: Duration = Duration::from_millis(140);
-/// Popovers acionados por clique a partir do gatilho (170ms).
-pub const DURATION_POPOVER: Duration = Duration::from_millis(170);
-/// Micro-interações e revelações rápidas (170ms).
-pub const DURATION_FAST: Duration = Duration::from_millis(170);
-/// Entrada de mensagens e disclosure (210ms).
-pub const DURATION_NORMAL: Duration = Duration::from_millis(210);
-/// Notificações flutuantes (240ms).
-pub const DURATION_TOAST: Duration = Duration::from_millis(240);
-/// Drawers laterais e painéis deslizantes (260ms).
-pub const DURATION_SHEET: Duration = Duration::from_millis(260);
+/// Saída suave de popovers, modais e notificações (160ms).
+pub const DURATION_EXIT: Duration = Duration::from_millis(160);
+/// Popovers acionados por clique a partir do gatilho (190ms).
+pub const DURATION_POPOVER: Duration = Duration::from_millis(190);
+/// Micro-interações e revelações rápidas (190ms).
+pub const DURATION_FAST: Duration = Duration::from_millis(190);
+/// Entrada de mensagens, troca de abas e disclosure (230ms).
+pub const DURATION_NORMAL: Duration = Duration::from_millis(230);
+/// Notificações flutuantes (250ms).
+pub const DURATION_TOAST: Duration = Duration::from_millis(250);
+/// Drawers laterais, painéis deslizantes e modais (280ms).
+pub const DURATION_SHEET: Duration = Duration::from_millis(280);
 /// Onda de pontos de pensamento/streaming (1.2s — pulso ágil aumenta percepção de velocidade).
 pub const DURATION_WAVE: Duration = Duration::from_millis(1200);
 /// Respiração contínua de status em andamento (1.4s).

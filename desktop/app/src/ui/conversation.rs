@@ -1,27 +1,31 @@
-//! Conversa da sessão ativa no visual do dsh (spec §5): header de 76px com
-//! alternador Conversa/Trajetória, herói com compositor e chip do workspace,
-//! transcript com Markdown/raciocínio e rows de tool agrupáveis, aprovações e
-//! perguntas inline, e compositor ancorado embaixo.
+//! Conversa da sessão ativa no padrão Obsidian Monochrome:
+//! - Estado vazio com gravura da marca, saudação personalizada e compositor ancorado;
+//! - Header de 44px com breadcrumb `<projeto> / <sessão>`, alternador Conversa/Trajetória,
+//!   status do turno e toggle do painel direito;
+//! - Transcript com bolhas de usuário, Markdown nativo, cards de ferramentas em linguagem natural
+//!   com resumo persistido por turno, barra de diff com botão `[Review]` e botão flutuante `↓`.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, ClipboardItem, Context, Div, ElementId, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Window, div, px,
+    Animation, AnimationExt, ClipboardItem, Context, Div, ElementId, FontWeight, ObjectFit,
+    ScrollWheelEvent, SharedString, StatefulInteractiveElement, Window, div, img, px,
 };
 
-use crate::api::models::QuestionSet;
+use crate::api::models::{QuestionSet, ToolSummary, TurnDiff};
 use crate::app::{Playground, RightbarTab, TurnStats, estimate_tokens};
-use crate::host::{HostApproval, HostEvent, HostMessage};
-use crate::theme::{color, palette, radius};
+use crate::host::{HostEvent, HostMessage};
+#[cfg(test)]
+use crate::theme::color;
+use crate::theme::{engraving_image_source, palette, radius};
 use crate::ui::icons::{self, IconKind};
-use crate::ui::layout::RightbarMode;
+use crate::ui::layout::{HEADER_H, PAGE_PAD_X, RightbarMode};
 use crate::ui::motion::{
-    DURATION_FAST, DURATION_NORMAL, ease_out_emil, shadow_cream_glow, stagger_progress,
+    DURATION_FAST, DURATION_NORMAL, ease_out_emil, shadow_cream_glow, shadow_popover,
+    stagger_progress,
 };
+use crate::ui::sidebar::format_relative_age;
 
 /// Modo de visualização do painel central da sessão.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,9 +47,6 @@ fn set_active_view(view: ConversationView) {
 }
 
 /// Calcula `(column_max_w, user_bubble_max_w)` em pixels a partir da largura do centro.
-///
-/// Ocupa a largura útil da tela sem desperdiçar laterais em monitores largos,
-/// mantendo legibilidade confortável até `1180px`.
 pub fn conversation_widths(center_width: f32) -> (f32, f32) {
     let horizontal_pad = if center_width < 640.0 { 14.0 } else { 20.0 };
     let column_max_w = (center_width - horizontal_pad * 2.0).clamp(240.0, 1180.0);
@@ -53,9 +54,7 @@ pub fn conversation_widths(center_width: f32) -> (f32, f32) {
     (column_max_w, user_bubble_max_w)
 }
 
-/// Espaçamento entre itens do transcript (spec §3): 4px no mesmo turno,
-/// 12px na resposta, 16px pós-input e 44px entre turnos. Uma mensagem de
-/// usuário abre um novo turno.
+/// Espaçamento entre itens do transcript.
 fn turn_gap(previous: Option<&str>, role: &str) -> f32 {
     match (previous, role) {
         (None, _) => 0.0,
@@ -67,73 +66,11 @@ fn turn_gap(previous: Option<&str>, role: &str) -> f32 {
     }
 }
 
-/// Cartões de tool e grupos expandidos, indexados por chave.
-fn expanded_tools() -> &'static Mutex<HashSet<String>> {
-    static EXPANDED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    EXPANDED.get_or_init(|| Mutex::new(HashSet::new()))
-}
+/// Compatibilidade com chamadas existentes em `app.rs`; a rolagem real usa `app.chat_scroll`.
+pub fn scroll_to_bottom() {}
 
-fn tool_key(session: &str, index: usize) -> String {
-    format!("{}::{}", session, index)
-}
-
-fn is_tool_expanded(key: &str) -> bool {
-    expanded_tools()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .contains(key)
-}
-
-/// Alterna a expansão de um cartão de tool e devolve o novo estado.
-fn toggle_tool_expanded(key: &str) -> bool {
-    let mut set = expanded_tools()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if set.remove(key) {
-        false
-    } else {
-        set.insert(key.to_string());
-        true
-    }
-}
-
-/// Estado de rolagem do transcript (handle + modo "seguir o fim").
-struct TranscriptScroll {
-    handle: ScrollHandle,
-    following: bool,
-}
-
-thread_local! {
-    static TRANSCRIPT_SCROLL: RefCell<Option<TranscriptScroll>> = const { RefCell::new(None) };
-}
-
-fn with_transcript_scroll<R>(f: impl FnOnce(&mut TranscriptScroll) -> R) -> Option<R> {
-    TRANSCRIPT_SCROLL.with(|cell| {
-        let mut slot = cell.try_borrow_mut().ok()?;
-        let state = slot.get_or_insert_with(|| TranscriptScroll {
-            handle: ScrollHandle::new(),
-            following: true,
-        });
-        Some(f(state))
-    })
-}
-
-/// Força a rolagem do transcript para o fim após o envio de uma mensagem.
-pub fn scroll_to_bottom() {
-    with_transcript_scroll(|state| {
-        state.following = true;
-        state.handle.scroll_to_bottom();
-    });
-}
-
-/// Rola para o fim apenas se o usuário não tiver rolado manualmente para cima.
-pub fn scroll_if_following() {
-    with_transcript_scroll(|state| {
-        if state.following {
-            state.handle.scroll_to_bottom();
-        }
-    });
-}
+/// Compatibilidade com chamadas existentes em `app.rs`; a rolagem real usa `app.chat_scroll`.
+pub fn scroll_if_following() {}
 
 /// Formata milissegundos em duração curta (`0,8s`, `2,4s` ou `1m 12s`).
 pub fn format_elapsed_s(ms: u64) -> String {
@@ -175,6 +112,27 @@ pub fn format_turn_stats(stats: &TurnStats) -> String {
     parts.join(" · ")
 }
 
+/// Nome amigável do usuário atual para a saudação da tela inicial.
+pub fn display_user_name() -> String {
+    let raw = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_default();
+    let clean = raw.trim();
+    if clean.is_empty() {
+        return "Eduardo".to_string();
+    }
+    let first = clean.split(['.', '_', '-', ' ']).next().unwrap_or(clean);
+    let mut chars = first.chars();
+    match chars.next() {
+        Some(c) => {
+            let mut out = c.to_uppercase().to_string();
+            out.push_str(chars.as_str());
+            out
+        }
+        None => "Eduardo".to_string(),
+    }
+}
+
 /// Rótulo legível do papel de uma mensagem.
 fn role_label(role: &str) -> &'static str {
     match role {
@@ -186,7 +144,7 @@ fn role_label(role: &str) -> &'static str {
     }
 }
 
-/// Ícone especializado por tipo de ferramenta (paridade `ui-tool`).
+/// Ícone especializado por tipo de ferramenta.
 pub fn tool_icon(name: &str) -> &'static str {
     let lower = name.to_lowercase();
     if lower.contains("read") || lower.contains("view") || lower.contains("list") {
@@ -242,10 +200,10 @@ pub fn tool_icon_kind(name: &str) -> IconKind {
 fn tool_name(text: &str) -> Option<String> {
     let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
     for field in ["tool", "name", "toolName"] {
-        if let Some(name) = value.get(field).and_then(|value| value.as_str()) {
-            if !name.trim().is_empty() {
-                return Some(name.to_string());
-            }
+        if let Some(name) = value.get(field).and_then(|value| value.as_str())
+            && !name.trim().is_empty()
+        {
+            return Some(name.to_string());
         }
     }
     None
@@ -278,8 +236,7 @@ fn tool_event_parts(event: &HostEvent) -> (String, String) {
     (title, tool_summary(&body))
 }
 
-/// Cor do dot de estado de um evento de tool: azul enquanto em curso, verde
-/// quando concluído, terciário nos demais.
+#[cfg(test)]
 fn tool_event_dot(kind: &str) -> u32 {
     let lowered = kind.to_lowercase();
     if lowered.contains("result") || lowered.contains("done") || lowered.contains("end") {
@@ -291,17 +248,209 @@ fn tool_event_dot(kind: &str) -> u32 {
     }
 }
 
-/// Cor resolvida da paleta ativa para o ponto do evento de tool.
-fn tool_event_dot_color(kind: &str) -> gpui::Rgba {
-    let p = palette();
-    let lowered = kind.to_lowercase();
-    if lowered.contains("result") || lowered.contains("done") || lowered.contains("end") {
-        p.state_success
-    } else if lowered.contains("call") || lowered.contains("start") || lowered.contains("begin") {
-        p.state_business_primary
+/// Descrição em linguagem natural para uma chamada de ferramenta (nunca JSON bruto na linha resumo).
+#[derive(Clone, Debug)]
+struct FriendlyToolCall {
+    raw_name: String,
+    title: String,
+    description: String,
+    target: Option<String>,
+    diff_stats: Option<(usize, usize)>,
+    formatted_input: Option<String>,
+    formatted_output: Option<String>,
+    raw_json: String,
+    status: ToolCallStatus,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ToolCallStatus {
+    Running,
+    Success,
+    Error,
+}
+
+fn friendly_title_for_tool(name: &str) -> String {
+    let lower = name.trim().to_lowercase();
+    if lower.contains("read") || lower.contains("view_file") {
+        "Ler arquivo".to_string()
+    } else if lower.contains("list") || lower.contains("dir") {
+        "Listar diretório".to_string()
+    } else if lower.contains("edit") || lower.contains("patch") || lower.contains("replace") {
+        "Editar código".to_string()
+    } else if lower.contains("write") || lower.contains("create_file") {
+        "Escrever arquivo".to_string()
+    } else if lower.contains("delete") || lower.contains("remove") {
+        "Remover arquivo".to_string()
+    } else if lower.contains("bash")
+        || lower.contains("shell")
+        || lower.contains("command")
+        || lower.contains("exec")
+        || lower.contains("run")
+    {
+        "Executar comando".to_string()
+    } else if lower.contains("grep") || lower.contains("search") || lower.contains("glob") {
+        "Buscar no código".to_string()
+    } else if lower.contains("web") || lower.contains("fetch") || lower.contains("http") {
+        "Consultar web".to_string()
+    } else if lower.contains("plan") || lower.contains("todo") {
+        "Atualizar plano".to_string()
+    } else if name.trim().is_empty() {
+        "Ferramenta".to_string()
     } else {
-        p.label_tertiary
+        name.trim().replace('_', " ")
     }
+}
+
+fn extract_target_from_value(val: &serde_json::Value) -> Option<String> {
+    for key in [
+        "path",
+        "file_path",
+        "file",
+        "target",
+        "dir",
+        "directory",
+        "command",
+        "cmd",
+        "pattern",
+        "query",
+        "url",
+    ] {
+        if let Some(s) = val.get(key).and_then(|v| v.as_str()) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                let single_line = trimmed.lines().next().unwrap_or(trimmed);
+                let mut out: String = single_line.chars().take(64).collect();
+                if single_line.chars().count() > 64 {
+                    out.push('…');
+                }
+                return Some(out);
+            }
+        }
+    }
+    None
+}
+
+fn format_human_json_fields(val: &serde_json::Value) -> String {
+    if let Some(obj) = val.as_object() {
+        let mut lines = Vec::new();
+        for (k, v) in obj {
+            let rendered = match v {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Bool(b) => b.to_string(),
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::Null => continue,
+                other => serde_json::to_string_pretty(other).unwrap_or_default(),
+            };
+            if !rendered.trim().is_empty() {
+                lines.push(format!("{}: {}", k, rendered));
+            }
+        }
+        if !lines.is_empty() {
+            return lines.join("\n");
+        }
+    }
+    serde_json::to_string_pretty(val).unwrap_or_default()
+}
+
+fn build_friendly_from_block(
+    name: &str,
+    arguments: &serde_json::Value,
+    summary: Option<&ToolSummary>,
+    result_content: Option<&str>,
+    is_error: bool,
+) -> FriendlyToolCall {
+    let title = summary
+        .map(|s| s.human_title.clone())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| friendly_title_for_tool(name));
+    let target = summary
+        .and_then(|s| s.target.clone())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| extract_target_from_value(arguments));
+    let description = summary
+        .map(|s| s.human_description.clone())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| match &target {
+            Some(t) => t.clone(),
+            None => title.clone(),
+        });
+    let diff_stats = summary.and_then(|s| s.diff_stats);
+    let formatted_input = {
+        let s = format_human_json_fields(arguments);
+        if s.trim().is_empty() { None } else { Some(s) }
+    };
+    let formatted_output = result_content
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let raw_json = serde_json::to_string_pretty(arguments).unwrap_or_default();
+    let status = if is_error {
+        ToolCallStatus::Error
+    } else if result_content.is_some() {
+        ToolCallStatus::Success
+    } else {
+        ToolCallStatus::Success
+    };
+
+    FriendlyToolCall {
+        raw_name: name.to_string(),
+        title,
+        description,
+        target,
+        diff_stats,
+        formatted_input,
+        formatted_output,
+        raw_json,
+        status,
+    }
+}
+
+fn build_friendly_from_event(event: &HostEvent) -> FriendlyToolCall {
+    let raw_name = event
+        .data
+        .get("tool")
+        .or_else(|| event.data.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(event.kind.as_str())
+        .to_string();
+    let summary_opt: Option<ToolSummary> = event
+        .data
+        .get("summary")
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let args = event
+        .data
+        .get("arguments")
+        .or_else(|| event.data.get("args"))
+        .unwrap_or(&event.data);
+    let output = event
+        .data
+        .get("output")
+        .or_else(|| event.data.get("result"))
+        .or_else(|| event.data.get("content"))
+        .and_then(|v| v.as_str());
+    let is_error = event
+        .data
+        .get("isError")
+        .or_else(|| event.data.get("is_error"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        || event.kind.to_lowercase().contains("error");
+
+    let lowered = event.kind.to_lowercase();
+    let status = if is_error {
+        ToolCallStatus::Error
+    } else if lowered.contains("result") || lowered.contains("done") || lowered.contains("end") {
+        ToolCallStatus::Success
+    } else if lowered.contains("call") || lowered.contains("start") || lowered.contains("begin") {
+        ToolCallStatus::Running
+    } else {
+        ToolCallStatus::Success
+    };
+
+    let mut item = build_friendly_from_block(&raw_name, args, summary_opt.as_ref(), output, is_error);
+    item.raw_json = serde_json::to_string_pretty(&event.data).unwrap_or_default();
+    item.status = status;
+    item
 }
 
 /// Formata o diretório de trabalho atual com `~` para a home do usuário.
@@ -328,7 +477,11 @@ pub fn workspace_display_path() -> String {
 pub fn conversation(app: &Playground, window: &Window, cx: &mut Context<Playground>) -> Div {
     let cols = crate::ui::shell::columns(app);
     let (column_max_w, bubble_max_w) = conversation_widths(cols.center);
-    let pad_x = if cols.center < 640.0 { 14.0 } else { 20.0 };
+    let pad_x = if cols.center < 640.0 {
+        14.0
+    } else {
+        PAGE_PAD_X
+    };
     let has_conversation = app.active_session.is_some()
         && (!app.messages.is_empty()
             || !app.live_text.is_empty()
@@ -355,10 +508,19 @@ pub fn conversation(app: &Playground, window: &Window, cx: &mut Context<Playgrou
     if has_conversation {
         let (transcript_el, show_jump_to_bottom) =
             transcript(app, column_max_w, bubble_max_w, pad_x, cx);
-        frame = frame.child(transcript_el);
+        let mut viewport = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(transcript_el);
         if show_jump_to_bottom {
-            frame = frame.child(jump_to_bottom_button(cx));
+            viewport = viewport.child(jump_to_bottom_button(cx));
         }
+        frame = frame.child(viewport);
+
         frame = frame.children(app.pending_approval.as_ref().map(|approval| {
             div()
                 .w_full()
@@ -370,7 +532,9 @@ pub fn conversation(app: &Playground, window: &Window, cx: &mut Context<Playgrou
                     div()
                         .w_full()
                         .max_w(px(column_max_w))
-                        .child(approval_card(approval, cx)),
+                        .child(crate::ui::approvals::render_host_approval_card(
+                            app, approval, cx,
+                        )),
                 )
         }));
         if let Some(questions) = app.questions.as_ref().filter(|items| !items.is_empty()) {
@@ -392,167 +556,171 @@ pub fn conversation(app: &Playground, window: &Window, cx: &mut Context<Playgrou
         frame.child(composer_bar(app, window, column_max_w, pad_x, cx))
     } else {
         frame.child(
-            empty_hero(app, window, column_max_w, pad_x, cx)
+            empty_hero(app, window, pad_x, cx)
                 .flex_1()
                 .min_h_0(),
         )
     }
 }
 
-/// Header da conversa (spec §3): 76px, borda inferior hairline (`border_l3`),
-/// botão da sidebar apenas quando recolhida/drawer, título da sessão, status,
-/// toggle do painel direito e alternador Conversa | Trajetória.
+/// Header da conversa (`44px`): breadcrumb `<projeto> / <sessão>`, alternador Conversa | Trajetória,
+/// status chip e toggle do painel direito.
 fn header(app: &Playground, cx: &mut Context<Playground>) -> Div {
     let p = palette();
+    let project_name = app.active_project_name();
     let active_meta = app
         .active_session
         .as_ref()
         .and_then(|id| app.sessions.iter().find(|session| &session.id == id));
-    let title = active_meta
-        .map(|session| session.title.clone())
+    let session_title = active_meta
+        .map(|session| {
+            if session.title.trim().is_empty() {
+                "Nova conversa".to_string()
+            } else {
+                session.title.clone()
+            }
+        })
         .unwrap_or_else(|| {
             app.active_session
                 .clone()
                 .unwrap_or_else(|| "Nova conversa".to_string())
         });
-    let model_hint = app
-        .selected_model
-        .as_deref()
-        .or_else(|| active_meta.map(|session| session.model.as_str()))
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(|value| value.rsplit('/').next().unwrap_or(value).to_string());
     let streaming = app.sending || !app.live_text.is_empty();
     let show_sidebar_btn = app.layout.is_collapsed() || app.layout.is_narrow();
     let view = active_view();
+    let has_session = app.active_session.is_some();
 
-    let mut top_row = div().flex().items_center().gap(px(10.)).pb(px(8.));
-    if show_sidebar_btn {
-        top_row = top_row.child(crate::ui::shell::sidebar_toggle_button(app, cx));
-    }
-    top_row = top_row
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_baseline()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(20.))
-                        .line_height(px(26.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(p.label_primary)
-                        .child(title),
-                )
-                .when_some(model_hint, |this, hint| {
-                    this.child(
-                        div()
-                            .truncate()
-                            .text_size(px(12.))
-                            .line_height(px(18.))
-                            .text_color(p.label_caption)
-                            .child(hint),
-                    )
-                }),
-        )
-        .child(status_chip(
-            streaming,
-            app.elapsed_turn_ms(),
-            app.last_turn_stats.as_ref().map(|s| s.duration_ms),
-        ))
-        .child(rightbar_toggle(app, cx));
-
-    let tabs = div()
+    let left = div()
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(view_tab(
-            "conversation-view-chat",
-            IconKind::Chat,
-            "Conversa",
-            view == ConversationView::Chat,
-            cx.listener(|_app, _event, _window, cx| {
-                set_active_view(ConversationView::Chat);
-                cx.notify();
-            }),
-        ))
-        .child(view_tab(
-            "conversation-view-trajectory",
-            IconKind::Branch,
-            "Trajetória",
-            view == ConversationView::Trajectory,
-            cx.listener(|_app, _event, _window, cx| {
-                set_active_view(ConversationView::Trajectory);
-                cx.notify();
-            }),
-        ));
+        .min_w_0()
+        .flex_1()
+        .when(show_sidebar_btn, |this| {
+            this.child(crate::ui::shell::sidebar_toggle_button(app, cx))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.label_tertiary)
+                        .truncate()
+                        .child(project_name),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.label_caption)
+                        .child("/"),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.label_primary)
+                        .child(session_title),
+                ),
+        );
+
+    let right = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .flex_none()
+        .when(has_session, |this| {
+            this.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .p(px(2.))
+                    .rounded(px(8.))
+                    .bg(p.bg_layer_1)
+                    .border_1()
+                    .border_color(p.border_l1)
+                    .child(view_tab(
+                        "conversation-view-chat",
+                        "Conversa",
+                        view == ConversationView::Chat,
+                        cx.listener(|_app, _event, _window, cx| {
+                            set_active_view(ConversationView::Chat);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(view_tab(
+                        "conversation-view-trajectory",
+                        "Trajetória",
+                        view == ConversationView::Trajectory,
+                        cx.listener(|_app, _event, _window, cx| {
+                            set_active_view(ConversationView::Trajectory);
+                            cx.notify();
+                        }),
+                    )),
+            )
+        })
+        .when(streaming || app.last_turn_stats.is_some(), |this| {
+            this.child(status_chip(
+                streaming,
+                app.elapsed_turn_ms(),
+                app.last_turn_stats.as_ref().map(|s| s.duration_ms),
+            ))
+        })
+        .child(rightbar_toggle(app, cx));
 
     div()
-        .min_h(px(84.))
+        .h(px(HEADER_H))
+        .flex_none()
         .flex()
-        .flex_col()
+        .items_center()
         .justify_between()
-        .pt(px(14.))
-        .pl(px(22.))
-        .pr(px(24.))
+        .gap(px(12.))
+        .px(px(PAGE_PAD_X))
         .border_b_1()
-        .border_color(p.border_l2)
-        .child(top_row)
-        .child(tabs)
+        .border_color(p.border_l1)
+        .child(left)
+        .child(right)
 }
 
 fn view_tab(
     id: &'static str,
-    icon_kind: IconKind,
     label: &'static str,
     active: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<Div> {
     let p = palette();
-    let fg = if active {
-        p.label_primary
-    } else {
-        p.label_tertiary
-    };
     div()
         .id(id)
-        .relative()
         .cursor_pointer()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .h(px(32.))
-        .px(px(10.))
-        .rounded_t(px(radius::SM))
-        .text_size(px(13.5))
-        .line_height(px(18.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(fg)
+        .h(px(24.))
+        .px(px(9.))
+        .rounded(px(6.))
+        .bg(if active {
+            p.bg_layer_2
+        } else {
+            gpui::Rgba { a: 0., ..p.bg_base }
+        })
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if active {
+            p.label_primary
+        } else {
+            p.label_tertiary
+        })
         .hover(|style| {
             style
                 .bg(palette().interactive_bg_hover)
                 .text_color(palette().label_primary)
         })
-        .active(|style| style.bg(palette().interactive_bg_active))
         .on_click(on_click)
-        .child(icons::icon(icon_kind, 14., fg))
         .child(label)
-        .when(active, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(2.))
-                    .rounded_full()
-                    .bg(p.brand_primary)
-                    .shadow(shadow_cream_glow()),
-            )
-        })
 }
 
 /// Pílula delineada de estado no header: "Trabalhando · 56,0s" ou "Pronta · 2,4s".
@@ -571,29 +739,28 @@ fn status_chip(streaming: bool, elapsed_ms: Option<u64>, last_duration_ms: Optio
     div()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .h(px(32.))
-        .px(px(12.))
+        .gap(px(7.))
+        .h(px(28.))
+        .px(px(10.))
         .rounded_full()
         .bg(p.specific_selector)
         .border_1()
-        .border_color(p.border_l3)
+        .border_color(p.border_l2)
         .child(icons::equalizer_bars(
             "header-eq",
             if streaming {
-                p.brand_primary
+                p.state_business_primary
             } else {
                 p.label_tertiary
             },
             streaming,
-            14.0,
+            12.0,
         ))
         .child(
             div()
                 .font_family("monospace")
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(if streaming {
                     p.label_primary
                 } else {
@@ -622,20 +789,19 @@ fn rightbar_toggle(app: &Playground, cx: &mut Context<Playground>) -> gpui::Stat
         .cursor_pointer()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .h(px(32.))
-        .px(px(14.))
-        .rounded_full()
+        .gap(px(7.))
+        .h(px(28.))
+        .px(px(11.))
+        .rounded(px(8.))
         .border_1()
-        .border_color(if shown { p.border_l4 } else { p.border_l3 })
+        .border_color(if shown { p.border_l3 } else { p.border_l2 })
         .bg(if shown {
             p.bg_layer_2
         } else {
             p.specific_selector
         })
-        .text_size(px(13.))
-        .line_height(px(18.))
-        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(p.label_primary)
         .hover(|style| style.bg(palette().interactive_bg_hover))
         .active(|style| style.bg(palette().interactive_bg_active))
@@ -649,54 +815,52 @@ fn rightbar_toggle(app: &Playground, cx: &mut Context<Playground>) -> gpui::Stat
         }))
         .child(
             div()
-                .size(px(7.))
+                .size(px(6.5))
                 .rounded_full()
                 .bg(if has_attention {
                     p.approval_amber
+                } else if shown {
+                    p.state_success
                 } else {
-                    p.brand_primary
+                    p.label_tertiary
                 })
                 .shadow(shadow_cream_glow()),
         )
         .child("Painel")
 }
 
-/// Botão flutuante para retornar ao fim do transcript quando o usuário rolou para cima.
-fn jump_to_bottom_button(cx: &mut Context<Playground>) -> Div {
+/// Botão circular flutuante (`↓`) no canto inferior direito do transcript quando rolado para cima.
+fn jump_to_bottom_button(cx: &mut Context<Playground>) -> gpui::AnyElement {
     let p = palette();
-    div().w_full().flex().justify_center().pb(px(6.)).child(
-        div()
-            .id("conversation-jump-bottom")
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .h(px(28.))
-            .px(px(12.))
-            .rounded_full()
-            .bg(p.surface_floating)
-            .border_1()
-            .border_color(p.border_l3)
-            .shadow(crate::ui::motion::shadow_popover())
-            .text_size(px(12.))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(p.label_secondary)
-            .hover(|style| {
-                style
-                    .bg(palette().interactive_bg_hover)
-                    .text_color(palette().label_primary)
-            })
-            .active(|style| style.bg(palette().interactive_bg_active))
-            .on_click(cx.listener(|_app, _event, _window, cx| {
-                scroll_to_bottom();
-                cx.notify();
-            }))
-            .child(icons::icon(IconKind::ArrowDown, 13., p.label_secondary))
-            .child("Ir para o fim"),
-    )
+    div()
+        .id("conversation-jump-bottom")
+        .cursor_pointer()
+        .absolute()
+        .bottom(px(16.))
+        .right(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(34.))
+        .rounded_full()
+        .bg(p.surface_floating)
+        .border_1()
+        .border_color(p.border_l3)
+        .shadow(shadow_popover())
+        .hover(|style| {
+            style
+                .bg(palette().bg_layer_3)
+                .border_color(palette().border_l4)
+        })
+        .active(|style| style.bg(palette().interactive_bg_active))
+        .on_click(cx.listener(|app, _event, _window, cx| {
+            app.scroll_chat_to_bottom(cx);
+        }))
+        .child(icons::icon(IconKind::ArrowDown, 15., p.label_primary))
+        .into_any_element()
 }
 
-/// Transcript rolável: conteúdo com largura responsiva centralizada e follow do fim.
+/// Transcript rolável: conteúdo centralizado com follow inteligente via `app.chat_scroll`.
 fn transcript(
     app: &Playground,
     column_max_w: f32,
@@ -708,25 +872,12 @@ fn transcript(
     let messages: Vec<HostMessage> = app.messages.clone();
     let live_text = app.live_text.clone();
     let sending = app.sending;
-    let streaming = sending || !live_text.is_empty();
     let verbose = app.layout.verbose_timeline;
+    let last_assistant_idx = messages.iter().rposition(|m| m.role == "assistant");
+    let session_diffs = app.turn_diffs.get(&session);
 
-    let (handle, show_jump_to_bottom) = with_transcript_scroll(|state| {
-        let max_offset = state.handle.max_offset().height;
-        let current_y = state.handle.offset().y;
-        let at_bottom = (current_y + max_offset).abs() <= px(16.);
-        if at_bottom {
-            state.following = true;
-        } else if !streaming && max_offset > px(40.) {
-            state.following = false;
-        }
-        if state.following && streaming {
-            state.handle.scroll_to_bottom();
-        }
-        let scrolled_up = !state.following && max_offset > px(80.);
-        (state.handle.clone(), scrolled_up)
-    })
-    .unwrap_or_default();
+    let max_offset = app.chat_scroll.max_offset().height;
+    let show_jump_to_bottom = !app.chat_following && max_offset > px(40.);
 
     let mut content = div().flex().flex_col().items_start().w_full();
     let mut previous_role: Option<&str> = None;
@@ -734,95 +885,85 @@ fn transcript(
     for (index, message) in messages.iter().enumerate() {
         let gap = turn_gap(previous_role, message.role.as_str());
         let row: gpui::AnyElement = match message.role.as_str() {
-            "user" => user_bubble(&session, index, &message.text, bubble_max_w, cx),
-            "tool" => message_tool_row(&session, index, &message.text, cx).into_any_element(),
-            _ => assistant_block(
+            "user" => user_bubble(
                 &session,
                 index,
                 &message.text,
-                verbose,
-                app.turn_stats.get(&index),
+                &message.created_at,
+                bubble_max_w,
                 cx,
             ),
+            "tool" => {
+                let item = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&message.text)
+                {
+                    let name = tool_name(&message.text).unwrap_or_else(|| "tool".to_string());
+                    let args = val.get("arguments").or_else(|| val.get("args")).unwrap_or(&val);
+                    let output = val.get("output").or_else(|| val.get("result")).and_then(|v| v.as_str());
+                    build_friendly_from_block(&name, args, None, output, false)
+                } else {
+                    FriendlyToolCall {
+                        raw_name: "tool".to_string(),
+                        title: "Ferramenta".to_string(),
+                        description: tool_summary(&message.text),
+                        target: None,
+                        diff_stats: None,
+                        formatted_input: None,
+                        formatted_output: Some(message.text.clone()),
+                        raw_json: message.text.clone(),
+                        status: ToolCallStatus::Success,
+                    }
+                };
+                render_single_tool_card(
+                    app,
+                    format!("msg-tool-{}-{}", session, index),
+                    &item,
+                    cx,
+                )
+                .into_any_element()
+            }
+            _ => {
+                // Coleta tool calls persistidas em `message.blocks` ou preservadas em `completed_turn_tools`.
+                let mut turn_tools = collect_message_tools(message);
+                if turn_tools.is_empty()
+                    && let Some(events) = app.completed_turn_tools.get(&(session.clone(), index))
+                {
+                    turn_tools = events.iter().map(build_friendly_from_event).collect();
+                }
+                let attach_diff = Some(index) == last_assistant_idx && !sending;
+                assistant_block(
+                    app,
+                    &session,
+                    index,
+                    &message.text,
+                    &turn_tools,
+                    verbose,
+                    app.turn_stats.get(&index),
+                    if attach_diff { session_diffs } else { None },
+                    cx,
+                )
+            }
         };
         content = content.child(div().w_full().mt(px(gap)).child(row));
         previous_role = Some(message.role.as_str());
     }
 
-    // Eventos de tool call capturados do stream SSE (antes da resposta ao vivo).
+    // Eventos de tool call capturados ao vivo no stream SSE (antes da resposta em curso).
     if !app.tool_events.is_empty() {
         let gap = turn_gap(previous_role, "tool");
         let base_index = messages.len();
         let group_key = format!("{}::tool-group::{}", session, base_index);
-        let default_open = sending || verbose || app.tool_events.len() <= 6;
-        let expanded = if is_tool_expanded(&group_key) {
-            !default_open
-        } else {
-            default_open
-        };
-        let toggle_key = group_key.clone();
-        let p = palette();
-        let count = app.tool_events.len();
-        let count_label = if count == 1 {
-            "Atividade do turno (1 chamada)".to_string()
-        } else {
-            format!("Atividade do turno ({} chamadas)", count)
-        };
-        let mut group = div().flex().flex_col().w_full().min_w_0().gap(px(8.));
-        group = group.child(
-            div()
-                .id(ElementId::from(SharedString::from(format!(
-                    "conversation-tool-group-{}",
-                    base_index
-                ))))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(28.))
-                .px(px(4.))
-                .rounded(px(radius::SM))
-                .hover(|style| style.bg(palette().interactive_bg_hover))
-                .active(|style| style.bg(palette().interactive_bg_active))
-                .on_click(cx.listener(move |_app, _event, _window, cx| {
-                    toggle_tool_expanded(&toggle_key);
-                    cx.notify();
-                }))
-                .child(icons::icon(
-                    if expanded {
-                        IconKind::ChevronDown
-                    } else {
-                        IconKind::ChevronRight
-                    },
-                    12.,
-                    p.label_tertiary,
-                ))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(p.label_primary)
-                        .child(count_label),
-                ),
+        let items: Vec<FriendlyToolCall> =
+            app.tool_events.iter().map(build_friendly_from_event).collect();
+        let card = render_tool_group_card(
+            app,
+            group_key,
+            &items,
+            sending,
+            app.elapsed_turn_ms(),
+            verbose,
+            cx,
         );
-        if expanded {
-            let mut inner = div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .w_full()
-                .rounded(px(radius::MD))
-                .bg(p.bg_layer_1)
-                .border_1()
-                .border_color(p.border_l2)
-                .px(px(14.))
-                .py(px(10.));
-            for (offset, event) in app.tool_events.iter().enumerate() {
-                inner = inner.child(event_tool_row(&session, base_index + offset, event, cx));
-            }
-            group = group.child(inner);
-        }
-        content = content.child(div().w_full().mt(px(gap)).child(group));
+        content = content.child(div().w_full().mt(px(gap)).child(card));
         previous_role = Some("tool");
     }
 
@@ -833,7 +974,7 @@ fn transcript(
             .tool_events
             .last()
             .filter(|ev| ev.kind.contains("call"))
-            .map(|ev| tool_event_parts(ev).0);
+            .map(|ev| build_friendly_from_event(ev).title);
         let elapsed_ms = app.elapsed_turn_ms();
         let ttft_ms = app.turn_started_at.and_then(|started| {
             app.turn_first_token_at
@@ -861,11 +1002,30 @@ fn transcript(
         .min_h_0()
         .min_w_0()
         .overflow_y_scroll()
-        .track_scroll(&handle)
+        .track_scroll(&app.chat_scroll)
+        .on_scroll_wheel(cx.listener(|app, event: &ScrollWheelEvent, _window, cx| {
+            let delta_y = f32::from(event.delta.pixel_delta(px(24.)).y);
+            if delta_y > 0.5 {
+                // Usuário rolou para cima: interrompe auto-follow imediatamente, mesmo durante streaming.
+                if app.chat_following {
+                    app.chat_following = false;
+                    cx.notify();
+                }
+            } else if delta_y < -0.5 {
+                let max_off = app.chat_scroll.max_offset().height;
+                let cur_y = app.chat_scroll.offset().y;
+                if max_off <= px(8.) || (cur_y + max_off).abs() <= px(32.) {
+                    if !app.chat_following {
+                        app.chat_following = true;
+                        cx.notify();
+                    }
+                }
+            }
+        }))
         .flex()
         .flex_col()
         .items_center()
-        .py(px(16.))
+        .py(px(20.))
         .px(px(pad_x))
         .child(
             div()
@@ -878,6 +1038,436 @@ fn transcript(
         );
 
     (scroll, show_jump_to_bottom)
+}
+
+fn collect_message_tools(message: &HostMessage) -> Vec<FriendlyToolCall> {
+    use novidia_host::MessageBlock;
+    let mut results_by_id = std::collections::HashMap::new();
+    for block in &message.blocks {
+        if let MessageBlock::ToolResult {
+            call_id,
+            content,
+            is_error,
+        } = block
+        {
+            results_by_id.insert(call_id.as_str(), (content.as_str(), *is_error));
+        }
+    }
+
+    let mut out = Vec::new();
+    for block in &message.blocks {
+        if let MessageBlock::ToolCall {
+            call_id,
+            name,
+            arguments,
+            summary,
+        } = block
+        {
+            let (res_content, is_error) = results_by_id
+                .get(call_id.as_str())
+                .copied()
+                .map(|(c, e)| (Some(c), e))
+                .unwrap_or((None, false));
+            out.push(build_friendly_from_block(
+                name,
+                arguments,
+                summary.as_ref(),
+                res_content,
+                is_error,
+            ));
+        }
+    }
+    out
+}
+
+/// Grupo colapsável de ferramentas do turno (`Trabalhou por Xs • N/N passos`).
+fn render_tool_group_card(
+    app: &Playground,
+    group_key: String,
+    items: &[FriendlyToolCall],
+    running: bool,
+    elapsed_ms: Option<u64>,
+    verbose: bool,
+    cx: &mut Context<Playground>,
+) -> Div {
+    let p = palette();
+    let count = items.len();
+    let done_count = items
+        .iter()
+        .filter(|i| i.status != ToolCallStatus::Running)
+        .count();
+
+    let default_open = running || verbose || count <= 4;
+    let toggled = app.expanded_tool_groups.contains(&group_key);
+    let expanded = if toggled { !default_open } else { default_open };
+    let toggle_key = group_key.clone();
+
+    let summary_label = if running {
+        format!("Executando • {}/{} passos", done_count, count)
+    } else if let Some(ms) = elapsed_ms.filter(|ms| *ms > 0) {
+        format!(
+            "Trabalhou por {} • {}/{} passos",
+            format_elapsed_s(ms),
+            done_count,
+            count
+        )
+    } else if count == 1 {
+        "1 etapa executada".to_string()
+    } else {
+        format!("{count}/{count} passos concluídos")
+    };
+
+    let mut group = div().flex().flex_col().w_full().min_w_0().gap(px(6.));
+    group = group.child(
+        div()
+            .id(ElementId::from(SharedString::from(format!(
+                "conversation-tool-group-{}",
+                group_key
+            ))))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(28.))
+            .px(px(6.))
+            .rounded(px(radius::SM))
+            .hover(|style| style.bg(palette().interactive_bg_hover))
+            .active(|style| style.bg(palette().interactive_bg_active))
+            .on_click(cx.listener(move |app, _event, _window, cx| {
+                if !app.expanded_tool_groups.remove(&toggle_key) {
+                    app.expanded_tool_groups.insert(toggle_key.clone());
+                }
+                cx.notify();
+            }))
+            .when(running, |this| {
+                this.child(icons::radial_dot_spinner(
+                    format!("tg-spin-{}", group_key),
+                    p.state_business_primary,
+                ))
+            })
+            .child(icons::icon(
+                if expanded {
+                    IconKind::ChevronDown
+                } else {
+                    IconKind::ChevronRight
+                },
+                11.,
+                p.label_tertiary,
+            ))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.label_secondary)
+                    .child(summary_label),
+            ),
+    );
+
+    if expanded {
+        let mut inner = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .w_full()
+            .rounded(px(radius::MD))
+            .bg(p.bg_layer_1)
+            .border_1()
+            .border_color(p.border_l1)
+            .p(px(10.));
+        for (offset, item) in items.iter().enumerate() {
+            let item_key = format!("{}::item::{}", group_key, offset);
+            inner = inner.child(render_single_tool_card(app, item_key, item, cx));
+        }
+        group = group.child(inner);
+    }
+
+    group
+}
+
+/// Linha limpa e legível de ferramenta em linguagem natural.
+fn render_single_tool_card(
+    app: &Playground,
+    key: String,
+    item: &FriendlyToolCall,
+    cx: &mut Context<Playground>,
+) -> Div {
+    let p = palette();
+    let expanded = app.expanded_tools.contains(&key);
+    let raw_key = format!("raw::{}", key);
+    let show_raw = app.expanded_tools.contains(&raw_key);
+    let toggle_key = key.clone();
+    let toggle_raw_key = raw_key;
+
+    let dot_color = match item.status {
+        ToolCallStatus::Running => p.state_business_primary,
+        ToolCallStatus::Success => p.state_success,
+        ToolCallStatus::Error => p.state_error,
+    };
+
+    let header = div()
+        .id(ElementId::from(SharedString::from(format!(
+            "tool-row-{}",
+            key
+        ))))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .min_h(px(28.))
+        .px(px(6.))
+        .py(px(3.))
+        .rounded(px(radius::SM))
+        .min_w_0()
+        .hover(|style| style.bg(palette().interactive_bg_hover))
+        .active(|style| style.bg(palette().interactive_bg_active))
+        .on_click(cx.listener(move |app, _event, _window, cx| {
+            if !app.expanded_tools.remove(&toggle_key) {
+                app.expanded_tools.insert(toggle_key.clone());
+            }
+            cx.notify();
+        }))
+        .child(div().size(px(5.)).rounded_full().flex_none().bg(dot_color))
+        .child(icons::icon(
+            tool_icon_kind(&item.raw_name),
+            14.,
+            p.label_secondary,
+        ))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.label_primary)
+                .flex_none()
+                .child(item.title.clone()),
+        )
+        .when_some(item.target.clone(), |this, target| {
+            this.child(
+                div()
+                    .px(px(6.))
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .bg(p.bg_layer_2)
+                    .border_1()
+                    .border_color(p.border_l1)
+                    .font_family("monospace")
+                    .text_size(px(11.5))
+                    .text_color(p.label_secondary)
+                    .truncate()
+                    .child(target),
+            )
+        })
+        .when(item.target.is_none(), |this| {
+            this.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(p.label_tertiary)
+                    .child(item.description.clone()),
+            )
+        })
+        .when_some(item.diff_stats, |this, (added, removed)| {
+            this.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .font_family("monospace")
+                    .text_size(px(11.))
+                    .flex_none()
+                    .child(div().text_color(p.diff_add_fg).child(format!("+{added}")))
+                    .child(div().text_color(p.diff_del_fg).child(format!("-{removed}"))),
+            )
+        })
+        .child(div().flex_1())
+        .child(icons::icon(
+            if expanded {
+                IconKind::ChevronDown
+            } else {
+                IconKind::ChevronRight
+            },
+            10.,
+            p.label_caption,
+        ));
+
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .gap(px(4.))
+        .child(header);
+
+    if expanded {
+        let mut body = div()
+            .id(ElementId::from(SharedString::from(format!(
+                "tool-body-{}",
+                key
+            ))))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .w_full()
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(p.border_l1)
+            .p(px(10.))
+            .bg(p.markdown_code_block)
+            .max_h(px(260.))
+            .overflow_y_scroll();
+
+        if let Some(input) = &item.formatted_input {
+            body = body.child(io_block("Entrada", input));
+        }
+        if let Some(output) = &item.formatted_output {
+            body = body.child(io_block("Saída", output));
+        }
+        if !item.raw_json.trim().is_empty() {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("tool-raw-toggle-{}", key)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .text_size(px(11.))
+                            .text_color(p.label_caption)
+                            .hover(|style| style.text_color(palette().label_primary))
+                            .on_click(cx.listener(move |app, _event, _window, cx| {
+                                if !app.expanded_tools.remove(&toggle_raw_key) {
+                                    app.expanded_tools.insert(toggle_raw_key.clone());
+                                }
+                                cx.notify();
+                            }))
+                            .child(if show_raw { "▾" } else { "▸" })
+                            .child("JSON bruto"),
+                    )
+                    .when(show_raw, |this| {
+                        this.child(
+                            div()
+                                .font_family("monospace")
+                                .text_size(px(11.))
+                                .line_height(px(16.))
+                                .text_color(p.label_tertiary)
+                                .child(item.raw_json.clone()),
+                        )
+                    }),
+            );
+        }
+
+        card = card.child(body.with_animation(
+            SharedString::from(format!("tool-anim-{}", key)),
+            Animation::new(DURATION_FAST).with_easing(ease_out_emil),
+            |element, delta| element.opacity(delta),
+        ));
+    }
+
+    card
+}
+
+fn io_block(label: &'static str, body: &str) -> Div {
+    let p = palette();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .min_w_0()
+        .child(
+            div()
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.label_caption)
+                .child(label),
+        )
+        .child(
+            div()
+                .font_family("monospace")
+                .text_size(px(11.5))
+                .line_height(px(17.))
+                .text_color(p.label_secondary)
+                .child(body.to_string()),
+        )
+}
+
+/// Barra de arquivos alterados no turno (`N files changed +X -Y >` + `[Review]`).
+fn turn_diff_bar(turns: &[TurnDiff], cx: &mut Context<Playground>) -> Div {
+    let p = palette();
+    let files_count: usize = turns.iter().map(|t| t.files.len()).sum();
+    let added: usize = turns.iter().map(|t| t.total_added).sum();
+    let removed: usize = turns.iter().map(|t| t.total_removed).sum();
+
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .w_full()
+        .px(px(12.))
+        .py(px(8.))
+        .rounded(px(10.))
+        .bg(p.bg_layer_1)
+        .border_1()
+        .border_color(p.border_l2)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(icons::icon(IconKind::Edit, 13.5, p.label_secondary))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.label_primary)
+                        .child(if files_count == 1 {
+                            "1 arquivo alterado".to_string()
+                        } else {
+                            format!("{files_count} arquivos alterados")
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .font_family("monospace")
+                        .text_size(px(12.))
+                        .child(div().text_color(p.diff_add_fg).child(format!("+{added}")))
+                        .child(div().text_color(p.diff_del_fg).child(format!("-{removed}"))),
+                ),
+        )
+        .child(
+            div()
+                .id("conversation-diff-review-btn")
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .h(px(26.))
+                .px(px(10.))
+                .rounded(px(6.))
+                .bg(p.bg_layer_2)
+                .border_1()
+                .border_color(p.border_l3)
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.label_primary)
+                .hover(|style| style.bg(palette().bg_layer_3))
+                .on_click(cx.listener(|app, _event, _window, cx| {
+                    app.show_diffs_in_files = true;
+                    app.rightbar_tab = RightbarTab::Files;
+                    app.layout.open_rightbar(RightbarMode::Normal);
+                    cx.notify();
+                }))
+                .child("Review")
+                .child(icons::icon(IconKind::ChevronRight, 11., p.label_secondary)),
+        )
 }
 
 /// Botão discreto de copiar mensagem revelado ao passar o mouse no grupo.
@@ -916,21 +1506,68 @@ fn copy_action(
         .child("Copiar")
 }
 
-/// Bolha da mensagem do usuário: alinhada à direita, cápsula delineada com ícone.
+/// Bolha da mensagem do usuário: alinhada à direita, cápsula escura `#1E1E24`,
+/// com timestamp relativo e ações de copiar / reenviar abaixo.
 fn user_bubble(
     session: &str,
     index: usize,
     text: &str,
+    created_at: &str,
     bubble_max_w: f32,
     cx: &mut Context<Playground>,
 ) -> gpui::AnyElement {
     let p = palette();
     let group_name: SharedString = format!("user-msg-{}-{}", session, index).into();
     let copy_id: SharedString = format!("copy-user-msg-{}-{}", session, index).into();
+    let retry_id: SharedString = format!("retry-user-msg-{}-{}", session, index).into();
     let anim_id: SharedString = format!("anim-user-msg-{}-{}", session, index).into();
+    let age = format_relative_age(created_at);
+    let retry_text = text.to_string();
+
+    let actions = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .when(!age.is_empty(), |this| {
+            this.child(div().text_size(px(11.)).text_color(p.label_caption).child(age))
+        })
+        .child(copy_action(
+            copy_id,
+            group_name.clone(),
+            text.to_string(),
+            cx,
+        ))
+        .child(
+            div()
+                .id(retry_id)
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .h(px(22.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .bg(p.bg_layer_1)
+                .border_1()
+                .border_color(p.border_l2)
+                .text_size(px(11.))
+                .text_color(p.label_caption)
+                .opacity(0.)
+                .group_hover(group_name.clone(), |style| style.opacity(1.))
+                .hover(|style| {
+                    style
+                        .bg(palette().interactive_bg_hover)
+                        .text_color(palette().label_primary)
+                })
+                .on_click(cx.listener(move |app, _event, window, cx| {
+                    app.draft = retry_text.clone();
+                    app.focus.focus(window);
+                    cx.notify();
+                }))
+                .child("Reenviar"),
+        );
 
     div()
-        .group(group_name.clone())
+        .group(group_name)
         .flex()
         .flex_col()
         .items_end()
@@ -938,40 +1575,40 @@ fn user_bubble(
         .gap(px(4.))
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
                 .max_w(px(bubble_max_w))
                 .min_w_0()
                 .rounded(px(16.))
                 .px(px(16.))
                 .py(px(11.))
-                .bg(p.specific_bubble)
+                .bg(p.specific_bubble_highlight)
                 .border_1()
-                .border_color(p.border_l3)
+                .border_color(p.border_l2)
                 .text_size(px(14.))
                 .line_height(px(22.))
                 .text_color(p.label_primary)
-                .child(icons::icon(IconKind::InfoHex, 15., p.label_secondary))
-                .child(div().flex_1().min_w_0().child(text.to_string())),
+                .child(text.to_string()),
         )
-        .child(copy_action(copy_id, group_name, text.to_string(), cx))
+        .child(actions)
         .with_animation(
             anim_id,
             Animation::new(DURATION_NORMAL).with_easing(ease_out_emil),
-            |element, delta| element.mt(px(4.0 * (1.0 - delta))).opacity(delta),
+            |element, delta| element.opacity(delta),
         )
         .into_any_element()
 }
 
-/// Bloco do assistente: sem bolha, largura total, Markdown nativo, telemetria de
-/// turno e botão de cópia discreto.
+/// Bloco do assistente: ferramentas do turno (quando houver), Markdown nativo,
+/// barra de diff do turno (quando houver) e telemetria.
+#[allow(clippy::too_many_arguments)]
 fn assistant_block(
+    app: &Playground,
     session: &str,
     index: usize,
     text: &str,
+    turn_tools: &[FriendlyToolCall],
     verbose: bool,
     stats: Option<&TurnStats>,
+    turn_diffs: Option<&Vec<TurnDiff>>,
     cx: &mut Context<Playground>,
 ) -> gpui::AnyElement {
     let p = palette();
@@ -1002,17 +1639,37 @@ fn assistant_block(
             cx,
         ));
 
-    div()
+    let mut col = div()
         .group(group_name)
         .flex()
         .flex_col()
         .w_full()
         .min_w_0()
-        .gap(px(6.))
-        .child(crate::ui::markdown::render(
+        .gap(px(8.));
+
+    if !turn_tools.is_empty() {
+        col = col.child(render_tool_group_card(
+            app,
+            format!("{}::msg-tools::{}", session, index),
+            turn_tools,
+            false,
+            stats.map(|s| s.duration_ms),
+            verbose,
+            cx,
+        ));
+    }
+
+    if !text.trim().is_empty() {
+        col = col.child(crate::ui::markdown::render(
             &scope_key, text, false, verbose, cx,
-        ))
-        .child(footer)
+        ));
+    }
+
+    if let Some(diffs) = turn_diffs.filter(|d| !d.is_empty()) {
+        col = col.child(turn_diff_bar(diffs, cx));
+    }
+
+    col.child(footer)
         .with_animation(
             anim_id,
             Animation::new(DURATION_NORMAL).with_easing(ease_out_emil),
@@ -1021,8 +1678,7 @@ fn assistant_block(
         .into_any_element()
 }
 
-/// Texto ao vivo do streaming com barra autoral de trabalho, Markdown incremental
-/// e cursor pulsante enquanto gera tokens.
+/// Texto ao vivo do streaming com barra autoral de trabalho e Markdown incremental.
 #[allow(clippy::too_many_arguments)]
 fn live_row(
     session: &str,
@@ -1040,7 +1696,7 @@ fn live_row(
     let tokens = estimate_tokens(live_text);
 
     let state_label = if let Some(tool) = active_tool {
-        format!("Executando {}", tool)
+        tool.to_string()
     } else if live_text.is_empty() {
         "Pensando".to_string()
     } else {
@@ -1070,23 +1726,23 @@ fn live_row(
         .items_center()
         .justify_between()
         .gap(px(16.))
-        .min_h(px(42.))
+        .min_h(px(40.))
         .px(px(14.))
-        .py(px(9.))
+        .py(px(8.))
         .rounded(px(radius::MD))
         .bg(p.bg_layer_1)
         .border_1()
-        .border_color(p.border_l3)
+        .border_color(p.border_l2)
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(icons::radial_dot_spinner("live-spinner", p.brand_primary))
+                .child(icons::radial_dot_spinner("live-spinner", p.state_business_primary))
                 .child(
                     div()
-                        .text_size(px(13.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(p.label_primary)
                         .child(state_label),
                 ),
@@ -1101,7 +1757,7 @@ fn live_row(
             this.child(
                 div()
                     .font_family("monospace")
-                    .text_size(px(12.))
+                    .text_size(px(11.5))
                     .text_color(p.label_secondary)
                     .child(telemetry_parts.join(" · ")),
             )
@@ -1123,7 +1779,7 @@ fn live_row(
                 .w_full()
                 .min_w_0()
                 .border_l_2()
-                .border_color(p.brand_primary)
+                .border_color(p.border_l3)
                 .pl(px(12.))
                 .child(crate::ui::markdown::render(
                     &scope_key, live_text, sending, verbose, cx,
@@ -1136,257 +1792,6 @@ fn live_row(
                     .child(icons::pulsing_squares("live-squares", p.brand_primary)),
             )
         })
-}
-
-/// Row de tool para uma mensagem `role == "tool"` do histórico.
-fn message_tool_row(session: &str, index: usize, text: &str, cx: &mut Context<Playground>) -> Div {
-    let name = tool_name(text).unwrap_or_else(|| "Ferramenta".to_string());
-    tool_row(
-        &format!("conversation-tool-{}-{}", session, index),
-        tool_key(session, index),
-        &name,
-        &tool_summary(text),
-        palette().label_tertiary,
-        Some(text.to_string()),
-        None,
-        cx,
-    )
-}
-
-/// Row de tool para um evento do stream SSE, com corpo IN (dados do evento).
-fn event_tool_row(
-    session: &str,
-    index: usize,
-    event: &HostEvent,
-    cx: &mut Context<Playground>,
-) -> Div {
-    let (title, summary) = tool_event_parts(event);
-    let body = serde_json::to_string_pretty(&event.data).unwrap_or_default();
-    tool_row(
-        &format!("conversation-event-{}-{}", session, index),
-        tool_key(session, index),
-        &title,
-        &summary,
-        tool_event_dot_color(&event.kind),
-        None,
-        Some(body),
-        cx,
-    )
-}
-
-/// Row de tool call tabular: ponto de estado + ícone vetorial + nome em coluna fixa + resumo JSON.
-#[allow(clippy::too_many_arguments)]
-fn tool_row(
-    element_id: &str,
-    key: String,
-    title: &str,
-    summary: &str,
-    dot: gpui::Rgba,
-    out_body: Option<String>,
-    in_body: Option<String>,
-    cx: &mut Context<Playground>,
-) -> Div {
-    let p = palette();
-    let expanded = is_tool_expanded(&key);
-    let toggle_key = key.clone();
-
-    let mut card = div().flex().flex_col().w_full().min_w_0().gap(px(4.));
-    let header = div()
-        .id(ElementId::from(SharedString::from(element_id.to_string())))
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .h(px(28.))
-        .px(px(6.))
-        .rounded(px(radius::SM))
-        .min_w_0()
-        .hover(|style| style.bg(palette().interactive_bg_hover))
-        .active(|style| style.bg(palette().interactive_bg_active))
-        .on_click(cx.listener(move |_app, _event, _window, cx| {
-            toggle_tool_expanded(&toggle_key);
-            cx.notify();
-        }))
-        .child(div().size(px(4.5)).rounded_full().flex_shrink_0().bg(dot))
-        .child(icons::icon(tool_icon_kind(title), 15., p.label_secondary))
-        .child(
-            div()
-                .w(px(145.))
-                .flex_shrink_0()
-                .truncate()
-                .font_family("monospace")
-                .text_size(px(13.))
-                .line_height(px(20.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(p.label_primary)
-                .child(title.to_string()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_family("monospace")
-                .text_size(px(12.5))
-                .line_height(px(20.))
-                .text_color(p.label_tertiary)
-                .child(summary.to_string()),
-        );
-    card = card.child(header);
-
-    if expanded {
-        let io_section = |label: &'static str, body: &str| {
-            div()
-                .flex()
-                .gap(px(10.))
-                .min_w_0()
-                .child(
-                    div()
-                        .w(px(32.))
-                        .flex_shrink_0()
-                        .font_family("monospace")
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.label_caption)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family("monospace")
-                        .text_size(px(12.))
-                        .line_height(px(18.))
-                        .text_color(p.label_secondary)
-                        .child(body.to_string()),
-                )
-        };
-        let mut body = div()
-            .id(ElementId::from(SharedString::from(format!(
-                "conversation-tool-body-{}",
-                key
-            ))))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .w_full()
-            .rounded(px(radius::LG))
-            .border_1()
-            .border_color(p.border_l1)
-            .p(px(12.))
-            .bg(p.markdown_code_block)
-            .max_h(px(260.))
-            .overflow_y_scroll();
-        if let Some(input) = in_body {
-            body = body.child(io_section("IN", &input));
-        }
-        if let Some(output) = out_body {
-            body = body.child(io_section("OUT", &output));
-        }
-        let body_anim_id: SharedString = format!("conversation-tool-anim-{}", key).into();
-        card = card.child(body.with_animation(
-            body_anim_id,
-            Animation::new(DURATION_FAST).with_easing(ease_out_emil),
-            |element, delta| element.opacity(delta),
-        ));
-    }
-
-    card
-}
-
-/// Cartão de aprovação (spec §3): raio 20px, borda 1px amber, strip de aviso
-/// `10px 16px`, corpo com tool/argumentos e action row `14px 16px` gap 8px.
-fn approval_card(approval: &HostApproval, cx: &mut Context<Playground>) -> Div {
-    let p = palette();
-    let tool = if approval.tool.trim().is_empty() {
-        "Tool sem nome".to_string()
-    } else {
-        approval.tool.clone()
-    };
-
-    div()
-        .flex()
-        .flex_col()
-        .rounded(px(radius::XL))
-        .border_1()
-        .border_color(p.approval_amber)
-        .bg(p.card_fill)
-        .overflow_hidden()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(16.))
-                .py(px(10.))
-                .bg(p.approval_amber_wash)
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .line_height(px(20.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.approval_amber)
-                        .child("Aprovação necessária"),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .px(px(16.))
-                .py(px(12.))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .line_height(px(22.))
-                        .text_color(p.label_primary)
-                        .child(format!("O agente quer usar a ferramenta {}.", tool)),
-                )
-                .when(!approval.arguments.trim().is_empty(), |this| {
-                    this.child(
-                        div()
-                            .id("conversation-approval-args")
-                            .rounded(px(radius::MD))
-                            .p(px(10.))
-                            .bg(p.markdown_code_block)
-                            .border_1()
-                            .border_color(p.border_l1)
-                            .max_h(px(160.))
-                            .overflow_y_scroll()
-                            .font_family("monospace")
-                            .text_size(px(12.))
-                            .line_height(px(18.))
-                            .text_color(p.label_secondary)
-                            .child(approval.arguments.clone()),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(16.))
-                .py(px(14.))
-                .child(action_button(
-                    "conversation-approve",
-                    "Aprovar",
-                    true,
-                    cx.listener(|app, _event, _window, cx| {
-                        app.resolve_approval(true, cx);
-                    }),
-                ))
-                .child(action_button(
-                    "conversation-reject",
-                    "Recusar",
-                    false,
-                    cx.listener(|app, _event, _window, cx| {
-                        app.resolve_approval(false, cx);
-                    }),
-                )),
-        )
 }
 
 /// Cartão inline compacto de perguntas pendentes do agente (`ask_user_question`).
@@ -1416,7 +1821,7 @@ fn inline_questions_card(questions: &[QuestionSet], cx: &mut Context<Playground>
                 .child(
                     div()
                         .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.state_business_primary)
                         .child(if count == 1 {
                             "Pergunta do agente".to_string()
@@ -1491,65 +1896,17 @@ fn inline_questions_card(questions: &[QuestionSet], cx: &mut Context<Playground>
     card
 }
 
-/// Botão da action row do cartão de aprovação: primário (brand) ou ghost com hover vermelho.
-fn action_button(
-    id: &'static str,
-    label: &'static str,
-    primary: bool,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> gpui::Stateful<Div> {
-    let p = palette();
-    let base = div()
-        .id(id)
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .h(px(36.))
-        .px(px(14.))
-        .rounded(px(radius::MD))
-        .text_size(px(14.))
-        .line_height(px(22.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .active(|style| style.bg(palette().interactive_bg_active))
-        .on_click(on_click);
-
-    if primary {
-        base.bg(p.brand_primary)
-            .text_color(p.label_on_color)
-            .hover(|style| style.bg(palette().brand_primary_hover))
-            .child(label)
-    } else {
-        base.border_1()
-            .border_color(p.border_l2)
-            .text_color(p.label_secondary)
-            .hover(|style| {
-                let p = palette();
-                style.bg(p.state_error_wash).text_color(p.state_error)
-            })
-            .child(label)
-    }
-}
-
-/// Herói de estado vazio no padrão New Session do dsh: marca, chip do workspace,
-/// compositor centralizado (`52px` min-height), chips de sugestão e atalhos.
+/// Estado vazio fiel à Imagem 1: gravura oficial centralizada, saudação ao usuário
+/// e compositor ancorado embaixo (`max_w: 760px`).
 fn empty_hero(
     app: &Playground,
     window: &Window,
-    column_max_w: f32,
     pad_x: f32,
     cx: &mut Context<Playground>,
 ) -> Div {
     let p = palette();
-    let (title, subtitle) = match app.active_session.as_deref() {
-        None => (
-            "Como posso ajudar hoje?",
-            "Escreva abaixo para iniciar uma nova sessão ou escolha um ponto de partida.",
-        ),
-        Some(_) => (
-            "Sessão pronta",
-            "Envie sua primeira mensagem pelo compositor abaixo ou use / para comandos.",
-        ),
-    };
+    let user = display_user_name();
+    let greeting = format!("Olá {user}, o que vamos construir hoje?");
 
     let suggestions = [
         (
@@ -1561,40 +1918,10 @@ fn empty_hero(
             "Analise as mudanças locais no git e aponte possíveis bugs.",
         ),
         (
-            "Diagnosticar proxy",
-            "Verifique o estado do proxy NVIDIA, modelos disponíveis e latência.",
+            "Diagnosticar backend",
+            "Verifique o estado do backend, modelos disponíveis e latência.",
         ),
     ];
-
-    let workspace_chip = div()
-        .id("hero-workspace-chip")
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(26.))
-        .px(px(10.))
-        .rounded_full()
-        .bg(p.bg_layer_1)
-        .border_1()
-        .border_color(p.border_l2)
-        .text_size(px(12.))
-        .text_color(p.label_secondary)
-        .hover(|style| {
-            style
-                .bg(palette().interactive_bg_hover)
-                .text_color(palette().label_primary)
-        })
-        .on_click(cx.listener(|app, _event, _window, cx| {
-            app.rightbar_tab = RightbarTab::Files;
-            app.layout.open_rightbar(RightbarMode::Normal);
-            if !app.workspace_files_loaded && app.host_online {
-                app.load_workspace_dir(None, cx);
-            }
-            cx.notify();
-        }))
-        .child(icons::icon(IconKind::Folder, 13., p.brand_primary))
-        .child(workspace_display_path());
 
     let delays = [0.0_f32, 0.15, 0.28];
     let chips = div()
@@ -1615,20 +1942,20 @@ fn empty_hero(
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .h(px(32.))
-                        .px(px(14.))
+                        .h(px(28.))
+                        .px(px(12.))
                         .rounded_full()
                         .bg(p.card_fill)
                         .border_1()
-                        .border_color(p.border_l2)
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .border_color(p.border_l1)
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(p.label_secondary)
                         .hover(|style| {
                             let p = palette();
                             style
                                 .bg(p.card_fill_hover)
-                                .border_color(p.border_l3)
+                                .border_color(p.border_l2)
                                 .text_color(p.label_primary)
                         })
                         .active(|style| style.bg(palette().interactive_bg_active))
@@ -1641,70 +1968,68 @@ fn empty_hero(
                         .with_animation(
                             SharedString::from(format!("hero-chip-stagger-{}", idx)),
                             Animation::new(DURATION_NORMAL),
-                            move |element, delta| {
-                                let p = stagger_progress(delta, delay);
-                                element.mt(px(6.0 * (1.0 - p))).opacity(p)
-                            },
+                            move |element, delta| element.opacity(stagger_progress(delta, delay)),
                         )
                 }),
         );
-
-    let shortcuts_hint = div()
-        .flex()
-        .flex_wrap()
-        .justify_center()
-        .gap(px(12.))
-        .text_size(px(11.))
-        .text_color(p.label_caption)
-        .child("Enter enviar")
-        .child("·")
-        .child("/ comandos")
-        .child("·")
-        .child("@ arquivos")
-        .child("·")
-        .child("Ctrl+/ atalhos");
 
     div()
         .flex()
         .flex_col()
         .items_center()
-        .justify_center()
+        .justify_between()
+        .size_full()
         .px(px(pad_x))
         .pb(px(24.))
         .child(
             div()
-                .w_full()
-                .max_w(px(column_max_w))
+                .flex_1()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(14.))
-                .child(workspace_chip)
+                .justify_center()
+                .gap(px(18.))
                 .child(
-                    div()
-                        .text_size(px(21.))
-                        .line_height(px(30.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.label_primary)
-                        .child(title),
+                    img(engraving_image_source())
+                        .size(px(74.))
+                        .object_fit(ObjectFit::Contain)
+                        .opacity(0.92),
                 )
                 .child(
                     div()
-                        .max_w(px(480.))
                         .text_center()
-                        .text_size(px(13.))
-                        .line_height(px(20.))
-                        .text_color(p.label_caption)
-                        .child(subtitle),
+                        .text_size(px(22.))
+                        .line_height(px(30.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.label_primary)
+                        .child(greeting),
                 )
+                .child(chips),
+        )
+        .child(
+            div()
+                .w_full()
+                .max_w(px(760.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(crate::ui::composer::composer(app, window, true, cx))
                 .child(
                     div()
-                        .w_full()
-                        .pt(px(4.))
-                        .child(crate::ui::composer::composer(app, window, true, cx)),
-                )
-                .child(chips)
-                .child(shortcuts_hint),
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(12.))
+                        .text_size(px(11.))
+                        .text_color(p.label_caption)
+                        .child("Enter enviar")
+                        .child("·")
+                        .child("/ comandos")
+                        .child("·")
+                        .child("@ arquivos")
+                        .child("·")
+                        .child("Ctrl+/ atalhos"),
+                ),
         )
 }
 
@@ -1721,12 +2046,12 @@ fn composer_bar(
         .flex()
         .justify_center()
         .px(px(pad_x))
-        .pb(px(16.))
+        .pb(px(18.))
         .pt(px(4.))
         .child(
             div()
                 .w_full()
-                .max_w(px(column_max_w))
+                .max_w(px(column_max_w.min(820.0)))
                 .child(crate::ui::composer::composer(app, window, false, cx)),
         )
 }
@@ -1745,7 +2070,6 @@ fn trajectory_view(
         app.messages.iter().filter(|m| m.role == "tool").count() + app.tool_events.len();
     let total_chars: usize = app.messages.iter().map(|m| m.text.chars().count()).sum();
 
-    // Agrupa mensagens em turnos iniciados por `role == "user"`.
     let mut turns: Vec<Vec<(usize, &HostMessage)>> = Vec::new();
     for (idx, msg) in app.messages.iter().enumerate() {
         if msg.role == "user" || turns.is_empty() {
@@ -1805,7 +2129,7 @@ fn trajectory_view(
                         .child(
                             div()
                                 .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.label_secondary)
                                 .child(format!("Turno {}", turn_idx + 1)),
                         )
@@ -1818,7 +2142,7 @@ fn trajectory_view(
                 );
             for (msg_idx, msg) in items {
                 let key = format!("traj::{}::{}", session, msg_idx);
-                let expanded = is_tool_expanded(&key);
+                let expanded = app.expanded_tools.contains(&key);
                 let toggle_key = key.clone();
                 let preview = tool_summary(&msg.text);
                 let mut row = div()
@@ -1837,8 +2161,10 @@ fn trajectory_view(
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .on_click(cx.listener(move |_app, _event, _window, cx| {
-                                toggle_tool_expanded(&toggle_key);
+                            .on_click(cx.listener(move |app, _event, _window, cx| {
+                                if !app.expanded_tools.remove(&toggle_key) {
+                                    app.expanded_tools.insert(toggle_key.clone());
+                                }
                                 cx.notify();
                             }))
                             .child(
@@ -1854,7 +2180,7 @@ fn trajectory_view(
                                     .rounded(px(4.))
                                     .bg(p.specific_selector)
                                     .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.label_primary)
                                     .child(role_label(&msg.role)),
                             )
@@ -1926,7 +2252,7 @@ fn traj_stat(label: &'static str, value: String) -> Div {
         .child(
             div()
                 .text_size(px(16.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.label_primary)
                 .child(value),
         )
@@ -1972,16 +2298,6 @@ mod tests {
         assert_eq!(summary.chars().count(), 121);
         assert!(summary.ends_with('…'));
         assert_eq!(tool_summary(""), "Chamada sem detalhes");
-    }
-
-    #[test]
-    fn tool_expansion_toggles_and_persists() {
-        let key = "sessao-teste::0";
-        assert!(!is_tool_expanded(key));
-        assert!(toggle_tool_expanded(key));
-        assert!(is_tool_expanded(key));
-        assert!(!toggle_tool_expanded(key));
-        assert!(!is_tool_expanded(key));
     }
 
     #[test]
@@ -2053,5 +2369,19 @@ mod tests {
         assert!(line.contains("~100 tok"));
         assert!(line.contains("50 tok/s"));
         assert!(line.contains("2 tools"));
+    }
+
+    #[test]
+    fn friendly_tool_call_never_leaks_raw_json_on_summary() {
+        let item = build_friendly_from_block(
+            "edit_file",
+            &serde_json::json!({"path": "src/main.rs", "old_string": "a", "new_string": "b"}),
+            None,
+            Some("ok"),
+            false,
+        );
+        assert_eq!(item.title, "Editar código");
+        assert_eq!(item.target.as_deref(), Some("src/main.rs"));
+        assert!(!item.description.contains('{'));
     }
 }

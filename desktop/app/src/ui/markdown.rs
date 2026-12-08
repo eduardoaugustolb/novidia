@@ -255,6 +255,21 @@ fn parse_list_item(trimmed: &str) -> Option<(bool, &str)> {
     None
 }
 
+fn looks_like_file_path(token: &str) -> bool {
+    let trimmed = token.trim();
+    if trimmed.is_empty() || trimmed.contains(' ') || trimmed.contains('\n') {
+        return false;
+    }
+    if trimmed.contains('/') && !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return true;
+    }
+    const EXTS: &[&str] = &[
+        ".rs", ".ts", ".tsx", ".js", ".jsx", ".json", ".toml", ".md", ".yaml", ".yml", ".css",
+        ".html", ".py", ".go", ".sh", ".sql",
+    ];
+    EXTS.iter().any(|ext| trimmed.ends_with(ext))
+}
+
 /// Analisa marcações inline (`code`, `**negrito**`, `*itálico*`, `~~tachado~~`, `[link](url)`),
 /// devolvendo o texto limpo e faixas estritamente crescentes e não sobrepostas.
 pub fn parse_inline(input: &str, p: &Palette) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
@@ -263,7 +278,7 @@ pub fn parse_inline(input: &str, p: &Palette) -> (String, Vec<(Range<usize>, Hig
     let mut rest = input;
 
     while !rest.is_empty() {
-        // Código inline: `...`
+        // Código inline ou pill de arquivo: `...`
         if let Some(after) = rest.strip_prefix('`')
             && let Some(end) = after.find('`')
             && end > 0
@@ -272,11 +287,20 @@ pub fn parse_inline(input: &str, p: &Palette) -> (String, Vec<(Range<usize>, Hig
             let start = plain.len();
             plain.push_str(content);
             let finish = plain.len();
+            let is_file = looks_like_file_path(content);
             highlights.push((
                 start..finish,
                 HighlightStyle {
-                    color: Some(Hsla::from(p.label_primary)),
-                    background_color: Some(Hsla::from(p.code_inline_bg)),
+                    color: Some(Hsla::from(if is_file {
+                        p.state_business_primary
+                    } else {
+                        p.label_primary
+                    })),
+                    background_color: Some(Hsla::from(if is_file {
+                        p.accent_wash
+                    } else {
+                        p.code_inline_bg
+                    })),
                     ..Default::default()
                 },
             ));

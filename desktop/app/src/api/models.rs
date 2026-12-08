@@ -1,3 +1,9 @@
+#[allow(unused_imports)]
+pub use novidia_host::{
+    ApprovalDecisionInput, ApprovalMode, ApprovalModeResponse, BtwRequest, BtwResponse,
+    FileDiffEntry, MessageBlock, PendingApproval, SessionDiffsResponse, ToolSummary,
+    UpdateSessionRequest,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -10,46 +16,118 @@ where
     Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct State {
-    #[serde(default)]
-    pub queued: i64,
-    #[serde(default)]
-    pub cooldown_ms: i64,
-    #[serde(default)]
-    pub accounts: Vec<Account>,
-    #[serde(default)]
-    pub flights: i64,
-    #[serde(default)]
-    pub configuration: Vec<Vec<String>>,
-    #[serde(default)]
-    pub settings: Vec<Setting>,
-    #[serde(default)]
-    pub browser_engine: String,
-    #[serde(default)]
-    pub profiles: Vec<String>,
-    #[serde(default)]
-    pub usage: Vec<Usage>,
-    #[serde(default)]
-    pub mascots: Vec<Mascot>,
-    #[serde(default)]
-    pub system: System,
+/// Desserializa `choices` de configurações aceitando mapa `{ "k": "label" }`,
+/// lista de pares `[["k", "label"]]` ou `null`.
+fn deserialize_choices<'de, D>(deserializer: D) -> Result<Option<Vec<(String, String)>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<Value>::deserialize(deserializer)?;
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    match value {
+        Value::Null => Ok(None),
+        Value::Object(map) => {
+            let pairs = map
+                .into_iter()
+                .map(|(k, v)| {
+                    let label = match v {
+                        Value::String(s) => s,
+                        other => other.to_string(),
+                    };
+                    (k, label)
+                })
+                .collect();
+            Ok(Some(pairs))
+        }
+        Value::Array(items) => {
+            let mut pairs = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Value::Array(pair) if pair.len() >= 2 => {
+                        let key = value_to_string(&pair[0]);
+                        let label = value_to_string(&pair[1]);
+                        pairs.push((key, label));
+                    }
+                    Value::Object(map) => {
+                        let key = map
+                            .get("key")
+                            .or_else(|| map.get("value"))
+                            .or_else(|| map.get("id"))
+                            .map(value_to_string)
+                            .unwrap_or_default();
+                        let label = map
+                            .get("label")
+                            .or_else(|| map.get("name"))
+                            .map(value_to_string)
+                            .unwrap_or_else(|| key.clone());
+                        if !key.is_empty() {
+                            pairs.push((key, label));
+                        }
+                    }
+                    Value::String(s) => {
+                        pairs.push((s.clone(), s));
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Some(pairs))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Desserializa um campo de identificador que pode chegar como string ou inteiro.
+fn deserialize_string_or_int<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<Value>::deserialize(deserializer)?;
+    Ok(match raw {
+        None | Some(Value::Null) => String::new(),
+        Some(other) => value_to_string(&other),
+    })
+}
+
+fn value_to_string(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub queued: i64,
+    pub cooldown_ms: i64,
+    pub accounts: Vec<Account>,
+    pub flights: i64,
+    pub configuration: Vec<Vec<String>>,
+    pub settings: Vec<Setting>,
+    #[serde(default, alias = "browserEngine")]
+    pub browser_engine: String,
+    pub profiles: Vec<String>,
+    pub usage: Vec<Usage>,
+    pub mascots: Vec<Mascot>,
+    pub system: System,
+}
+
+pub type DashboardState = State;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Account {
     pub id: String,
-    #[serde(default)]
     pub browser: Option<String>,
-    #[serde(default)]
     pub transport: Option<String>,
-    #[serde(default)]
     pub in_flight: i64,
-    #[serde(default)]
     pub latency_ms: Option<i64>,
-    #[serde(default)]
     pub available: Option<bool>,
-    #[serde(default)]
     pub enabled: Option<bool>,
 }
 
@@ -60,405 +138,300 @@ impl Account {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Setting {
     pub id: String,
     pub label: String,
     pub value: Value,
-    #[serde(default)]
     pub text: bool,
-    #[serde(default)]
     pub min: Option<f64>,
-    #[serde(default)]
     pub max: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_choices")]
     pub choices: Option<Vec<(String, String)>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Usage {
     pub day: String,
-    #[serde(default)]
     pub model: String,
-    #[serde(default)]
     pub account: Option<String>,
-    #[serde(default)]
     pub calls: i64,
-    #[serde(default)]
     pub tokens: i64,
-    #[serde(default)]
     pub measured: i64,
-    #[serde(default)]
     pub longest: i64,
 }
 
+pub type UsageEntry = Usage;
+
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Mascot {
     pub id: String,
-    #[serde(default)]
     pub name: String,
-    #[serde(default)]
     pub shape: String,
-    #[serde(default)]
     pub color: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct System {
-    #[serde(default)]
     pub restart: Restart,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Restart {
-    #[serde(default)]
     pub status: String,
-    #[serde(default)]
     pub scope: Option<String>,
-    #[serde(default)]
     pub generation: i64,
-    #[serde(default)]
     pub in_flight_old: i64,
-    #[serde(default)]
     pub held_requests: i64,
-    #[serde(default)]
     pub last_error: Option<String>,
-    #[serde(default)]
     pub dashboard_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Telemetry {
-    #[serde(default)]
     pub totals: TelemetryTotals,
-    #[serde(default)]
     pub models: Vec<TelemetryModel>,
-    #[serde(default)]
     pub daily: Vec<TelemetryDaily>,
-    #[serde(default)]
     pub items: Vec<TelemetryItem>,
-    #[serde(default)]
     pub runs: Vec<TelemetryRun>,
-    #[serde(default)]
     pub events: Vec<TelemetryEvent>,
 }
 
+pub type TelemetrySnapshot = Telemetry;
+
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct TelemetryTotals {
-    #[serde(default)]
     pub events: i64,
-    #[serde(default)]
     pub input_tokens: i64,
-    #[serde(default)]
     pub output_tokens: i64,
-    #[serde(default)]
     pub total_tokens: i64,
-    #[serde(default)]
     pub prompt_tokens: i64,
-    #[serde(default)]
     pub tool_tokens: i64,
-    #[serde(default)]
     pub skill_tokens: i64,
-    #[serde(default)]
     pub mcp_tokens: i64,
-    #[serde(default)]
     pub tool_calls: i64,
-    #[serde(default)]
     pub mcp_calls: i64,
-    #[serde(default)]
     pub skill_calls: i64,
-    #[serde(default)]
     pub duration_ms: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct TelemetryModel {
     pub model: String,
-    #[serde(default)]
     pub events: i64,
-    #[serde(default)]
     pub input_tokens: i64,
-    #[serde(default)]
     pub output_tokens: i64,
-    #[serde(default)]
     pub total_tokens: i64,
-    #[serde(default)]
     pub tool_tokens: i64,
-    #[serde(default)]
     pub skill_tokens: i64,
-    #[serde(default)]
     pub mcp_tokens: i64,
-    #[serde(default)]
     pub tool_calls: i64,
-    #[serde(default)]
     pub mcp_calls: i64,
-    #[serde(default)]
     pub skill_calls: i64,
-    #[serde(default)]
     pub duration_ms: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct TelemetryDaily {
     pub day: String,
-    #[serde(default)]
     pub model: String,
-    #[serde(default)]
     pub input_tokens: i64,
-    #[serde(default)]
     pub output_tokens: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct TelemetryItem {
     pub kind: String,
     pub name: String,
-    #[serde(default)]
     pub model: String,
-    #[serde(default)]
     pub calls: i64,
-    #[serde(default)]
     pub tokens: i64,
-    #[serde(default)]
     pub duration_ms: i64,
-    #[serde(default)]
     pub days: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct TelemetryRun {
-    #[serde(default)]
     pub at: String,
-    #[serde(default)]
     pub model: String,
-    #[serde(default)]
     pub account: String,
     pub kind: String,
     pub name: String,
-    #[serde(default)]
     pub duration_ms: i64,
-    #[serde(default)]
     pub tokens: i64,
-    #[serde(default)]
     pub source: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct TelemetryEvent {
-    #[serde(default)]
     pub at: String,
-    #[serde(default)]
     pub model: String,
-    #[serde(default)]
     pub account: String,
-    #[serde(default)]
     pub input_tokens: i64,
-    #[serde(default)]
     pub output_tokens: i64,
-    #[serde(default)]
     pub tool_calls: i64,
-    #[serde(default)]
     pub skill_calls: i64,
-    #[serde(default)]
     pub mcp_calls: i64,
-    #[serde(default)]
     pub duration_ms: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Resources {
-    #[serde(default)]
     pub host: Host,
-    #[serde(default)]
     pub summary: Summary,
-    #[serde(default)]
     pub components: Vec<Component>,
-    #[serde(default)]
     pub processes: Vec<Process>,
-    #[serde(default)]
     pub pool: Pool,
-    #[serde(default)]
     pub peaks: Peaks,
-    #[serde(default)]
     pub history: Vec<HistorySample>,
 }
 
+pub type ResourcesSnapshot = Resources;
+
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Host {
-    #[serde(default)]
     pub cpu_pct: f64,
-    #[serde(default)]
     pub cores: i64,
-    #[serde(default)]
     pub loadavg: Vec<f64>,
-    #[serde(default)]
     pub ram: HostRam,
-    #[serde(default)]
     pub per_core: Vec<CoreUsage>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct HostRam {
-    #[serde(default)]
     pub total_bytes: i64,
-    #[serde(default)]
     pub used_bytes: i64,
-    #[serde(default)]
     pub available_bytes: i64,
-    #[serde(default)]
     pub used_pct: f64,
-    #[serde(default)]
     pub swap_used_bytes: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct CoreUsage {
-    #[serde(default)]
-    pub id: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_string_or_int")]
+    pub id: String,
     pub used_pct: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Summary {
-    #[serde(default)]
     pub pss_bytes: i64,
-    #[serde(default)]
     pub rss_bytes: i64,
-    #[serde(default)]
     pub private_bytes: i64,
-    #[serde(default)]
     pub shared_bytes: i64,
-    #[serde(default)]
     pub swap_bytes: i64,
-    #[serde(default)]
     pub host_ram_pct: f64,
-    #[serde(default)]
     pub cpu_pct: f64,
-    #[serde(default)]
     pub host_cpu_pct: f64,
-    #[serde(default)]
     pub process_count: i64,
-    #[serde(default)]
     pub thread_count: i64,
-    #[serde(default)]
     pub uptime_s: i64,
-    #[serde(default)]
     pub event_loop_lag_ms: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Component {
     pub id: String,
     pub label: String,
-    #[serde(default)]
     pub processes: i64,
-    #[serde(default)]
     pub threads: i64,
-    #[serde(default)]
     pub cpu_pct: f64,
-    #[serde(default)]
     pub pss_bytes: i64,
-    #[serde(default)]
     pub rss_bytes: i64,
-    #[serde(default)]
     pub private_bytes: i64,
-    #[serde(default)]
     pub ram_share_pct: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Process {
     pub pid: i64,
-    #[serde(default)]
     pub component: String,
-    #[serde(default)]
     pub role: String,
-    #[serde(default)]
     pub comm: String,
-    #[serde(default)]
     pub state: String,
-    #[serde(default)]
     pub threads: i64,
-    #[serde(default)]
     pub cpu_pct: f64,
-    #[serde(default)]
     pub pss_bytes: i64,
-    #[serde(default)]
     pub rss_bytes: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Pool {
-    #[serde(default)]
     pub accounts: Vec<PoolAccount>,
-    #[serde(default)]
     pub contexts_open: i64,
-    #[serde(default)]
     pub contexts_total: i64,
-    #[serde(default)]
     pub warm_pages: i64,
-    #[serde(default)]
     pub warm_pool_limit: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct PoolAccount {
     pub id: String,
-    #[serde(default)]
     pub transport: String,
-    #[serde(default)]
     pub browser: String,
-    #[serde(default)]
     pub open_pages: i64,
-    #[serde(default)]
     pub warm_pages: i64,
-    #[serde(default)]
     pub in_flight: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Peaks {
-    #[serde(default)]
     pub max_pss_bytes: i64,
-    #[serde(default)]
     pub max_cpu_pct: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct HistorySample {
-    #[serde(default)]
     pub at: i64,
-    #[serde(default)]
     pub proxy_pss_bytes: i64,
-    #[serde(default)]
     pub proxy_host_cpu_pct: f64,
-    #[serde(default)]
     pub host_cpu_pct: f64,
-    #[serde(default)]
     pub host_ram_pct: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct LogEntry {
-    #[serde(default)]
     pub at: i64,
     pub level: String,
     pub message: String,
-    #[serde(default)]
     pub account: Option<String>,
-    #[serde(default)]
     pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Logs {
-    #[serde(default)]
     pub logs: Vec<LogEntry>,
 }
 
+pub type LogsSnapshot = Logs;
+
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct ModelCatalog {
-    #[serde(default)]
     pub data: Vec<ModelInfo>,
 }
 
@@ -630,18 +603,73 @@ pub struct PlannerMetric {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Approval {
+    #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub tool: String,
     /// Sessão que pediu a aprovação, quando publicada pelo host.
-    #[serde(default)]
+    #[serde(default, alias = "session_id")]
     pub session_id: Option<String>,
     /// Argumentos da chamada aguardando decisão.
     #[serde(default)]
     pub arguments: Value,
     /// Instante de criação publicado pelo host.
-    #[serde(default)]
+    #[serde(default, alias = "created_at")]
     pub created_at: Option<String>,
+    #[serde(default, alias = "human_title")]
+    pub human_title: Option<String>,
+    #[serde(default, alias = "human_description")]
+    pub human_description: Option<String>,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default, alias = "risk_level")]
+    pub risk_level: Option<String>,
+    #[serde(default, alias = "diff_stats")]
+    pub diff_stats: Option<(usize, usize)>,
+}
+
+/// Diff consolidado de um turno de execução na sessão.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnDiff {
+    #[serde(default, alias = "turn_id")]
+    pub turn_id: String,
+    #[serde(default)]
+    pub files: Vec<FileDiffEntry>,
+    #[serde(default, alias = "total_added")]
+    pub total_added: usize,
+    #[serde(default, alias = "total_removed")]
+    pub total_removed: usize,
+}
+
+/// Projeto persistido no backend unificado (`GET /api/projects`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default, alias = "last_opened_at")]
+    pub last_opened_at: String,
+    #[serde(default, alias = "created_at")]
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ProjectsResponse {
+    pub projects: Vec<ProjectItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ProjectMutationResponse {
+    pub project: Option<ProjectItem>,
+    pub projects: Vec<ProjectItem>,
+    pub ok: bool,
 }
 
 /// Resposta de `GET /approvals`.
@@ -729,7 +757,7 @@ pub struct Schedule {
 }
 
 /// Regra de recorrência de um agendamento.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleRule {
     #[serde(default)]
@@ -765,9 +793,9 @@ pub struct Deliverable {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct ModelInfo {
     pub id: String,
-    #[serde(default)]
     pub context_length: Option<i64>,
 }
 
@@ -785,178 +813,140 @@ pub struct AccountAction {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Orchestrator {
-    #[serde(default)]
     pub config: OrchestratorConfig,
-    #[serde(default)]
     pub benchmark_running: bool,
-    #[serde(default)]
     pub summary: OrchestratorSummary,
-    #[serde(default)]
     pub models: Vec<OrchestratorModel>,
-    #[serde(default)]
     pub recent: Vec<OrchestratorRecent>,
-    #[serde(default)]
     pub history: Vec<OrchestratorHistory>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct OrchestratorConfig {
-    #[serde(default)]
-    pub models: Vec<String>,
-    #[serde(default)]
-    pub response_timeout_ms: i64,
-    #[serde(default)]
-    pub stall_timeout_ms: i64,
-    #[serde(default)]
-    pub max_failovers: i64,
-    #[serde(default)]
-    pub bench_stale_ms: i64,
-    #[serde(default)]
-    pub explore_every: i64,
-    #[serde(default)]
-    pub strategy: String,
-    #[serde(default)]
-    pub circuit_breaker_failures: i64,
-    #[serde(default)]
-    pub circuit_breaker_cooldown_ms: i64,
+pub type OrchestratorSnapshot = Orchestrator;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WaiterRouting {
+    pub planning: Vec<String>,
+    pub coding: Vec<String>,
+    pub extreme: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct OrchestratorConfig {
+    pub models: Vec<String>,
+    #[serde(default, alias = "responseTimeoutMs")]
+    pub response_timeout_ms: i64,
+    #[serde(default, alias = "stallTimeoutMs")]
+    pub stall_timeout_ms: i64,
+    #[serde(default, alias = "maxFailovers")]
+    pub max_failovers: i64,
+    #[serde(default, alias = "benchStaleMs")]
+    pub bench_stale_ms: i64,
+    #[serde(default, alias = "exploreEvery")]
+    pub explore_every: i64,
+    pub strategy: String,
+    #[serde(default, alias = "circuitBreakerFailures")]
+    pub circuit_breaker_failures: i64,
+    #[serde(default, alias = "circuitBreakerCooldownMs")]
+    pub circuit_breaker_cooldown_ms: i64,
+    #[serde(default, alias = "waiterEnabled")]
+    pub waiter_enabled: bool,
+    #[serde(default, alias = "waiterRouting")]
+    pub waiter_routing: WaiterRouting,
+    #[serde(default, alias = "extremeContextChars")]
+    pub extreme_context_chars: i64,
+    #[serde(default, alias = "autoEscalateOnError")]
+    pub auto_escalate_on_error: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct OrchestratorSummary {
-    #[serde(default)]
     pub leader: Option<String>,
-    #[serde(default)]
     pub enabled_count: i64,
-    #[serde(default)]
     pub available_count: i64,
-    #[serde(default)]
     pub total_requests: i64,
-    #[serde(default)]
     pub resolved_requests: i64,
-    #[serde(default)]
     pub failover_saves: i64,
-    #[serde(default)]
     pub effective_accuracy_pct: Option<f64>,
-    #[serde(default)]
     pub avg_ttft_ms: Option<f64>,
-    #[serde(default)]
     pub total_outcomes: i64,
-    #[serde(default)]
     pub total_timeouts: i64,
-    #[serde(default)]
     pub total_failures: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct OrchestratorModel {
-    #[serde(default)]
     pub model: String,
-    #[serde(default)]
     pub enabled: bool,
-    #[serde(default)]
     pub available: bool,
-    #[serde(default)]
     pub has_slot: bool,
-    #[serde(default)]
     pub leader: bool,
-    #[serde(default)]
     pub circuit: String,
-    #[serde(default)]
     pub cooldown_remaining_ms: i64,
-    #[serde(default)]
     pub score: f64,
-    #[serde(default)]
     pub reliability_score: f64,
-    #[serde(default)]
     pub speed_score: f64,
-    #[serde(default)]
     pub success_rate: Option<f64>,
-    #[serde(default)]
     pub samples: i64,
-    #[serde(default)]
     pub successes: i64,
-    #[serde(default)]
     pub failures: i64,
-    #[serde(default)]
     pub timeouts: i64,
-    #[serde(default)]
     pub consecutive_failures: i64,
-    #[serde(default)]
     pub ttft_ewma_ms: Option<f64>,
-    #[serde(default)]
     pub ttft_p50_ms: Option<f64>,
-    #[serde(default)]
     pub ttft_p95_ms: Option<f64>,
-    #[serde(default)]
     pub duration_ewma_ms: Option<f64>,
-    #[serde(default)]
     pub tokens_per_sec_ewma: Option<f64>,
-    #[serde(default)]
     pub last_measured_at: Option<String>,
-    #[serde(default)]
     pub needs_bench: bool,
-    #[serde(default)]
     pub bench_reason: Option<String>,
-    #[serde(default)]
     pub failure_breakdown: Value,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct OrchestratorRecent {
-    #[serde(default)]
     pub id: Option<i64>,
-    #[serde(default)]
     pub at: String,
-    #[serde(default)]
     pub model: String,
-    #[serde(default)]
     pub account: Option<String>,
-    #[serde(default)]
     pub transport: Option<String>,
-    #[serde(default)]
     pub source: Option<String>,
-    #[serde(default)]
     pub decision_reason: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "taskKind")]
+    pub task_kind: Option<String>,
     pub ok: bool,
-    #[serde(default)]
     pub timed_out: bool,
-    #[serde(default)]
     pub failure_kind: Option<String>,
-    #[serde(default)]
     pub ttft_ms: Option<f64>,
-    #[serde(default)]
     pub duration_ms: Option<f64>,
-    #[serde(default)]
     pub output_tokens: Option<i64>,
-    #[serde(default)]
     pub tokens_per_sec: Option<f64>,
-    #[serde(default)]
     pub failover_from: Option<String>,
 }
 
+pub type OrchestratorRecentEntry = OrchestratorRecent;
+
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct OrchestratorHistory {
-    #[serde(default)]
     pub at: String,
-    #[serde(default)]
     pub model: String,
-    #[serde(default)]
     pub ok: bool,
-    #[serde(default)]
     pub timed_out: bool,
-    #[serde(default)]
     pub ttft_ms: Option<f64>,
-    #[serde(default)]
     pub duration_ms: Option<f64>,
-    #[serde(default)]
     pub tokens_per_sec: Option<f64>,
-    #[serde(default)]
     pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Benchmarks {
     #[serde(default)]
     pub summary: BenchmarksSummary,
@@ -978,7 +968,10 @@ pub struct Benchmarks {
     pub benchmark_running: bool,
 }
 
+pub type BenchmarksSnapshot = Benchmarks;
+
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct BenchmarksSummary {
     #[serde(default)]
     pub samples: i64,
@@ -1472,5 +1465,97 @@ mod tests {
         assert_eq!(payload[0]["id"], "q1a");
         assert_eq!(payload[0]["selected"][0], "Sim");
         assert_eq!(payload[0]["custom"], "amanhã");
+    }
+
+    #[test]
+    fn setting_choices_accepts_map_and_pair_arrays() {
+        let map_json = r#"{"id":"transportMode","label":"Origens","value":"both","choices":{"both":"Ambos","api":"Somente API"}}"#;
+        let from_map: Setting = serde_json::from_str(map_json).expect("choices como objeto");
+        let choices = from_map.choices.expect("choices presentes");
+        assert_eq!(choices.len(), 2);
+        assert!(choices.contains(&("both".to_string(), "Ambos".to_string())));
+
+        let array_json = r#"{"id":"transportMode","label":"Origens","value":"both","choices":[["both","Ambos"],["playground","Playground"]]}"#;
+        let from_array: Setting = serde_json::from_str(array_json).expect("choices como pares");
+        assert_eq!(
+            from_array.choices.expect("choices presentes"),
+            vec![
+                ("both".to_string(), "Ambos".to_string()),
+                ("playground".to_string(), "Playground".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn core_usage_id_accepts_string_and_integer() {
+        let str_core: CoreUsage =
+            serde_json::from_str(r#"{"id":"cpu0","used_pct":42.5}"#).expect("id string");
+        assert_eq!(str_core.id, "cpu0");
+        assert_eq!(str_core.used_pct, 42.5);
+
+        let int_core: CoreUsage =
+            serde_json::from_str(r#"{"id":3,"used_pct":12.0}"#).expect("id inteiro");
+        assert_eq!(int_core.id, "3");
+    }
+
+    #[test]
+    fn dashboard_state_and_orchestrator_handle_camel_case_and_waiter_fields() {
+        let state_json = r#"{
+            "browserEngine": "chromium",
+            "usage": [{"day":"2026-12-07","model":"m1","account":"acc1","calls":5,"tokens":1000,"measured":4,"longest":320}],
+            "settings": [{"id":"priority","label":"Prioridade","value":"api","choices":{"api":"API primeiro"}}]
+        }"#;
+        let state: DashboardState = serde_json::from_str(state_json).expect("DashboardState");
+        assert_eq!(state.browser_engine, "chromium");
+        assert_eq!(state.usage.len(), 1);
+        assert_eq!(state.usage[0].calls, 5);
+        assert_eq!(state.settings[0].choices.as_ref().map(Vec::len), Some(1));
+
+        let orch_json = r#"{
+            "config": {
+                "models": ["m1"],
+                "responseTimeoutMs": 120000,
+                "waiterEnabled": true,
+                "waiterRouting": {"planning": ["p1"], "coding": ["c1"], "extreme": ["e1"]},
+                "extremeContextChars": 48000,
+                "autoEscalateOnError": true
+            },
+            "recent": [{"model":"m1","task_kind":"coding","ok":true}]
+        }"#;
+        let orch: OrchestratorSnapshot = serde_json::from_str(orch_json).expect("Orchestrator");
+        assert_eq!(orch.config.response_timeout_ms, 120000);
+        assert!(orch.config.waiter_enabled);
+        assert_eq!(orch.config.waiter_routing.coding, vec!["c1".to_string()]);
+        assert_eq!(orch.config.extreme_context_chars, 48000);
+        assert!(orch.config.auto_escalate_on_error);
+        assert_eq!(orch.recent[0].task_kind.as_deref(), Some("coding"));
+    }
+
+    #[test]
+    fn approval_mode_turn_diff_and_projects_deserialize() {
+        let mode: ApprovalMode = serde_json::from_str(r#""accept_edits""#).expect("ApprovalMode");
+        assert_eq!(mode, ApprovalMode::AcceptEdits);
+
+        let diff: TurnDiff = serde_json::from_str(
+            r#"{"turnId":"t1","files":[{"path":"src/main.rs","operation":"edit","added":3,"removed":1,"patch":"@@","createdAt":"2026-12-07T00:00:00Z"}],"totalAdded":3,"totalRemoved":1}"#,
+        )
+        .expect("TurnDiff");
+        assert_eq!(diff.turn_id, "t1");
+        assert_eq!(diff.files.len(), 1);
+        assert_eq!(diff.total_added, 3);
+
+        let proj: ProjectItem = serde_json::from_str(
+            r#"{"id":"p1","name":"demo","path":"/tmp/demo","lastOpenedAt":"2026-12-07T00:00:00Z","createdAt":"2026-12-07T00:00:00Z"}"#,
+        )
+        .expect("ProjectItem");
+        assert_eq!(proj.name, "demo");
+        assert_eq!(proj.path, "/tmp/demo");
+
+        let approval: Approval = serde_json::from_str(
+            r#"{"id":"a1","tool":"edit_file","humanTitle":"Edit main.rs","humanDescription":"Modify src/main.rs","target":"src/main.rs","riskLevel":"edit","diffStats":[4,1]}"#,
+        )
+        .expect("Approval enriquecida");
+        assert_eq!(approval.human_title.as_deref(), Some("Edit main.rs"));
+        assert_eq!(approval.diff_stats, Some((4, 1)));
     }
 }

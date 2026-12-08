@@ -1,10 +1,11 @@
 use gpui::prelude::*;
-use gpui::{Context, Div, StatefulInteractiveElement, div, px};
+use gpui::{Animation, AnimationExt, Context, Div, SharedString, StatefulInteractiveElement, Window, div, px};
 
 use crate::api::models::ScheduleRule;
 use crate::app::Playground;
-use crate::theme::palette;
-use crate::ui::widgets::{Tone, badge, panel};
+use crate::theme::{alpha_of, palette, radius};
+use crate::ui::motion::{DURATION_NORMAL, ease_out_emil};
+use crate::ui::widgets::{Tone, badge, button, button_small, panel, radio_dot};
 
 /// Rótulo e tom do status de uma tarefa agendada.
 pub fn status_label(status: &str) -> (&'static str, Tone) {
@@ -179,31 +180,67 @@ fn stale_notice(error: &str) -> Div {
         )
 }
 
-/// Seção Agenda: tarefas agendadas pelo harness.
-pub fn render(app: &Playground, cx: &mut Context<Playground>) -> Div {
+/// Seção Agenda: tarefas agendadas pelo harness com formulário de criação e ações.
+pub fn render(app: &Playground, window: &Window, cx: &mut Context<Playground>) -> Div {
+    let form_card = if app.schedule_form_open {
+        Some(
+            schedule_form(app, window, cx).with_animation(
+                "schedule-form-enter",
+                Animation::new(DURATION_NORMAL).with_easing(ease_out_emil),
+                |el, delta| el.mt(px(8.0 * (1.0 - delta))).opacity(delta),
+            ),
+        )
+    } else {
+        None
+    };
+
     let Some(schedules) = &app.schedules else {
         let content = match &app.schedules_error {
             Some(error) => error_state(&format!("Não foi possível consultar a agenda: {}", error)),
             None => loading("Carregando a agenda…"),
         };
-        return panel(
-            "Agenda",
-            Some("Tarefas agendadas do harness".into()),
-            content,
-        );
-    };
-
-    let notice = app.schedules_error.as_deref().map(stale_notice);
-    if schedules.is_empty() {
         return div()
             .flex()
             .flex_col()
             .gap(px(14.))
+            .when_some(form_card, |this, card| this.child(card))
+            .child(panel(
+                "Agenda",
+                Some("Tarefas agendadas do harness".into()),
+                content,
+            ));
+    };
+
+    let notice = app.schedules_error.as_deref().map(stale_notice);
+    if schedules.is_empty() {
+        let empty = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(10.))
+            .child(empty_state("Nenhuma tarefa agendada ainda."))
+            .when(!app.schedule_form_open, |this| {
+                this.child(button(
+                    "+ Agendar primeira tarefa",
+                    true,
+                    cx.listener(|app, _event, window, cx| {
+                        app.schedule_form_open = true;
+                        app.schedule_form_error = None;
+                        app.schedule_prompt_focus.focus(window);
+                        cx.notify();
+                    }),
+                ))
+            });
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .when_some(form_card, |this, card| this.child(card))
             .when_some(notice, |this, notice| this.child(notice))
             .child(panel(
                 "Agenda",
                 Some("Tarefas agendadas do harness".into()),
-                empty_state("Nenhuma tarefa agendada."),
+                empty,
             ));
     }
 
@@ -211,6 +248,7 @@ pub fn render(app: &Playground, cx: &mut Context<Playground>) -> Div {
         .flex()
         .flex_col()
         .gap(px(14.))
+        .when_some(form_card, |this, card| this.child(card))
         .when_some(notice, |this, notice| this.child(notice))
         .child(panel(
             "Agenda",
@@ -222,6 +260,219 @@ pub fn render(app: &Playground, cx: &mut Context<Playground>) -> Div {
                     .map(|(index, schedule)| schedule_card(app, schedule, index, cx)),
             ),
         ))
+}
+
+fn schedule_form(app: &Playground, window: &Window, cx: &mut Context<Playground>) -> Div {
+    let p = palette();
+    let prompt_focused = app.schedule_prompt_focus.is_focused(window);
+    let value_focused = app.schedule_rule_focus.is_focused(window);
+
+    let prompt_input = div()
+        .id("schedule-prompt-input")
+        .w_full()
+        .min_h(px(38.))
+        .px(px(12.))
+        .py(px(8.))
+        .rounded(px(radius::MD))
+        .bg(p.bg_layer_1)
+        .border_1()
+        .border_color(if prompt_focused {
+            p.state_business_primary
+        } else {
+            p.border_l3
+        })
+        .text_sm()
+        .text_color(if app.schedule_prompt_input.is_empty() {
+            p.label_caption
+        } else {
+            p.label_primary
+        })
+        .cursor_text()
+        .track_focus(&app.schedule_prompt_focus.clone())
+        .on_click(cx.listener(|app, _event, window, _cx| {
+            app.schedule_prompt_focus.focus(window);
+        }))
+        .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _window, cx| {
+            match event.keystroke.key.as_str() {
+                "backspace" => {
+                    app.schedule_prompt_input.pop();
+                    app.schedule_form_error = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+                "enter" | "return" => {
+                    app.submit_schedule_form(cx);
+                    cx.stop_propagation();
+                }
+                _ => {
+                    if let Some(ch) = crate::ui::composer::key_to_char(event) {
+                        app.schedule_prompt_input.push(ch);
+                        app.schedule_form_error = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }
+            }
+        }))
+        .child(if app.schedule_prompt_input.is_empty() {
+            "O que o agente deve fazer? (ex.: Rodar testes e resumir falhas)".to_string()
+        } else {
+            app.schedule_prompt_input.clone()
+        });
+
+    let rules = [
+        ("every", "A cada N min", "30"),
+        ("after", "Daqui a N min", "15"),
+        ("at", "Horário (HH:MM)", "09:00"),
+        ("cron", "Cron", "0 9 * * *"),
+    ];
+    let rule_choices = div().flex().flex_wrap().gap(px(6.)).children(rules.into_iter().map(
+        |(kind, label, default_val)| {
+            let selected = app.schedule_rule_kind == kind;
+            div()
+                .id(SharedString::from(format!("schedule-rule-{}", kind)))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(7.))
+                .rounded(px(radius::MD))
+                .bg(if selected {
+                    alpha_of(p.state_business_primary, 0.12)
+                } else {
+                    p.bg_layer_1
+                })
+                .border_1()
+                .border_color(if selected {
+                    p.state_business_primary
+                } else {
+                    p.border_l2
+                })
+                .hover(|style| style.bg(palette().interactive_bg_hover))
+                .on_click(cx.listener(move |app, _event, _window, cx| {
+                    app.schedule_rule_kind = kind.to_string();
+                    app.schedule_rule_value = default_val.to_string();
+                    app.schedule_form_error = None;
+                    cx.notify();
+                }))
+                .child(radio_dot(selected))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(p.label_primary)
+                        .child(label),
+                )
+        },
+    ));
+
+    let value_placeholder = match app.schedule_rule_kind.as_str() {
+        "every" => "Intervalo em minutos (ex.: 30)",
+        "after" => "Atraso em minutos (ex.: 15)",
+        "at" => "Horário HH:MM ou RFC3339 (ex.: 09:00)",
+        _ => "Expressão cron (ex.: 0 9 * * *)",
+    };
+    let value_input = div()
+        .id("schedule-value-input")
+        .flex_1()
+        .min_w(px(180.))
+        .h(px(36.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .rounded(px(radius::MD))
+        .bg(p.bg_layer_1)
+        .border_1()
+        .border_color(if value_focused {
+            p.state_business_primary
+        } else {
+            p.border_l3
+        })
+        .text_sm()
+        .text_color(if app.schedule_rule_value.is_empty() {
+            p.label_caption
+        } else {
+            p.label_primary
+        })
+        .cursor_text()
+        .track_focus(&app.schedule_rule_focus.clone())
+        .on_click(cx.listener(|app, _event, window, _cx| {
+            app.schedule_rule_focus.focus(window);
+        }))
+        .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _window, cx| {
+            match event.keystroke.key.as_str() {
+                "backspace" => {
+                    app.schedule_rule_value.pop();
+                    app.schedule_form_error = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+                "enter" | "return" => {
+                    app.submit_schedule_form(cx);
+                    cx.stop_propagation();
+                }
+                _ => {
+                    if let Some(ch) = crate::ui::composer::key_to_char(event) {
+                        app.schedule_rule_value.push(ch);
+                        app.schedule_form_error = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }
+            }
+        }))
+        .child(if app.schedule_rule_value.is_empty() {
+            value_placeholder.to_string()
+        } else {
+            app.schedule_rule_value.clone()
+        });
+
+    panel(
+        "Nova tarefa agendada",
+        Some("O agente executará a instrução automaticamente na frequência escolhida".into()),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(prompt_input)
+            .child(rule_choices)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(value_input)
+                    .child(button(
+                        "Agendar",
+                        true,
+                        cx.listener(|app, _event, _window, cx| {
+                            app.submit_schedule_form(cx);
+                        }),
+                    ))
+                    .child(button(
+                        "Cancelar",
+                        false,
+                        cx.listener(|app, _event, _window, cx| {
+                            app.schedule_form_open = false;
+                            app.schedule_form_error = None;
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .when_some(app.schedule_form_error.clone(), |el, err| {
+                el.child(
+                    div()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(radius::SM))
+                        .bg(alpha_of(p.state_error, 0.14))
+                        .text_xs()
+                        .text_color(p.state_error)
+                        .child(err),
+                )
+            }),
+    )
 }
 
 fn schedule_card(
@@ -246,6 +497,12 @@ fn schedule_card(
     };
 
     let p = palette();
+
+    let id_run = schedule.id.clone();
+    let id_toggle = schedule.id.clone();
+    let id_cancel = schedule.id.clone();
+    let is_paused = schedule.status == "paused";
+    let is_ended = schedule.status == "ended";
 
     div()
         .flex()
@@ -300,16 +557,56 @@ fn schedule_card(
                 .flex()
                 .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap(px(8.))
-                .child(badge(
-                    format!("Próxima ocorrência: {}", occurrence),
-                    Tone::Api,
-                ))
-                .child(badge(rule_label(&schedule.rule), Tone::Muted))
-                .child(badge(
-                    session_label(schedule.session_id.as_deref()),
-                    Tone::Dim,
-                )),
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(badge(
+                            format!("Próxima ocorrência: {}", occurrence),
+                            Tone::Api,
+                        ))
+                        .child(badge(rule_label(&schedule.rule), Tone::Muted))
+                        .child(badge(
+                            session_label(schedule.session_id.as_deref()),
+                            Tone::Dim,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                            cx.stop_propagation();
+                        })
+                        .when(!is_ended, |this| {
+                            this.child(button_small(
+                                "Executar agora",
+                                true,
+                                cx.listener(move |app, _event, _window, cx| {
+                                    app.run_schedule_now(id_run.clone(), cx);
+                                }),
+                            ))
+                            .child(button_small(
+                                if is_paused { "Retomar" } else { "Pausar" },
+                                false,
+                                cx.listener(move |app, _event, _window, cx| {
+                                    app.toggle_schedule_pause(id_toggle.clone(), !is_paused, cx);
+                                }),
+                            ))
+                        })
+                        .child(button_small(
+                            "Remover",
+                            false,
+                            cx.listener(move |app, _event, _window, cx| {
+                                app.cancel_schedule(id_cancel.clone(), cx);
+                            }),
+                        )),
+                ),
         )
         .when(expanded, |this| {
             this.child(
