@@ -5,7 +5,10 @@ import { join } from "node:path";
 
 test("valida staged, histórico e tamanho agregado do PR", () => {
   const cwd = mkdtempSync(join(tmpdir(), "nvidia-quality-"));
-  const run = (...args: string[]) => Bun.spawnSync(args, { cwd, stderr: "pipe" });
+  const scopeConfig = join(cwd, "scope.json");
+  writeFileSync(scopeConfig, JSON.stringify({ maxFiles: 25, maxLines: 500, maxCommits: 8 }));
+  const run = (...args: string[]) =>
+    Bun.spawnSync(args, { cwd, stderr: "pipe", env: { ...process.env, SCOPE_CONFIG: scopeConfig } });
   const git = (...args: string[]) => {
     const result = run("git", ...args);
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());

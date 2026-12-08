@@ -77,7 +77,9 @@ Ative os hooks versionados em cada clone. Se já usar `core.hooksPath`, integre 
 git config --local core.hooksPath .harness/hooks
 ```
 
-O pre-commit verifica o índice e o commit-msg verifica o assunto. O CI verifica cada commit e o diff agregado do PR, além de rodar o gate da aplicação. O orçamento inicial é de **25 arquivos e 500 linhas adicionadas ou removidas** por commit e por PR, e **8 commits** por PR. Os dois lockfiles contam como arquivos. Binários contam como arquivos.
+O pre-commit verifica o índice e o commit-msg verifica o assunto. O CI verifica cada commit e o diff agregado do PR, além de rodar o gate da aplicação. O orçamento padrão é de **25 arquivos e 500 linhas adicionadas ou removidas** por commit e por PR, e **8 commits** por PR. Os dois lockfiles contam como arquivos. Binários contam como arquivos.
+
+Os limites são lidos de `.harness/scope.json`. O arquivo atual registra o **orçamento de pouso** da entrega do runtime desktop Rust (500 arquivos e 120.000 linhas por PR, 8 commits por PR): ele existe para acomodar o pouso inicial e deve ser reapertado para o padrão em PR seguinte, assim que a `main` absorver o desktop.
 
 Divida mudanças grandes por comportamento verificável. Quando houver dependências, abra PRs empilhados, indique a ordem e ajuste a base após o merge anterior. Separe renomes ou movimentações grandes da mudança de comportamento quando isso facilitar a revisão. O gate conta renomes como remoção e adição.
 

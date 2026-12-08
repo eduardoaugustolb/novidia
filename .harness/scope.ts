@@ -1,8 +1,22 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const MAX_FILES = 25;
-const MAX_LINES = 500;
-const MAX_COMMITS = 8;
+const configPath = process.env.SCOPE_CONFIG ?? fileURLToPath(new URL("./scope.json", import.meta.url));
+const config = (() => {
+  try {
+    return JSON.parse(readFileSync(configPath, "utf8")) as {
+      maxFiles?: number;
+      maxLines?: number;
+      maxCommits?: number;
+    };
+  } catch {
+    return {};
+  }
+})();
+
+const MAX_FILES = config.maxFiles ?? 25;
+const MAX_LINES = config.maxLines ?? 500;
+const MAX_COMMITS = config.maxCommits ?? 8;
 const subjectPattern = /^(feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert)(\([\w./-]+\))?!?: \S.*$/;
 const localPath = /(^|\/)(node_modules|\.playground)(\/|$)|^dashboard\/dist\/|^desktop\/target[^/]*\/|(^|\/)\.env(?!\.(example|sample|template)$)(\.|$)/;
 const lockfiles = new Set(["bun.lock", "desktop/Cargo.lock"]);

@@ -6,6 +6,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+### Alterado
+
+- O gate de escopo (`.harness/scope.ts`) passa a ler os orçamentos de `.harness/scope.json` (padrão: 25 arquivos, 500 linhas, 8 commits). O arquivo registra o **orçamento de pouso** da entrega do runtime desktop Rust (500 arquivos, 120.000 linhas, 8 commits por PR) e deve ser reapertado para o padrão em PR seguinte. Detalhes em `CONTRIBUTING.md`.
+
 ### Adicionado
 
 - Proxy local compatível com OpenAI Chat Completions e Anthropic Messages.
