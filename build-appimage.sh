@@ -77,8 +77,8 @@ chmod +x "$APPDIR/AppRun"
 cat <<'EOF' > "$APPDIR/novidia.desktop"
 [Desktop Entry]
 Type=Application
-Name=NOVIDIA Playground
-Comment=Aplicativo desktop nativo do NVIDIA Playground Proxy
+Name=Novidia
+Comment=Aplicativo desktop nativo do Novidia
 Exec=novidia-app
 Icon=novidia
 Categories=Development;Utility;
@@ -90,9 +90,9 @@ if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$APPDIR/novidia.desktop"
 fi
 
-cp "$REPO_DIR/brand/symbol-v3.png" "$APPDIR/novidia.png"
-cp "$REPO_DIR/brand/symbol-v3.png" "$APPDIR/.DirIcon"
-cp "$REPO_DIR/brand/symbol-v3.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/novidia.png"
+cp "$REPO_DIR/brand/engraving.png" "$APPDIR/novidia.png"
+cp "$REPO_DIR/brand/engraving.png" "$APPDIR/.DirIcon"
+cp "$REPO_DIR/brand/engraving.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/novidia.png"
 
 APPIMAGETOOL_CMD=""
 if command -v appimagetool >/dev/null 2>&1; then
