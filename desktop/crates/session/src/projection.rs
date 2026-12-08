@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -21,10 +23,15 @@ pub struct SessionProjection {
 pub struct SessionSummary {
     pub id: String,
     pub title: Option<String>,
+    pub working_directory: Option<PathBuf>,
     pub model: Option<String>,
     /// Status shown in the list.
     pub status: SessionState,
     pub state: SessionState,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub archived: bool,
     pub message_count: usize,
     pub event_count: usize,
     pub token_usage: TokenUsage,

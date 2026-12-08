@@ -14,6 +14,7 @@ novidia — boot the NOVIDIA Harness
 Usage:
   novidia serve [--profile <name>] [--patch <path>]... [--port <port>] [--model <name>] [--base-url <url>] [--verbose] [--json] [-- <app-args>...]
   novidia ask [<prompt>] [--profile <name>] [--patch <path>]... [--model <name>] [--base-url <url>] [--verbose] [--json]
+  novidia acp [--profile <name>] [--patch <path>]... [--model <name>] [--base-url <url>] [--verbose] [--json]
   novidia profiles [--json]
   novidia plugins <install|enable|disable|remove|list> [<plugin>...] [--profile <name>] [--json]
   novidia market <list|search|install> [<query>|<name>] [--tag <tag>]... [--version <version>] [--profile <name>] [--json]
@@ -107,6 +108,21 @@ pub enum Invocation {
         /// Extra arguments forwarded to the application.
         app_args: Vec<String>,
     },
+    /// Start an Agent Client Protocol (ACP) JSON-RPC server over stdio.
+    Acp {
+        /// Profile to boot.
+        profile: Option<String>,
+        /// Model the harness uses when the profile does not name one.
+        model: Option<String>,
+        /// Base URL of the LLM provider.
+        base_url: Option<String>,
+        /// Patch overlays applied after the profile layer.
+        patches: Vec<PathBuf>,
+        /// Whether verbose logging was requested.
+        verbose: bool,
+        /// Whether machine readable output was requested.
+        json: bool,
+    },
     /// List the known profiles.
     Profiles {
         /// Whether machine readable output was requested.
@@ -176,6 +192,7 @@ impl Cmdline {
         match &self.invocation {
             Invocation::Serve { patches, .. }
             | Invocation::Ask { patches, .. }
+            | Invocation::Acp { patches, .. }
             | Invocation::Doctor { patches, .. } => patches,
             _ => &[],
         }
@@ -186,6 +203,7 @@ impl Cmdline {
         match &self.invocation {
             Invocation::Serve { profile, .. }
             | Invocation::Ask { profile, .. }
+            | Invocation::Acp { profile, .. }
             | Invocation::Doctor { profile, .. }
             | Invocation::Plugins { profile, .. }
             | Invocation::Market { profile, .. } => profile.as_deref(),
@@ -196,7 +214,9 @@ impl Cmdline {
     /// The model requested by the invocation.
     pub fn model(&self) -> Option<&str> {
         match &self.invocation {
-            Invocation::Serve { model, .. } | Invocation::Ask { model, .. } => model.as_deref(),
+            Invocation::Serve { model, .. }
+            | Invocation::Ask { model, .. }
+            | Invocation::Acp { model, .. } => model.as_deref(),
             _ => None,
         }
     }
@@ -204,9 +224,9 @@ impl Cmdline {
     /// The base URL of the LLM provider requested by the invocation.
     pub fn base_url(&self) -> Option<&str> {
         match &self.invocation {
-            Invocation::Serve { base_url, .. } | Invocation::Ask { base_url, .. } => {
-                base_url.as_deref()
-            }
+            Invocation::Serve { base_url, .. }
+            | Invocation::Ask { base_url, .. }
+            | Invocation::Acp { base_url, .. } => base_url.as_deref(),
             _ => None,
         }
     }
@@ -214,7 +234,9 @@ impl Cmdline {
     /// Whether verbose logging was requested.
     pub fn verbose(&self) -> bool {
         match &self.invocation {
-            Invocation::Serve { verbose, .. } | Invocation::Ask { verbose, .. } => *verbose,
+            Invocation::Serve { verbose, .. }
+            | Invocation::Ask { verbose, .. }
+            | Invocation::Acp { verbose, .. } => *verbose,
             _ => false,
         }
     }
@@ -224,6 +246,7 @@ impl Cmdline {
         match &self.invocation {
             Invocation::Serve { json, .. }
             | Invocation::Ask { json, .. }
+            | Invocation::Acp { json, .. }
             | Invocation::Profiles { json }
             | Invocation::Plugins { json, .. }
             | Invocation::Market { json, .. }
@@ -234,7 +257,9 @@ impl Cmdline {
 }
 
 /// Commands accepted by the parser.
-const COMMANDS: [&str; 6] = ["serve", "ask", "profiles", "plugins", "market", "doctor"];
+const COMMANDS: [&str; 7] = [
+    "serve", "ask", "acp", "profiles", "plugins", "market", "doctor",
+];
 
 fn parse_invocation(args: &[String]) -> Result<Invocation> {
     let mut profile: Option<String> = None;
@@ -364,6 +389,14 @@ fn parse_invocation(args: &[String]) -> Result<Invocation> {
                 app_args: merge(iter.collect(), app_args),
             })
         }
+        Some("acp") => Ok(Invocation::Acp {
+            profile,
+            model,
+            base_url,
+            patches,
+            verbose,
+            json,
+        }),
         Some("profiles") => Ok(Invocation::Profiles { json }),
         Some("plugins") => {
             let action = parse_plugin_action(&positionals)?;

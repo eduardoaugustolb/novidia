@@ -150,6 +150,12 @@ async fn spawn_pty(spec: &SpawnSpec) -> Result<Box<dyn TerminalProcess>> {
         command.current_dir(cwd);
     }
     apply_env(&mut command, spec);
+    if !spec.env.contains_key("TERM") {
+        command.env("TERM", crate::config::DEFAULT_TERM);
+    }
+    if !spec.env.contains_key("COLORTERM") {
+        command.env("COLORTERM", crate::config::DEFAULT_COLORTERM);
+    }
     // The child keeps the parent's stdio until `pre_exec` installs the slave.
     command.stdin(Stdio::inherit());
     command.stdout(Stdio::inherit());

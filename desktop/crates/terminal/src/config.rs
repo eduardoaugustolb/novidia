@@ -22,6 +22,33 @@ pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 pub const DEFAULT_SCROLLBACK_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// Default grace period between `SIGTERM` and `SIGKILL` during teardown.
 pub const DEFAULT_TERMINATE_GRACE: Duration = Duration::from_secs(2);
+/// Default `TERM` value advertised to child processes.
+pub const DEFAULT_TERM: &str = "xterm-256color";
+/// Default `COLORTERM` value advertised to child processes.
+pub const DEFAULT_COLORTERM: &str = "truecolor";
+
+/// Identifies who owns a terminal session.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalOwner {
+    /// Interactive terminal opened by the user.
+    #[default]
+    User,
+    /// Command or shell session spawned by the agent.
+    Agent,
+}
+
+impl TerminalOwner {
+    /// Stable lowercase identifier for serialization and diagnostics.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            TerminalOwner::User => "user",
+            TerminalOwner::Agent => "agent",
+        }
+    }
+}
 
 /// Which backend should execute the process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -91,16 +118,21 @@ pub struct TerminalConfig {
     pub backend: BackendPreference,
     /// Grace period between `SIGTERM` and `SIGKILL`.
     pub terminate_grace: Duration,
+    /// Who owns this terminal session (`user` or `agent`).
+    pub owner: TerminalOwner,
 }
 
 impl TerminalConfig {
     /// Creates a configuration for `program` with harness defaults.
     pub fn new(program: impl Into<PathBuf>) -> Self {
+        let mut env = BTreeMap::new();
+        env.insert("TERM".to_owned(), DEFAULT_TERM.to_owned());
+        env.insert("COLORTERM".to_owned(), DEFAULT_COLORTERM.to_owned());
         TerminalConfig {
             program: program.into(),
             args: Vec::new(),
             cwd: None,
-            env: BTreeMap::new(),
+            env,
             inherit_env: true,
             rows: DEFAULT_ROWS,
             cols: DEFAULT_COLS,
@@ -108,6 +140,7 @@ impl TerminalConfig {
             scrollback_max_bytes: DEFAULT_SCROLLBACK_MAX_BYTES,
             backend: BackendPreference::Auto,
             terminate_grace: DEFAULT_TERMINATE_GRACE,
+            owner: TerminalOwner::default(),
         }
     }
 
@@ -192,6 +225,13 @@ impl TerminalConfig {
     #[must_use]
     pub fn terminate_grace(mut self, grace: Duration) -> Self {
         self.terminate_grace = grace;
+        self
+    }
+
+    /// Sets the owner of this terminal session.
+    #[must_use]
+    pub fn owner(mut self, owner: TerminalOwner) -> Self {
+        self.owner = owner;
         self
     }
 

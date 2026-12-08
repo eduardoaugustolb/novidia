@@ -18,7 +18,11 @@ pub mod tool;
 pub mod types;
 
 pub use agent_loop::{AgentError, AgentLoop, AgentLoopConfig, RetryConfig, RunOutcome};
-pub use approval::{ApprovalError, ApprovalPolicy, ApprovalResolver, DEFAULT_APPROVAL_TIMEOUT};
+pub use approval::{
+    ApprovalError, ApprovalMode, ApprovalPolicy, ApprovalResolver, DEFAULT_APPROVAL_TIMEOUT,
+    SharedApprovalMode, is_pure_read_tool, read_approval_mode, set_approval_mode,
+    shared_approval_mode, tool_auto_approved_in_mode,
+};
 pub use cancel::CancellationToken;
 pub use compaction::{
     CompactionConfig, CompactionError, CompactionOutcome, Compactor, ProviderSummarizer, Summarizer,

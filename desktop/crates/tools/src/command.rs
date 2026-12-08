@@ -98,12 +98,18 @@ impl Tool for RunCommandTool {
             }
             None => ctx.root().to_path_buf(),
         };
-        ctx.approve(
+        ctx.approve_with_args(
             self.name(),
             "command",
             Some(&workdir),
             &format!("Run command: {}", args.command),
             false,
+            Some(json!({
+                "command": args.command,
+                "description": args.description,
+                "workdir": relative_to_root(&workdir, ctx.root()),
+                "timeout_ms": timeout_ms,
+            })),
         )
         .await?;
 

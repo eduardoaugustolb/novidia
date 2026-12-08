@@ -15,7 +15,7 @@ mod store;
 pub use error::{Result, SessionError};
 pub use model::{
     CreateSessionOptions, Message, MessageBlock, MessageRole, Session, SessionEvent,
-    SessionEventKind, SessionState, TokenUsage,
+    SessionEventKind, SessionState, TokenUsage, UpdateSessionOptions,
 };
 pub use projection::{SessionProjection, SessionSummary, pending_approvals, project};
 pub use store::{APPLICATION_ID, SCHEMA_MIGRATIONS, SCHEMA_VERSION, SearchHit, SessionStore};

@@ -5,19 +5,21 @@ use std::sync::{Arc, Mutex};
 use futures::StreamExt;
 use novidia_agent::provider::{ChatRequest as AgentChatRequest, ProviderEvent};
 use novidia_agent::{
-    AgentLoop, AgentLoopConfig, ApprovalPolicy, ChatMessage, ChatProvider, MemorySession,
-    SessionSink, ToolRegistry,
+    AgentLoop, AgentLoopConfig, ApprovalMode, ApprovalPolicy, ChatMessage, ChatProvider,
+    ContentBlock, MemorySession, Role, SessionSink, SharedApprovalMode, ToolCallResult,
+    ToolRegistry, shared_approval_mode,
 };
 use novidia_cordis::Registry;
 use novidia_deliverables::DeliverablesRuntime;
 use novidia_host::{
-    AgentLauncher, AttachmentEncoding, AttachmentInput, EventPublisher, Host, HostCapabilities,
-    HostConfig, HostDependencies, HostError, RtkMetricsProvider, SettingsStore, UserMessage,
+    AgentLauncher, AttachmentEncoding, AttachmentInput, BtwRequest, BtwResponse, EventPublisher,
+    Host, HostCapabilities, HostConfig, HostDependencies, HostError, RtkMetricsProvider,
+    SettingsStore, UserMessage,
 };
 use novidia_jobs::JobRegistry;
 use novidia_llm::{AdapterConfig, LlmAdapter, NvidiaPlaygroundAdapter};
 use novidia_ptc::{InterpreterRuntime, PtcRuntime, RuntimeConfig as PtcRuntimeConfig};
-use novidia_session::{SessionState, SessionStore};
+use novidia_session::{Message as StoreMessage, MessageBlock, MessageRole, SessionState, SessionStore};
 use novidia_skill::{SkillCatalog, SkillManager, SkillManagerConfig};
 use novidia_tools::{RtkTracker, ToolContext, ToolRegistry as WorkspaceToolRegistry};
 use novidia_workspace::{
@@ -27,13 +29,16 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::adapters::{LlmChatProvider, ModelProviderImpl};
-use crate::approvals::{Approvals, PendingApprovalRegistry, SessionApprovalResolver};
+use crate::approvals::{
+    Approvals, PendingApprovalRegistry, SessionAllowRules, SessionApprovalResolver,
+};
 use crate::capabilities::{McpSnapshot, host_capabilities, refresh_mcp_snapshot};
 use crate::compaction::{
     ContextCompactionSink, DEFAULT_MAX_CONTEXT_TOKENS, SessionCompactionService,
     build_session_command_registry, command_context, default_pruner, session_compactor,
 };
 use crate::deliverables::RuntimeDeliverablesProvider;
+use crate::harness_features::{DiffRecorder, HooksConfig, install_harness_middleware};
 use crate::mcp::McpRuntime;
 use crate::planner::PlannerRuntime;
 use crate::plugins::{PluginResolverImpl, default_entries};
@@ -43,7 +48,7 @@ use crate::schedule::{
     RuntimeScheduleProvider, ScheduleDeliveryTarget, ScheduleRuntime, append_scheduled_message,
 };
 use crate::session::{CancellationRegistry, StoreSessionProvider, StoreSessionSink};
-use crate::toolbridge::{build_session_tools, build_session_tools_with_rtk};
+use crate::toolbridge::{build_session_tools, build_session_tools_with_mode};
 
 /// Tools que esperam o usuário e, por isso, não recebem o orçamento padrão
 /// de execução das demais chamadas.
@@ -306,6 +311,7 @@ pub struct HarnessBuilder {
     model: String,
     port: Option<u16>,
     credential: Option<String>,
+    tool_timeout: Option<std::time::Duration>,
 }
 
 impl Default for HarnessBuilder {
@@ -318,6 +324,7 @@ impl Default for HarnessBuilder {
             model: "default".to_owned(),
             port: None,
             credential: None,
+            tool_timeout: None,
         }
     }
 }
@@ -361,6 +368,12 @@ impl HarnessBuilder {
     /// Credencial explícita para o host local (por padrão, aleatória em memória).
     pub fn credential(mut self, token: impl Into<String>) -> Self {
         self.credential = Some(token.into());
+        self
+    }
+
+    /// Timeout máximo aplicado a cada chamada de tool (padrão: 120s).
+    pub fn tool_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.tool_timeout = Some(timeout);
         self
     }
 
@@ -458,45 +471,69 @@ impl HarnessBuilder {
         );
         let cancellations = CancellationRegistry::default();
         let pending = PendingApprovalRegistry::default();
+        let allow_rules = SessionAllowRules::default();
+        let diffs = DiffRecorder::default();
+        let hooks = Arc::new(HooksConfig::load(&self.home));
+        let spill_dir = self.home.join("spill");
+        let settings_state = SettingsStore::new(&self.home).state().await.ok();
+        let initial_mode = settings_state
+            .as_ref()
+            .and_then(|s| s.get("approvalMode"))
+            .and_then(|v| serde_json::from_value::<ApprovalMode>(v.clone()).ok())
+            .unwrap_or(ApprovalMode::Normal);
+        let approval_mode = shared_approval_mode(initial_mode);
+        let tool_timeout = resolve_tool_timeout(self.tool_timeout, settings_state.as_ref());
+
         let provider = StoreSessionProvider::new(store.clone(), cancellations.clone())
-            .with_approvals(pending.clone());
+            .with_approvals(pending.clone())
+            .with_diffs(diffs.clone());
         let session_provider: Arc<dyn novidia_host::SessionProvider> = Arc::new(provider.clone());
         let remote_events = Arc::new(RuntimeRemoteEventProvider::new(provider.event_receiver()));
         let remote = remote_registry(session_provider, Arc::clone(&jobs))
             .map_err(|error| HarnessError::PluginSetup(error.to_string()))?;
         let publisher: Arc<dyn EventPublisher> = Arc::new(provider.publisher());
         let chat_provider = Arc::new(LlmChatProvider::new(Arc::clone(&adapter), model.clone()));
-        let approvals = Arc::new(Approvals::new(pending.clone()));
+        let approvals = Arc::new(Approvals::with_mode_and_rules(
+            pending.clone(),
+            Arc::clone(&approval_mode),
+            allow_rules.clone(),
+        ));
         let question_bus = QuestionBus::default();
         let questions = Arc::new(Questions::new(question_bus.clone()));
         let schedule = ScheduleRuntime::new();
         let deliverables = Arc::new(DeliverablesRuntime::with_root(self.workspace.clone()));
-        let rtk_enabled = SettingsStore::new(&self.home)
-            .state()
-            .await
-            .ok()
+        let rtk_enabled = settings_state
+            .as_ref()
             .and_then(|s| s.get("rtkEnabled").and_then(serde_json::Value::as_bool))
             .unwrap_or(true);
         let rtk = Arc::new(RtkTracker::new(rtk_enabled));
-        let launcher = Arc::new(RuntimeAgentLauncher::new(
-            store.clone(),
-            Arc::clone(&publisher),
-            chat_provider,
-            Arc::clone(&workspace_tools),
-            self.workspace.clone(),
-            Arc::clone(&jobs),
-            cancellations,
-            pending,
-            model.clone(),
-            Arc::clone(&skills),
-            Arc::clone(&mcp),
-            ptc,
-            Arc::clone(&planner),
-            question_bus.clone(),
-            Arc::clone(&schedule),
-            Arc::clone(&deliverables),
-            Arc::clone(&rtk),
-        ));
+        let launcher = Arc::new(
+            RuntimeAgentLauncher::new(
+                store.clone(),
+                Arc::clone(&publisher),
+                chat_provider,
+                Arc::clone(&workspace_tools),
+                self.workspace.clone(),
+                Arc::clone(&jobs),
+                cancellations,
+                pending,
+                model.clone(),
+                Arc::clone(&skills),
+                Arc::clone(&mcp),
+                ptc,
+                Arc::clone(&planner),
+                question_bus.clone(),
+                Arc::clone(&schedule),
+                Arc::clone(&deliverables),
+                Arc::clone(&rtk),
+            )
+            .with_approval_mode(Arc::clone(&approval_mode))
+            .with_allow_rules(allow_rules)
+            .with_diffs(diffs)
+            .with_hooks(hooks)
+            .with_spill_dir(spill_dir)
+            .with_tool_timeout(tool_timeout),
+        );
         let schedule_target: Arc<dyn ScheduleDeliveryTarget> = launcher.clone();
         schedule.attach_target(schedule_target);
         schedule
@@ -854,6 +891,12 @@ pub struct RuntimeAgentLauncher {
     schedule: Arc<ScheduleRuntime>,
     deliverables: Arc<DeliverablesRuntime>,
     rtk: Arc<RtkTracker>,
+    approval_mode: SharedApprovalMode,
+    allow_rules: SessionAllowRules,
+    diffs: DiffRecorder,
+    hooks: Arc<HooksConfig>,
+    spill_dir: PathBuf,
+    tool_timeout: std::time::Duration,
 }
 
 struct RuntimeRtkMetricsProvider {
@@ -905,6 +948,7 @@ impl RuntimeAgentLauncher {
         deliverables: Arc<DeliverablesRuntime>,
         rtk: Arc<RtkTracker>,
     ) -> Self {
+        let spill_dir = workspace_root.join(".novidia").join("spill");
         Self {
             store,
             publisher,
@@ -923,7 +967,43 @@ impl RuntimeAgentLauncher {
             schedule,
             deliverables,
             rtk,
+            approval_mode: shared_approval_mode(ApprovalMode::Normal),
+            allow_rules: SessionAllowRules::default(),
+            diffs: DiffRecorder::default(),
+            hooks: Arc::new(HooksConfig::default()),
+            spill_dir,
+            tool_timeout: crate::timeout::DEFAULT_TOOL_TIMEOUT,
         }
+    }
+
+    pub fn with_approval_mode(mut self, mode: SharedApprovalMode) -> Self {
+        self.approval_mode = mode;
+        self
+    }
+
+    pub fn with_allow_rules(mut self, allow_rules: SessionAllowRules) -> Self {
+        self.allow_rules = allow_rules;
+        self
+    }
+
+    pub fn with_diffs(mut self, diffs: DiffRecorder) -> Self {
+        self.diffs = diffs;
+        self
+    }
+
+    pub fn with_hooks(mut self, hooks: Arc<HooksConfig>) -> Self {
+        self.hooks = hooks;
+        self
+    }
+
+    pub fn with_spill_dir(mut self, spill_dir: PathBuf) -> Self {
+        self.spill_dir = spill_dir;
+        self
+    }
+
+    pub fn with_tool_timeout(mut self, tool_timeout: std::time::Duration) -> Self {
+        self.tool_timeout = tool_timeout;
+        self
     }
 }
 
@@ -934,7 +1014,13 @@ impl AgentLauncher for RuntimeAgentLauncher {
         let publisher = Arc::clone(&self.publisher);
         let provider = Arc::clone(&self.provider);
         let workspace_tools = Arc::clone(&self.workspace_tools);
-        let workspace_root = self.workspace_root.clone();
+        let mut workspace_root = self.workspace_root.clone();
+        if let Ok(session) = store.open_session(session_id).await
+            && let Some(dir) = session.working_directory
+            && dir.is_dir()
+        {
+            workspace_root = dir;
+        }
         let jobs = Arc::clone(&self.jobs);
         let cancellations = self.cancellations.clone();
         let approvals = self.approvals.clone();
@@ -946,6 +1032,12 @@ impl AgentLauncher for RuntimeAgentLauncher {
         let schedule = Arc::clone(&self.schedule);
         let deliverables = Arc::clone(&self.deliverables);
         let rtk = Arc::clone(&self.rtk);
+        let approval_mode = Arc::clone(&self.approval_mode);
+        let allow_rules = self.allow_rules.clone();
+        let diffs = self.diffs.clone();
+        let hooks = Arc::clone(&self.hooks);
+        let spill_dir = self.spill_dir.clone();
+        let tool_timeout = self.tool_timeout;
         let model = message.model.unwrap_or_else(|| self.model.clone());
         let session_id = session_id.to_owned();
         let compactor = session_compactor(Arc::clone(&provider), Some(model.clone()));
@@ -1025,16 +1117,21 @@ impl AgentLauncher for RuntimeAgentLauncher {
                 session_id.clone(),
                 message.text.clone(),
             );
-            let resolver = Arc::new(SessionApprovalResolver::new(
-                session_id.clone(),
-                approvals.clone(),
-                Some(Arc::clone(&publisher)),
-            ));
-            let tools = match build_session_tools_with_rtk(
+            let resolver = Arc::new(
+                SessionApprovalResolver::new(
+                    session_id.clone(),
+                    approvals.clone(),
+                    Some(Arc::clone(&publisher)),
+                )
+                .with_mode(Arc::clone(&approval_mode))
+                .with_allow_rules(allow_rules),
+            );
+            let tools = match build_session_tools_with_mode(
                 &workspace_tools,
                 &workspace_root,
                 resolver.clone(),
                 rtk,
+                Arc::clone(&approval_mode),
             )
             .await
             {
@@ -1115,9 +1212,20 @@ impl AgentLauncher for RuntimeAgentLauncher {
             ) {
                 tracing::warn!(%error, "não foi possível registrar as tools de consulta de sessões");
             }
+            if let Err(error) = install_harness_middleware(
+                &tools,
+                &session_id,
+                &workspace_root,
+                &spill_dir,
+                &diffs,
+                Arc::clone(&publisher),
+                Arc::clone(&hooks),
+            ) {
+                tracing::warn!(%error, "não foi possível instalar o middleware de harness nas tools");
+            }
             if let Err(error) = crate::timeout::apply_timeout_except(
                 &tools,
-                crate::timeout::DEFAULT_TOOL_TIMEOUT,
+                tool_timeout,
                 BLOCKING_TOOLS,
             ) {
                 tracing::warn!(%error, "não foi possível aplicar o timeout das tools");
@@ -1149,13 +1257,17 @@ impl AgentLauncher for RuntimeAgentLauncher {
                 compaction_sink,
                 crate::context::context_runtime(&workspace_root),
             ));
-            let loop_instance =
-                AgentLoop::new(context_sink, provider, tools, ApprovalPolicy::AlwaysAsk)
-                    .with_approval_resolver(resolver)
-                    .with_config(AgentLoopConfig {
-                        model: Some(model),
-                        ..AgentLoopConfig::default()
-                    });
+            let loop_instance = AgentLoop::new(
+                context_sink,
+                provider,
+                tools,
+                ApprovalPolicy::Dynamic(approval_mode),
+            )
+            .with_approval_resolver(resolver)
+            .with_config(AgentLoopConfig {
+                model: Some(model),
+                ..AgentLoopConfig::default()
+            });
             let cancellation = loop_instance.cancellation_token();
             cancellations.register(&session_id, cancellation.clone());
             let monitor = cancellation.clone();
@@ -1164,6 +1276,11 @@ impl AgentLauncher for RuntimeAgentLauncher {
             cancellation.cancel();
             monitored.abort();
             approvals.clear_session(&session_id);
+            let stop_reason = match &result {
+                Ok(outcome) => format!("{:?}", outcome.reason),
+                Err(_) => "Error".to_owned(),
+            };
+            hooks.run_on_stop(&session_id, &workspace_root, &stop_reason).await;
             match result {
                 Ok(outcome) => {
                     publisher
@@ -1189,6 +1306,136 @@ impl AgentLauncher for RuntimeAgentLauncher {
         });
         Ok(())
     }
+
+    async fn btw(
+        &self,
+        session_id: &str,
+        request: BtwRequest,
+    ) -> Result<BtwResponse, HostError> {
+        let session = self
+            .store
+            .open_session(session_id)
+            .await
+            .map_err(|error| match error {
+                novidia_session::SessionError::SessionNotFound(id) => HostError::NotFound(id),
+                other => HostError::Internal(other.to_string()),
+            })?;
+
+        let chosen_model = request
+            .model
+            .filter(|m| !m.trim().is_empty())
+            .or(session.model.clone())
+            .unwrap_or_else(|| self.model.clone());
+
+        let mut messages = vec![ChatMessage::system(
+            "You are answering a non-blocking /btw side question using only the existing conversation context. \
+             Be concise, accurate, and do not assume tools will be executed.",
+        )];
+        for msg in &session.messages {
+            messages.push(store_message_to_chat(msg));
+        }
+        messages.push(ChatMessage::user(request.question));
+
+        let mut stream = self
+            .provider
+            .stream(AgentChatRequest {
+                model: Some(chosen_model.clone()),
+                messages,
+                tools: Vec::new(),
+            })
+            .await
+            .map_err(|error| HostError::Unavailable(error.to_string()))?;
+
+        let mut answer = String::new();
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(ProviderEvent::TextDelta { text }) => answer.push_str(&text),
+                Ok(ProviderEvent::Done) => break,
+                Err(error) => return Err(HostError::Unavailable(error.to_string())),
+                _ => {}
+            }
+        }
+        Ok(BtwResponse {
+            answer,
+            model: Some(chosen_model),
+        })
+    }
+}
+
+fn store_message_to_chat(message: &StoreMessage) -> ChatMessage {
+    let role = match message.role {
+        MessageRole::System => Role::System,
+        MessageRole::User => Role::User,
+        MessageRole::Assistant => Role::Assistant,
+        MessageRole::Tool => Role::Tool,
+    };
+    let content = message
+        .blocks
+        .iter()
+        .map(|block| match block {
+            MessageBlock::Text { text } | MessageBlock::Reasoning { text } => {
+                ContentBlock::Text { text: text.clone() }
+            }
+            MessageBlock::ToolCall {
+                call_id,
+                name,
+                arguments,
+            } => ContentBlock::ToolCall {
+                call: novidia_agent::types::ToolCall::new(call_id, name, arguments.clone()),
+            },
+            MessageBlock::ToolResult {
+                call_id,
+                content,
+                is_error,
+            } => ContentBlock::ToolResult {
+                result: ToolCallResult {
+                    call_id: call_id.clone(),
+                    content: vec![ContentBlock::Text {
+                        text: content.clone(),
+                    }],
+                    is_error: *is_error,
+                    metadata: serde_json::Map::new(),
+                },
+            },
+        })
+        .collect();
+    ChatMessage { role, content }
+}
+
+fn resolve_tool_timeout(
+    explicit: Option<std::time::Duration>,
+    settings: Option<&serde_json::Value>,
+) -> std::time::Duration {
+    if let Some(timeout) = explicit {
+        return timeout.max(std::time::Duration::from_millis(100));
+    }
+    if let Ok(raw) = std::env::var("NOVIDIA_TOOL_TIMEOUT_MS")
+        && let Ok(ms) = raw.trim().parse::<u64>()
+        && ms >= 100
+    {
+        return std::time::Duration::from_millis(ms);
+    }
+    if let Ok(raw) = std::env::var("NOVIDIA_TOOL_TIMEOUT_SECS")
+        && let Ok(secs) = raw.trim().parse::<u64>()
+        && secs >= 1
+    {
+        return std::time::Duration::from_secs(secs);
+    }
+    if let Some(ms) = settings
+        .and_then(|s| s.get("toolTimeoutMs"))
+        .and_then(serde_json::Value::as_u64)
+        && ms >= 100
+    {
+        return std::time::Duration::from_millis(ms);
+    }
+    if let Some(secs) = settings
+        .and_then(|s| s.get("toolTimeoutSecs"))
+        .and_then(serde_json::Value::as_u64)
+        && secs >= 1
+    {
+        return std::time::Duration::from_secs(secs);
+    }
+    crate::timeout::DEFAULT_TOOL_TIMEOUT
 }
 
 #[async_trait::async_trait]

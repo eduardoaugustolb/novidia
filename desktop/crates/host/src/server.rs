@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -18,14 +19,16 @@ use novidia_remote::{RemoteError, RemoteEvent, RemoteRequest, RemoteResponse};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
+use tokio::sync::broadcast;
 
 use crate::capabilities::{HostCapabilities, McpServersResponse, SkillsResponse, ToolsResponse};
 use crate::error::{ApiError, HostError};
 use crate::model::{
-    AnswerQuestionRequest, ApproveToolRequest, CreateSessionRequest, DeliverablesResponse,
-    HOST_PROTOCOL_VERSION, HealthResponse, HostIdentity, Message, ModelsResponse,
-    PendingApprovalsResponse, PendingQuestionsResponse, SchedulesResponse, SendMessageRequest,
-    SendMessageResponse, SessionEvent, SessionState, UserMessage, now_timestamp,
+    AnswerQuestionRequest, ApprovalModeResponse, ApproveToolRequest, BtwRequest,
+    CreateSessionRequest, DeliverablesResponse, HOST_PROTOCOL_VERSION, HealthResponse, HostEvent,
+    HostIdentity, Message, ModelsResponse, PendingApprovalsResponse, PendingQuestionsResponse,
+    SchedulesResponse, SendMessageRequest, SendMessageResponse, SessionEvent, SessionState,
+    SetApprovalModeRequest, UpdateSessionRequest, UserMessage, now_timestamp,
 };
 use crate::planner::PlannerStateResponse;
 use crate::provider::{HostDependencies, InMemoryRtkMetricsProvider, RtkMetricsProvider};
@@ -112,6 +115,9 @@ pub struct HostState {
     shutdown_notify: Arc<tokio::sync::Notify>,
     credential: String,
     buffer: Mutex<HashMap<String, VecDeque<SessionEvent>>>,
+    global_events: Mutex<VecDeque<HostEvent>>,
+    global_next_id: AtomicU64,
+    global_tx: broadcast::Sender<HostEvent>,
 }
 
 impl HostState {
@@ -219,6 +225,47 @@ impl HostState {
             events.pop_front();
         }
     }
+
+    /// Publica um evento global com ID monotônico no stream `GET /events`.
+    pub fn publish_global_event(
+        &self,
+        session_id: Option<&str>,
+        kind: &str,
+        data: Value,
+    ) -> HostEvent {
+        let id = self.global_next_id.fetch_add(1, Ordering::SeqCst);
+        let event = HostEvent {
+            id,
+            session_id: session_id.map(str::to_owned),
+            kind: kind.to_owned(),
+            data,
+            created_at: now_timestamp(),
+        };
+        {
+            let mut buffer = self
+                .global_events
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            buffer.push_back(event.clone());
+            while buffer.len() > self.config.max_buffered_events {
+                buffer.pop_front();
+            }
+        }
+        let _ = self.global_tx.send(event.clone());
+        event
+    }
+
+    fn global_events_after(&self, after: Option<u64>) -> Vec<HostEvent> {
+        let buffer = self
+            .global_events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        buffer
+            .iter()
+            .filter(|event| after.is_none_or(|cursor| event.id > cursor))
+            .cloned()
+            .collect()
+    }
 }
 
 /// Servidor local do harness.
@@ -241,25 +288,55 @@ impl Host {
         let listener = tokio::net::TcpListener::bind(config.address).await?;
         let instance_id = uuid::Uuid::new_v4().to_string();
         let started_at = now_timestamp();
-        Ok(Host {
-            state: Arc::new(HostState {
-                config,
-                deps,
-                workspace,
-                terminals,
-                settings,
-                capabilities: RwLock::new(HostCapabilities::default()),
-                remote_registry: RwLock::new(Arc::new(EmptyRemoteServiceRegistry)),
-                remote_events: RwLock::new(Arc::new(EmptyRemoteEventProvider)),
-                rtk_metrics: RwLock::new(Arc::new(InMemoryRtkMetricsProvider::default())),
-                instance_id,
-                started_at,
-                shutdown_notify: Arc::new(tokio::sync::Notify::new()),
-                credential,
-                buffer: Mutex::new(HashMap::new()),
-            }),
-            listener,
-        })
+        let (global_tx, _) = broadcast::channel(DEFAULT_BUFFERED_EVENTS);
+        let state = Arc::new(HostState {
+            config,
+            deps,
+            workspace,
+            terminals,
+            settings,
+            capabilities: RwLock::new(HostCapabilities::default()),
+            remote_registry: RwLock::new(Arc::new(EmptyRemoteServiceRegistry)),
+            remote_events: RwLock::new(Arc::new(EmptyRemoteEventProvider)),
+            rtk_metrics: RwLock::new(Arc::new(InMemoryRtkMetricsProvider::default())),
+            instance_id,
+            started_at,
+            shutdown_notify: Arc::new(tokio::sync::Notify::new()),
+            credential,
+            buffer: Mutex::new(HashMap::new()),
+            global_events: Mutex::new(VecDeque::new()),
+            global_next_id: AtomicU64::new(1),
+            global_tx,
+        });
+        {
+            let weak = Arc::downgrade(&state);
+            state.terminals.set_event_callback(Arc::new(move |kind, data| {
+                if let Some(state) = weak.upgrade() {
+                    state.publish_global_event(None, kind, data);
+                }
+            }));
+        }
+        if let Some(mut stream) = state.deps.sessions.subscribe_all() {
+            let weak = Arc::downgrade(&state);
+            let shutdown = state.shutdown_notify.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = shutdown.notified() => break,
+                        next = stream.next() => {
+                            let Some(event) = next else { break; };
+                            let Some(state) = weak.upgrade() else { break; };
+                            state.publish_global_event(
+                                Some(&event.session_id),
+                                &event.kind,
+                                event.data,
+                            );
+                        }
+                    }
+                }
+            });
+        }
+        Ok(Host { state, listener })
     }
 
     /// Faz o bind do socket e prepara as dependências, incluindo os providers
@@ -420,21 +497,34 @@ impl Host {
     fn router(&self) -> Router {
         let state = self.state.clone();
         let protected = Router::new()
+            .route("/events", get(global_events))
             .route("/sessions", post(create_session).get(list_sessions))
-            .route("/sessions/{id}", get(get_session))
+            .route(
+                "/sessions/{id}",
+                get(get_session).patch(update_session).delete(delete_session),
+            )
             .route("/sessions/{id}/events", get(session_events))
             .route("/sessions/{id}/messages", post(send_message))
             .route("/sessions/{id}/cancel", post(cancel_session))
+            .route("/sessions/{id}/diffs", get(session_diffs))
+            .route("/sessions/{id}/btw", post(btw_session))
             .route("/models", get(list_models))
             .route("/skills", get(list_skills))
             .route("/mcp/servers", get(list_mcp_servers))
             .route("/tools", get(list_tools))
             .route("/planner/state", get(planner_state))
-            .route("/schedules", get(list_schedules))
+            .route("/schedules", get(list_schedules).post(create_schedule))
+            .route("/schedules/{id}/cancel", post(cancel_schedule))
+            .route("/schedules/{id}/toggle", post(toggle_schedule))
+            .route("/schedules/{id}/run", post(run_schedule))
             .route("/deliverables", get(list_deliverables))
             .route("/tools/{name}/approve", post(approve_tool))
             .route("/approvals", get(list_approvals))
             .route("/approvals/{id}", post(approve_tool_by_id))
+            .route(
+                "/approval-mode",
+                get(get_approval_mode).post(set_approval_mode),
+            )
             .route("/questions", get(list_questions))
             .route("/questions/{id}/answer", post(answer_question))
             .route("/workspace/files", get(workspace_files))
@@ -606,6 +696,11 @@ async fn create_session(
     let request = payload.map(|Json(payload)| payload).unwrap_or_default();
     let summary = state.deps.sessions.create(request).await?;
     let detail = state.deps.sessions.get(&summary.id).await?;
+    state.publish_global_event(
+        Some(&summary.id),
+        "session.created",
+        json!({ "session": detail.summary }),
+    );
     Ok((StatusCode::CREATED, Json(detail)))
 }
 
@@ -620,6 +715,56 @@ async fn get_session(
 ) -> Result<impl IntoResponse, ApiError> {
     let detail = state.deps.sessions.get(&id).await?;
     Ok(Json(detail))
+}
+
+async fn update_session(
+    State(state): State<Arc<HostState>>,
+    Path(id): Path<String>,
+    Json(payload): Json<UpdateSessionRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let summary = state.deps.sessions.update(&id, payload).await?;
+    state.publish_global_event(
+        Some(&id),
+        "session.updated",
+        json!({ "session": summary }),
+    );
+    Ok(Json(summary))
+}
+
+async fn delete_session(
+    State(state): State<Arc<HostState>>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.deps.sessions.delete(&id).await?;
+    state.publish_global_event(
+        Some(&id),
+        "session.deleted",
+        json!({ "sessionId": id }),
+    );
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+async fn session_diffs(
+    State(state): State<Arc<HostState>>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let diffs = state.deps.sessions.diffs(&id).await?;
+    Ok(Json(diffs))
+}
+
+async fn btw_session(
+    State(state): State<Arc<HostState>>,
+    Path(id): Path<String>,
+    Json(payload): Json<BtwRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    if payload.question.trim().is_empty() {
+        return Err(ApiError(HostError::Invalid(
+            "a pergunta /btw não pode ser vazia".to_owned(),
+        )));
+    }
+    state.deps.sessions.get(&id).await?;
+    let response = state.deps.agent.btw(&id, payload).await?;
+    Ok(Json(response))
 }
 
 async fn send_message(
@@ -643,6 +788,7 @@ async fn send_message(
                 role: "user".to_string(),
                 text: payload.text.clone(),
                 created_at: now,
+                blocks: Vec::new(),
             },
         )
         .await?;
@@ -687,6 +833,11 @@ async fn cancel_session(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     let summary = state.deps.sessions.cancel(&id).await?;
+    state.publish_global_event(
+        Some(&id),
+        "session.cancelled",
+        json!({ "session": summary }),
+    );
     Ok(Json(summary))
 }
 
@@ -722,6 +873,51 @@ async fn list_schedules(
     Ok(Json(SchedulesResponse { schedules, total }))
 }
 
+async fn create_schedule(
+    State(state): State<Arc<HostState>>,
+    Json(payload): Json<crate::model::CreateScheduleInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    let item = state.deps.schedules.create(payload).await?;
+    state.publish_global_event(
+        item.session_id.as_deref(),
+        "schedule.created",
+        json!({ "schedule": item }),
+    );
+    Ok((StatusCode::CREATED, Json(item)))
+}
+
+async fn cancel_schedule(
+    State(state): State<Arc<HostState>>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.deps.schedules.cancel(&id).await?;
+    state.publish_global_event(None, "schedule.cancelled", json!({ "id": id }));
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn toggle_schedule(
+    State(state): State<Arc<HostState>>,
+    Path(id): Path<String>,
+    Json(payload): Json<crate::model::ToggleScheduleInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.deps.schedules.toggle_pause(&id, payload.paused).await?;
+    state.publish_global_event(
+        None,
+        "schedule.toggled",
+        json!({ "id": id, "paused": payload.paused }),
+    );
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn run_schedule(
+    State(state): State<Arc<HostState>>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.deps.schedules.run_now(&id).await?;
+    state.publish_global_event(None, "schedule.triggered", json!({ "id": id }));
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 async fn list_deliverables(
     State(state): State<Arc<HostState>>,
 ) -> Result<Json<DeliverablesResponse>, ApiError> {
@@ -735,12 +931,35 @@ async fn approve_tool(
     Json(payload): Json<ApproveToolRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let outcome = state.deps.approvals.approve(&name, payload).await?;
+    state.publish_global_event(
+        outcome.session_id.as_deref(),
+        "approval.resolved",
+        json!({ "outcome": outcome }),
+    );
     Ok(Json(outcome))
 }
 
 async fn list_approvals(State(state): State<Arc<HostState>>) -> Json<PendingApprovalsResponse> {
     let approvals = state.deps.approvals.pending().await;
     Json(PendingApprovalsResponse { approvals })
+}
+
+async fn get_approval_mode(State(state): State<Arc<HostState>>) -> Json<ApprovalModeResponse> {
+    let mode = state.deps.approvals.approval_mode().await;
+    Json(ApprovalModeResponse { mode })
+}
+
+async fn set_approval_mode(
+    State(state): State<Arc<HostState>>,
+    Json(payload): Json<SetApprovalModeRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let mode = state.deps.approvals.set_approval_mode(payload.mode).await?;
+    state.publish_global_event(
+        None,
+        "approval.mode_changed",
+        json!({ "mode": mode }),
+    );
+    Ok(Json(ApprovalModeResponse { mode }))
 }
 
 async fn list_questions(State(state): State<Arc<HostState>>) -> Json<PendingQuestionsResponse> {
@@ -761,6 +980,7 @@ async fn answer_question(
             ApiError::from(HostError::NotFound("perguntas indisponíveis".to_owned()))
         })?;
     provider.answer(&id, payload).await?;
+    state.publish_global_event(None, "question.answered", json!({ "id": id }));
     Ok(Json(serde_json::json!({ "answered": true, "id": id })))
 }
 
@@ -773,7 +993,51 @@ async fn approve_tool_by_id(
         payload.approval_id = Some(id);
     }
     let outcome = state.deps.approvals.approve("approval", payload).await?;
+    state.publish_global_event(
+        outcome.session_id.as_deref(),
+        "approval.resolved",
+        json!({ "outcome": outcome }),
+    );
     Ok(Json(outcome))
+}
+
+async fn global_events(
+    State(state): State<Arc<HostState>>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Result<Sse<impl futures::Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let after = last_event_id(&headers, query.as_deref());
+    let receiver = state.global_tx.subscribe();
+    let replay = state.global_events_after(after);
+    let last_id = replay
+        .last()
+        .map(|event| event.id)
+        .unwrap_or_else(|| after.unwrap_or(0));
+    let live = tokio_stream::wrappers::BroadcastStream::new(receiver).filter_map(move |item| {
+        futures::future::ready(match item {
+            Ok(event) if event.id > last_id => Some(Ok::<Event, Infallible>(to_host_sse_event(&event))),
+            _ => None,
+        })
+    });
+    let replay_stream = futures::stream::iter(
+        replay
+            .into_iter()
+            .map(|event| Ok::<Event, Infallible>(to_host_sse_event(&event))),
+    );
+    let stream = replay_stream.chain(live);
+    Ok(Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(state.config.heartbeat)
+            .text("keepalive"),
+    ))
+}
+
+fn to_host_sse_event(event: &HostEvent) -> Event {
+    let payload = serde_json::to_string(event).unwrap_or_else(|_| "{}".to_string());
+    Event::default()
+        .id(event.id.to_string())
+        .event(event.kind.clone())
+        .data(payload)
 }
 
 async fn session_events(
@@ -991,10 +1255,21 @@ async fn create_terminal(
 ) -> Result<impl IntoResponse, ApiError> {
     let cwd = state.workspace.resolve(payload.cwd.as_deref())?;
     let entry = state.terminals.create(payload, cwd).await?;
+    state.publish_global_event(
+        None,
+        "terminal.created",
+        json!({
+            "id": entry.id,
+            "owner": entry.owner,
+            "backend": entry.session.backend_name(),
+            "pid": entry.session.pid(),
+        }),
+    );
     Ok((
         StatusCode::CREATED,
         Json(json!({
             "id": entry.id,
+            "owner": entry.owner,
             "backend": entry.session.backend_name(),
             "pid": entry.session.pid(),
         })),

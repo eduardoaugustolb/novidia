@@ -298,12 +298,16 @@ impl Tool for WriteFileTool {
         )
         .await?;
         let existed = tokio::fs::symlink_metadata(&path).await.is_ok();
-        ctx.approve(
+        ctx.approve_with_args(
             self.name(),
             "write",
             Some(&path),
             &format!("Write {} bytes to {}", args.content.len(), path.display()),
             true,
+            Some(json!({
+                "file_path": relative_to_root(&path, ctx.root()),
+                "content": args.content,
+            })),
         )
         .await?;
         atomic_write(&path, args.content.as_bytes()).await?;
@@ -407,12 +411,18 @@ impl Tool for EditFileTool {
         if matches > 1 && !args.replace_all {
             return Err(ToolError::EditNotUnique { path, matches });
         }
-        ctx.approve(
+        ctx.approve_with_args(
             self.name(),
             "edit",
             Some(&path),
             &format!("Replace {matches} occurrence(s) in {}", path.display()),
             true,
+            Some(json!({
+                "file_path": relative_to_root(&path, ctx.root()),
+                "old_string": args.old_string,
+                "new_string": args.new_string,
+                "replace_all": args.replace_all,
+            })),
         )
         .await?;
         let after = if args.replace_all {
@@ -603,12 +613,16 @@ impl Tool for CreateDirectoryTool {
         let args: CreateDirectoryArgs = parse_args(args)?;
         let path =
             resolve_for_write(Path::new(&args.path), ctx.root(), ctx.allows_outside_root()).await?;
-        ctx.approve(
+        ctx.approve_with_args(
             self.name(),
             "create_directory",
             Some(&path),
             &format!("Create directory {}", path.display()),
             true,
+            Some(json!({
+                "path": relative_to_root(&path, ctx.root()),
+                "recursive": args.recursive,
+            })),
         )
         .await?;
         if args.recursive {
@@ -678,12 +692,16 @@ impl Tool for MoveFileTool {
             ctx.allows_outside_root(),
         )
         .await?;
-        ctx.approve(
+        ctx.approve_with_args(
             self.name(),
             "move",
             Some(&source),
             &format!("Move {} to {}", source.display(), destination.display()),
             true,
+            Some(json!({
+                "source": relative_to_root(&source, ctx.root()),
+                "destination": relative_to_root(&destination, ctx.root()),
+            })),
         )
         .await?;
         tokio::fs::rename(&source, &destination)
@@ -748,12 +766,15 @@ impl Tool for DeleteFileTool {
                 path.display()
             )));
         }
-        ctx.approve(
+        ctx.approve_with_args(
             self.name(),
             "delete",
             Some(&path),
             &format!("Delete {}", path.display()),
             true,
+            Some(json!({
+                "path": relative_to_root(&path, ctx.root()),
+            })),
         )
         .await?;
         tokio::fs::remove_file(&path)

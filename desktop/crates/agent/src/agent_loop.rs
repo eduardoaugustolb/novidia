@@ -8,7 +8,8 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::approval::{
-    ApprovalPolicy, ApprovalResolver, DEFAULT_APPROVAL_TIMEOUT, resolve_with_timeout,
+    ApprovalPolicy, ApprovalResolver, DEFAULT_APPROVAL_TIMEOUT, read_approval_mode,
+    resolve_with_timeout, tool_auto_approved_in_mode,
 };
 use crate::cancel::CancellationToken;
 use crate::compaction::{CompactionError, Compactor};
@@ -180,10 +181,12 @@ impl AgentLoop {
             }
 
             let history = self.session.history().await?;
+            let mut tools = self.tools.schemas();
+            tools.sort_by(|left, right| left.name.cmp(&right.name));
             let request = ChatRequest {
                 model: self.config.model.clone(),
                 messages: history,
-                tools: self.tools.schemas(),
+                tools,
             };
 
             let Some((text, tool_calls)) = self.stream_with_retry(request).await? else {
@@ -508,6 +511,12 @@ impl AgentLoop {
             ApprovalPolicy::Auto => return Ok(ApprovalDecision::Approved),
             ApprovalPolicy::AlwaysAsk => self.approval_resolver.clone(),
             ApprovalPolicy::Callback(resolver) => Some(Arc::clone(resolver)),
+            ApprovalPolicy::Dynamic(mode) => {
+                if tool_auto_approved_in_mode(read_approval_mode(mode), tool_name) {
+                    return Ok(ApprovalDecision::Approved);
+                }
+                self.approval_resolver.clone()
+            }
         };
 
         let Some(resolver) = resolver else {

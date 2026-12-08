@@ -9,6 +9,7 @@ novidia-boot = { path = "../boot" }
 novidia-cordis = { path = "../cordis" }
 novidia-host = { path = "../host" }
 novidia-runtime = { path = "../runtime" }
+novidia-sdk = { path = "../sdk" }
 anyhow = { workspace = true }
 futures = { workspace = true }
 reqwest = { workspace = true, features = ["stream"] }

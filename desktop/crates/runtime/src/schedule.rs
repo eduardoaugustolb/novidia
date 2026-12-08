@@ -17,13 +17,13 @@ use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use novidia_agent::ToolRegistry;
 use novidia_host::{
-    EventPublisher, HostError, ScheduleItem, ScheduleProvider, ScheduleRule, ScheduleRuleKind,
-    ScheduleStatus,
+    CreateScheduleInput, EventPublisher, HostError, ScheduleItem, ScheduleProvider, ScheduleRule,
+    ScheduleRuleKind, ScheduleStatus,
 };
 use novidia_schedule_tools::{
     CreateScheduleRequest, EditOutcome, EditScheduleRequest, ListScheduleQuery, SchedulePage,
-    ScheduleRunView, ScheduleService, ScheduleServiceError, ScheduleToolError, ScheduleTools,
-    ScheduleView, TeamScheduleService,
+    SchedulePatch, ScheduleRunView, ScheduleService, ScheduleServiceError, ScheduleToolError,
+    ScheduleTools, ScheduleView, TeamScheduleService,
 };
 use novidia_session::{MessageBlock, MessageRole, SessionStore};
 use novidia_team::TeamError;
@@ -290,6 +290,179 @@ impl ScheduleProvider for RuntimeScheduleProvider {
                 schedule_item(&schedule, session_id)
             })
             .collect())
+    }
+
+    async fn create(&self, input: CreateScheduleInput) -> Result<ScheduleItem, HostError> {
+        let prompt = input.prompt.trim().to_string();
+        if prompt.is_empty() {
+            return Err(HostError::Invalid(
+                "o prompt da tarefa não pode ser vazio".to_string(),
+            ));
+        }
+        let title = input
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| derive_session_title(&prompt));
+        let rule = parse_team_rule(&input.rule)?;
+        let service = TeamScheduleService::new(Arc::clone(self.schedule.scheduler()));
+        let view = service
+            .create(CreateScheduleRequest {
+                title,
+                prompt,
+                rule,
+            })
+            .await
+            .map_err(|err| HostError::Invalid(err.to_string()))?;
+
+        if let Some(session_id) = input.session_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            self.schedule.sessions().bind(&view.id, session_id);
+        }
+
+        let created = self
+            .schedule
+            .scheduler()
+            .schedules()
+            .into_iter()
+            .find(|s| s.id.as_str() == view.id)
+            .ok_or_else(|| HostError::NotFound(view.id.clone()))?;
+        let bound_session = self.schedule.sessions().session_for(created.id.as_str());
+        Ok(schedule_item(&created, bound_session))
+    }
+
+    async fn cancel(&self, id: &str) -> Result<(), HostError> {
+        let service = TeamScheduleService::new(Arc::clone(self.schedule.scheduler()));
+        let removed = service
+            .cancel(id)
+            .await
+            .map_err(|err| HostError::Invalid(err.to_string()))?;
+        if !removed {
+            return Err(HostError::NotFound(id.to_string()));
+        }
+        self.schedule.sessions().unbind(id);
+        Ok(())
+    }
+
+    async fn toggle_pause(&self, id: &str, paused: bool) -> Result<(), HostError> {
+        let service = TeamScheduleService::new(Arc::clone(self.schedule.scheduler()));
+        service
+            .edit(EditScheduleRequest {
+                id: id.to_string(),
+                patch: SchedulePatch {
+                    title: None,
+                    prompt: None,
+                    rule: None,
+                    active: Some(!paused),
+                },
+            })
+            .await
+            .map_err(|err| HostError::Invalid(err.to_string()))?;
+        Ok(())
+    }
+
+    async fn run_now(&self, id: &str) -> Result<(), HostError> {
+        let service = TeamScheduleService::new(Arc::clone(self.schedule.scheduler()));
+        let run = service
+            .run_now(id)
+            .await
+            .map_err(|err| HostError::Invalid(err.to_string()))?;
+        if run.is_none() {
+            return Err(HostError::NotFound(id.to_string()));
+        }
+        Ok(())
+    }
+}
+
+fn parse_team_rule(rule: &ScheduleRule) -> Result<TeamScheduleRule, HostError> {
+    match rule.kind {
+        ScheduleRuleKind::Every => {
+            let secs = rule.every_seconds.unwrap_or(0);
+            if secs < 60 {
+                return Err(HostError::Invalid(
+                    "intervalo mínimo para recorrência é de 60 segundos (1 minuto)".to_string(),
+                ));
+            }
+            Ok(TeamScheduleRule::Every {
+                interval: Duration::from_secs(secs),
+                start_at: Some(Utc::now()),
+            })
+        }
+        ScheduleRuleKind::After => {
+            let secs = rule.after_seconds.unwrap_or(0);
+            if secs < 1 {
+                return Err(HostError::Invalid(
+                    "atraso deve ser de pelo menos 1 segundo".to_string(),
+                ));
+            }
+            Ok(TeamScheduleRule::After {
+                delay: Duration::from_secs(secs),
+            })
+        }
+        ScheduleRuleKind::At => {
+            let raw = rule
+                .at
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| HostError::Invalid("informe a data/hora no formato RFC3339 ou HH:MM".to_string()))?;
+            if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
+                return Ok(TeamScheduleRule::At {
+                    at: dt.with_timezone(&Utc),
+                });
+            }
+            if let Some((hh, mm)) = raw.split_once(':')
+                && let (Ok(h), Ok(m)) = (hh.parse::<u32>(), mm.parse::<u32>())
+                && h < 24
+                && m < 60
+            {
+                let now_local = chrono::Local::now();
+                let target_today = now_local
+                    .date_naive()
+                    .and_hms_opt(h, m, 0)
+                    .and_then(|naive| naive.and_local_timezone(chrono::Local).single());
+                if let Some(dt) = target_today {
+                    let target = if dt <= now_local {
+                        dt + chrono::Duration::days(1)
+                    } else {
+                        dt
+                    };
+                    return Ok(TeamScheduleRule::At {
+                        at: target.with_timezone(&Utc),
+                    });
+                }
+            }
+            Err(HostError::Invalid(
+                "horário inválido (use HH:MM ou RFC3339)".to_string(),
+            ))
+        }
+        ScheduleRuleKind::Cron => {
+            let expr = rule
+                .expression
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| HostError::Invalid("expressão cron não informada".to_string()))?;
+            Ok(TeamScheduleRule::Cron {
+                expression: expr.to_string(),
+            })
+        }
+    }
+}
+
+fn derive_session_title(text: &str) -> String {
+    let first = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("Tarefa agendada");
+    const MAX: usize = 48;
+    if first.chars().count() <= MAX {
+        first.to_string()
+    } else {
+        let prefix: String = first.chars().take(MAX - 1).collect();
+        format!("{}…", prefix.trim_end())
     }
 }
 

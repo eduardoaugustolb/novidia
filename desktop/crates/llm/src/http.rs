@@ -93,10 +93,17 @@ impl AdapterConfig {
     }
 }
 
-/// Joins a base URL with an API path, avoiding duplicated slashes.
+/// Joins a base URL with an API path, avoiding duplicated slashes or `/v1` prefixes.
 pub fn endpoint(base_url: &str, path: &str) -> String {
     let base = base_url.trim_end_matches('/');
     let path = path.trim_start_matches('/');
+    if base.ends_with("/v1") && (path == "v1" || path.starts_with("v1/")) {
+        let rest = path.strip_prefix("v1").unwrap_or(path).trim_start_matches('/');
+        if rest.is_empty() {
+            return base.to_owned();
+        }
+        return format!("{base}/{rest}");
+    }
     format!("{base}/{path}")
 }
 
@@ -231,4 +238,29 @@ pub fn extract_error_message(body: &str) -> Option<String> {
         return Some(message.to_owned());
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::endpoint;
+
+    #[test]
+    fn endpoint_joins_without_duplicate_slashes_or_v1() {
+        assert_eq!(
+            endpoint("http://127.0.0.1:8788", "/v1/models"),
+            "http://127.0.0.1:8788/v1/models"
+        );
+        assert_eq!(
+            endpoint("http://127.0.0.1:8788/", "/v1/models"),
+            "http://127.0.0.1:8788/v1/models"
+        );
+        assert_eq!(
+            endpoint("http://127.0.0.1:8788/v1", "/v1/models"),
+            "http://127.0.0.1:8788/v1/models"
+        );
+        assert_eq!(
+            endpoint("http://127.0.0.1:8788/v1/", "/v1/chat/completions"),
+            "http://127.0.0.1:8788/v1/chat/completions"
+        );
+    }
 }

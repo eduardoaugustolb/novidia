@@ -45,13 +45,16 @@ pub use capabilities::{
 };
 pub use error::{ApiError, HostError};
 pub use model::{
-    AnswerQuestionRequest, ApprovalOutcome, ApproveToolRequest, AttachmentEncoding,
-    AttachmentInput, CreateSessionRequest, DeliverableItem, DeliverablesResponse,
-    HOST_PROTOCOL_VERSION, HealthResponse, HostIdentity, Message, ModelInfo, ModelsResponse,
-    PendingApproval, PendingApprovalsResponse, PendingQuestion, PendingQuestionsResponse,
-    QuestionAnswer, QuestionSummary, ScheduleItem, ScheduleRule, ScheduleRuleKind, ScheduleStatus,
-    SchedulesResponse, SendMessageRequest, SendMessageResponse, SessionDetail, SessionEvent,
-    SessionState, SessionSummary, UserMessage,
+    AnswerQuestionRequest, ApprovalDecisionInput, ApprovalMode, ApprovalModeResponse,
+    ApprovalOutcome, ApproveToolRequest, AttachmentEncoding, AttachmentInput, BtwRequest,
+    BtwResponse, CreateScheduleInput, CreateSessionRequest, DeliverableItem, DeliverablesResponse,
+    FileDiffEntry, HOST_PROTOCOL_VERSION, HealthResponse, HostEvent, HostIdentity, Message,
+    MessageBlock, ModelInfo, ModelsResponse, PendingApproval, PendingApprovalsResponse,
+    PendingQuestion, PendingQuestionsResponse, QuestionAnswer, QuestionSummary, ScheduleItem,
+    ScheduleRule, ScheduleRuleKind, ScheduleStatus, SchedulesResponse, SendMessageRequest,
+    SendMessageResponse, SessionDetail, SessionDiffsResponse, SessionEvent, SessionState,
+    SessionSummary, SetApprovalModeRequest, ToggleScheduleInput, ToolSummary,
+    UpdateSessionRequest, UserMessage, compute_diff_stats, format_tool_natural_summary,
 };
 pub use planner::{
     InMemoryPlannerProvider, PlannerGoal, PlannerGoalMetric, PlannerPlan, PlannerPlanStep,
@@ -74,8 +77,8 @@ pub use server::{
 };
 pub use settings::{SETTINGS_FILE_NAME, SettingsStore};
 pub use terminal::{
-    CreateTerminalRequest, OutputChunk, TerminalEntry, TerminalOutputResponse, TerminalRegistry,
-    TerminalSummary,
+    CreateTerminalRequest, OutputChunk, TerminalEntry, TerminalEventCallback, TerminalInfo,
+    TerminalOutputResponse, TerminalOwner, TerminalRegistry, TerminalSummary,
 };
 pub use workspace::{
     Workspace, WorkspaceEntry, WorkspaceFile, WorkspaceListing, WorkspaceMatch, WorkspaceSearch,

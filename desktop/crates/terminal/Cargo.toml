@@ -9,6 +9,7 @@ description = "PTY and pipe backed terminal sessions with a minimal ANSI parser 
 [dependencies]
 libc = "0.2"
 nix = { version = "0.31", features = ["term", "process", "signal"] }
+serde = { workspace = true }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"

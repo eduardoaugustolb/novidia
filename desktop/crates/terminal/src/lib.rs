@@ -60,8 +60,9 @@ pub mod session;
 
 pub use backend::{ExitStatus, TerminalBackend, TerminalProcess, TerminalSignal};
 pub use config::{
-    BackendPreference, DEFAULT_COLS, DEFAULT_ROWS, DEFAULT_SCROLLBACK_LINES,
-    DEFAULT_SCROLLBACK_MAX_BYTES, DEFAULT_TERMINATE_GRACE, SpawnSpec, TerminalConfig,
+    BackendPreference, DEFAULT_COLORTERM, DEFAULT_COLS, DEFAULT_ROWS, DEFAULT_SCROLLBACK_LINES,
+    DEFAULT_SCROLLBACK_MAX_BYTES, DEFAULT_TERM, DEFAULT_TERMINATE_GRACE, SpawnSpec,
+    TerminalConfig, TerminalOwner,
 };
 pub use error::{Result, TerminalError};
 pub use parser::TerminalParser;

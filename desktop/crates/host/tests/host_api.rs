@@ -304,3 +304,168 @@ async fn settings_faz_round_trip() {
     let _ = std::fs::remove_dir_all(&workspace);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test]
+async fn approval_mode_global_events_session_patch_delete_btw_diffs_e_terminal_owner() {
+    use futures::StreamExt;
+
+    let workspace = temp_dir("workspace");
+    let home = temp_dir("home");
+    let host = TestHost::start(&workspace, &home).await;
+
+    // 1. GET /approval-mode defaults to normal; POST /approval-mode updates dynamically.
+    let mode_resp = host
+        .request(reqwest::Method::GET, "/approval-mode")
+        .send()
+        .await
+        .expect("get approval-mode");
+    assert_eq!(mode_resp.status(), 200);
+    let body: Value = mode_resp.json().await.expect("json");
+    assert_eq!(body["mode"], "normal");
+
+    let sse_task = tokio::spawn({
+        let host = host.clone();
+        async move {
+            let response = host
+                .request(reqwest::Method::GET, "/events")
+                .send()
+                .await
+                .expect("open global /events");
+            assert_eq!(response.status(), 200);
+            let mut stream = response.bytes_stream();
+            let mut buffer = String::new();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            while tokio::time::Instant::now() < deadline {
+                if let Ok(Some(Ok(chunk))) =
+                    tokio::time::timeout(Duration::from_secs(5), stream.next()).await
+                {
+                    buffer.push_str(&String::from_utf8_lossy(&chunk));
+                    if buffer.contains("approval.mode_changed")
+                        && buffer.contains("session.deleted")
+                        && buffer.contains("terminal.exited")
+                    {
+                        return buffer;
+                    }
+                } else {
+                    break;
+                }
+            }
+            buffer
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let set_mode = host
+        .request(reqwest::Method::POST, "/approval-mode")
+        .json(&serde_json::json!({ "mode": "accept_edits" }))
+        .send()
+        .await
+        .expect("post approval-mode");
+    assert_eq!(set_mode.status(), 200);
+    let set_body: Value = set_mode.json().await.expect("json");
+    assert_eq!(set_body["mode"], "accept_edits");
+
+    // 2. Create session with workspace, PATCH (title/workspace/pinned/archived), diffs, btw, DELETE.
+    let created = host
+        .request(reqwest::Method::POST, "/sessions")
+        .json(&serde_json::json!({
+            "title": "Inicial",
+            "workspace": workspace.to_string_lossy(),
+        }))
+        .send()
+        .await
+        .expect("create session");
+    assert_eq!(created.status(), 201);
+    let detail: Value = created.json().await.expect("json");
+    let sid = detail["id"].as_str().expect("session id").to_owned();
+    assert_eq!(detail["workspace"], workspace.to_string_lossy().as_ref());
+
+    let patched = host
+        .request(reqwest::Method::PATCH, &format!("/sessions/{sid}"))
+        .json(&serde_json::json!({
+            "title": "Atualizada",
+            "pinned": true,
+            "archived": true,
+        }))
+        .send()
+        .await
+        .expect("patch session");
+    assert_eq!(patched.status(), 200);
+    let patched_body: Value = patched.json().await.expect("json");
+    assert_eq!(patched_body["title"], "Atualizada");
+    assert_eq!(patched_body["pinned"], true);
+    assert_eq!(patched_body["archived"], true);
+
+    let diffs = host
+        .request(reqwest::Method::GET, &format!("/sessions/{sid}/diffs"))
+        .send()
+        .await
+        .expect("get diffs");
+    assert_eq!(diffs.status(), 200);
+    let diffs_body: Value = diffs.json().await.expect("json");
+    assert_eq!(diffs_body["sessionId"], sid);
+    assert_eq!(diffs_body["totalAdded"], 0);
+
+    let btw = host
+        .request(reqwest::Method::POST, &format!("/sessions/{sid}/btw"))
+        .json(&serde_json::json!({ "question": "o que falta?" }))
+        .send()
+        .await
+        .expect("post btw");
+    assert_eq!(btw.status(), 200);
+    let btw_body: Value = btw.json().await.expect("json");
+    assert!(btw_body["answer"].as_str().unwrap_or_default().contains("o que falta?"));
+
+    // 3. Spawn an Agent-owned terminal and verify owner tag in /terminals and global /events.
+    if Path::new("/bin/sh").exists() {
+        let term = host
+            .request(reqwest::Method::POST, "/terminals")
+            .json(&serde_json::json!({
+                "command": "/bin/sh",
+                "args": ["-c", "echo agent-run"],
+                "owner": "agent"
+            }))
+            .send()
+            .await
+            .expect("create agent terminal");
+        assert_eq!(term.status(), 201);
+        let term_body: Value = term.json().await.expect("json");
+        assert_eq!(term_body["owner"], "agent");
+    }
+
+    let deleted = host
+        .request(reqwest::Method::DELETE, &format!("/sessions/{sid}"))
+        .send()
+        .await
+        .expect("delete session");
+    assert_eq!(deleted.status(), 200);
+
+    let sse_dump = sse_task.await.expect("sse task");
+    assert!(sse_dump.contains("event: approval.mode_changed"), "{sse_dump}");
+    assert!(sse_dump.contains("event: session.created"), "{sse_dump}");
+    assert!(sse_dump.contains("event: session.updated"), "{sse_dump}");
+    assert!(sse_dump.contains("event: session.deleted"), "{sse_dump}");
+    if Path::new("/bin/sh").exists() {
+        assert!(sse_dump.contains("event: terminal.exited"), "{sse_dump}");
+        assert!(sse_dump.contains("\"owner\":\"agent\""), "{sse_dump}");
+    }
+
+    // 4. Last-Event-ID replay on /events skips earlier events.
+    let replay = host
+        .request(reqwest::Method::GET, "/events?lastEventId=1")
+        .send()
+        .await
+        .expect("replay /events");
+    assert_eq!(replay.status(), 200);
+    let mut replay_stream = replay.bytes_stream();
+    let chunk = tokio::time::timeout(Duration::from_secs(2), replay_stream.next())
+        .await
+        .expect("timeout replay")
+        .expect("stream")
+        .expect("bytes");
+    let text = String::from_utf8_lossy(&chunk);
+    assert!(!text.contains("\nid: 1\n"), "should skip event 1: {text}");
+
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&home);
+}

@@ -10,6 +10,7 @@ pub mod compaction;
 pub mod context;
 pub mod deliverables;
 pub mod harness;
+pub mod harness_features;
 pub mod jobs;
 pub mod mcp;
 pub mod planner;
@@ -25,7 +26,13 @@ pub mod toolbridge;
 pub mod workflow;
 
 pub use adapters::{LlmChatProvider, ModelProviderImpl};
-pub use approvals::{Approvals, PendingApprovalRegistry, SessionApprovalResolver};
+pub use approvals::{
+    Approvals, PendingApprovalRegistry, SessionAllowRules, SessionApprovalResolver,
+};
+pub use harness_features::{
+    DiffRecorder, HarnessToolMiddleware, HookSpec, HooksConfig, SPILL_THRESHOLD_BYTES,
+    apply_spill_policy, build_compact_unified_diff, install_harness_middleware,
+};
 pub use compaction::{
     COMPACTED_EVENT, CompactCommandHandler, CompactCommandRunner, CompactionRuntimeError,
     ContextCompactionSink, DEFAULT_MAX_CONTEXT_TOKENS, PRUNED_EVENT, SessionCompactionService,

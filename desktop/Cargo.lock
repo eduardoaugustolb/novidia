@@ -3747,6 +3747,7 @@ dependencies = [
  "novidia-cordis",
  "novidia-host",
  "novidia-runtime",
+ "novidia-sdk",
  "reqwest",
  "serde",
  "serde_json",
@@ -4012,6 +4013,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4163,6 +4165,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "nix 0.31.4",
+ "serde",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

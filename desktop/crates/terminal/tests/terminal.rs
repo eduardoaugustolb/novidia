@@ -314,3 +314,86 @@ async fn scrollback_keeps_lines_that_scrolled_away() {
         "scrollback should keep old lines, got {scrollback:?}"
     );
 }
+
+#[test]
+fn parser_handles_del_charset_editing_alt_screen_and_revision() {
+    use novidia_terminal::TerminalParser;
+
+    let mut parser = TerminalParser::new(4, 20, 100, 1024 * 1024);
+    let r0 = parser.revision();
+    assert_eq!(r0, 0);
+
+    // 0x7f (DEL) must not print to the grid or returned text.
+    let out = parser.feed(b"ab\x7fcd");
+    assert_eq!(out, "abcd");
+    assert_eq!(parser.screen_lines()[0], "abcd");
+    assert!(parser.revision() > r0);
+
+    // Multi-byte charset designation ESC ( B / ESC ) 0 must not leak 'B' or '0'.
+    let out = parser.feed(b"\x1b(B\x1b)0\x1b*B\x1b+B!");
+    assert_eq!(out, "!");
+    assert_eq!(parser.screen_lines()[0], "abcd!");
+
+    // CSI P (DCH delete chars), CSI @ (ICH insert chars), CSI X (ECH erase chars).
+    let mut edit = TerminalParser::new(4, 20, 100, 1024 * 1024);
+    edit.feed(b"abcdef");
+    edit.feed(b"\x1b[1;2H\x1b[2P"); // delete 'b','c' at col 1 -> "adef"
+    assert_eq!(edit.screen_lines()[0], "adef");
+    edit.feed(b"\x1b[1;2H\x1b[2@"); // insert 2 spaces at col 1 -> "a  def"
+    assert_eq!(edit.screen_lines()[0], "a  def");
+    edit.feed(b"\x1b[1;4H\x1b[2X"); // erase 2 chars at col 3 -> "a    f"
+    assert_eq!(edit.screen_lines()[0], "a    f");
+
+    // DEC private modes: ?1049h/l, ?2004h/l, ?25h/l.
+    let mut dec = TerminalParser::new(3, 20, 100, 1024 * 1024);
+    dec.feed(b"main1\nmain2\nmain3\nmain4");
+    assert_eq!(dec.scrollback_lines(), vec!["main1".to_owned()]);
+    assert_eq!(dec.visible_window(1).len(), 4);
+    let before_alt = dec.cursor_position();
+
+    dec.feed(b"\x1b[?1049h\x1b[?25l\x1b[?2004h");
+    assert!(dec.is_alt_screen());
+    assert!(!dec.cursor_visible());
+    assert!(dec.bracketed_paste());
+    assert_eq!(dec.cursor_position(), (0, 0));
+    dec.feed(b"alt-ui\nline2\nline3\nline4");
+    // Alt screen scrolling must not pollute primary scrollback.
+    assert_eq!(dec.scrollback_lines(), vec!["main1".to_owned()]);
+
+    let rev_before_leave = dec.revision();
+    dec.feed(b"\x1b[?1049l\x1b[?25h\x1b[?2004l");
+    assert!(!dec.is_alt_screen());
+    assert!(dec.cursor_visible());
+    assert!(!dec.bracketed_paste());
+    assert_eq!(dec.cursor_position(), before_alt);
+    assert_eq!(dec.screen_lines()[0], "main2");
+    assert!(dec.revision() > rev_before_leave);
+
+    // visible_window limits scrollback cloned.
+    let mut scrolled = TerminalParser::new(2, 20, 100, 1024 * 1024);
+    scrolled.feed(b"l1\nl2\nl3\nl4\nl5");
+    let win = scrolled.visible_window(1);
+    assert_eq!(win, vec!["l3".to_owned(), "l4".to_owned(), "l5".to_owned()]);
+}
+
+#[tokio::test]
+async fn pty_sets_xterm_256color_and_truecolor_by_default() {
+    if !shell_available() || !pty_available() {
+        eprintln!("skipping: no shell or no pty available");
+        return;
+    }
+
+    let config = TerminalConfig::new("/bin/sh")
+        .arg("-c")
+        .arg("echo TERM=$TERM; echo COLORTERM=$COLORTERM")
+        .backend(BackendPreference::Pty);
+    let session = TerminalSession::spawn(config)
+        .await
+        .expect("spawn pty session");
+
+    let status = session.wait_exit().await.expect("exit status");
+    assert!(status.success());
+    let output = drain(&session).await;
+    assert!(output.contains("TERM=xterm-256color"), "got {output:?}");
+    assert!(output.contains("COLORTERM=truecolor"), "got {output:?}");
+}

@@ -9,9 +9,17 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use novidia_agent::approval::{
+    ApprovalMode, SharedApprovalMode, read_approval_mode, shared_approval_mode,
+    tool_auto_approved_in_mode,
+};
 use novidia_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
 use novidia_tools::{ToolContext as WorkspaceContext, ToolOutput as WorkspaceOutput};
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+tokio::task_local! {
+    static CURRENT_TOOL_CALL: (String, Value);
+}
 
 /// One workspace tool exposed to the model.
 pub struct WorkspaceTool {
@@ -43,11 +51,13 @@ impl Tool for WorkspaceTool {
     async fn execute(
         &self,
         arguments: Value,
-        _context: ToolContext,
+        context: ToolContext,
     ) -> Result<ToolOutput, ToolError> {
-        let output: WorkspaceOutput = self
-            .tool
-            .call(arguments, &self.context)
+        let output: WorkspaceOutput = CURRENT_TOOL_CALL
+            .scope(
+                (context.call_id, arguments.clone()),
+                self.tool.call(arguments, &self.context),
+            )
             .await
             .map_err(|error| ToolError::new(error.to_string()))?;
         let mut metadata = serde_json::Map::new();
@@ -76,9 +86,67 @@ pub fn register_workspace_tools(
 }
 
 /// Approval handler that forwards the questions of the workspace tools to the
-/// resolver of the session that called them.
-struct WorkspaceApprovalHandler {
+/// resolver of the session that called them, respecting dynamic [`ApprovalMode`].
+pub struct WorkspaceApprovalHandler {
     resolver: Arc<dyn novidia_agent::approval::ApprovalResolver>,
+    mode: SharedApprovalMode,
+}
+
+impl WorkspaceApprovalHandler {
+    /// Creates a handler bound to `resolver` and dynamic `mode`.
+    pub fn new(
+        resolver: Arc<dyn novidia_agent::approval::ApprovalResolver>,
+        mode: SharedApprovalMode,
+    ) -> Self {
+        Self { resolver, mode }
+    }
+}
+
+fn should_auto_approve_workspace_op(
+    mode: ApprovalMode,
+    tool_name: &str,
+    operation: &str,
+) -> bool {
+    match mode {
+        ApprovalMode::Yolo => true,
+        ApprovalMode::AcceptEdits => {
+            if matches!(operation, "command" | "delete") || tool_name == "delete_file" {
+                return false;
+            }
+            tool_auto_approved_in_mode(mode, tool_name)
+                || matches!(operation, "read" | "write" | "edit" | "create_directory" | "move")
+        }
+        ApprovalMode::Normal => {
+            operation == "read" || novidia_agent::approval::is_pure_read_tool(tool_name)
+        }
+    }
+}
+
+fn merge_approval_arguments(
+    task_args: Option<Value>,
+    request: &novidia_tools::ApprovalRequest,
+) -> Value {
+    let mut map = Map::new();
+    if let Some(Value::Object(obj)) = task_args {
+        for (k, v) in obj {
+            map.insert(k, v);
+        }
+    }
+    if let Some(Value::Object(obj)) = &request.arguments {
+        for (k, v) in obj {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    map.insert(
+        "operation".to_owned(),
+        Value::String(request.operation.clone()),
+    );
+    if let Some(path) = &request.path {
+        map.entry("path".to_owned())
+            .or_insert_with(|| Value::String(path.display().to_string()));
+    }
+    map.insert("destructive".to_owned(), Value::Bool(request.destructive));
+    Value::Object(map)
 }
 
 #[async_trait]
@@ -87,16 +155,22 @@ impl novidia_tools::ApprovalHandler for WorkspaceApprovalHandler {
         &self,
         request: novidia_tools::ApprovalRequest,
     ) -> Result<novidia_tools::ApprovalDecision, novidia_tools::ApprovalHandlerError> {
+        let mode = read_approval_mode(&self.mode);
+        if should_auto_approve_workspace_op(mode, &request.tool_name, &request.operation) {
+            return Ok(novidia_tools::ApprovalDecision::AllowOnce);
+        }
+
+        let (call_id, task_args) = CURRENT_TOOL_CALL
+            .try_with(|(id, args)| (Some(id.clone()), Some(args.clone())))
+            .unwrap_or((None, None));
+        let full_arguments = merge_approval_arguments(task_args, &request);
+
         let agent_request = novidia_agent::types::ApprovalRequest {
             id: uuid::Uuid::new_v4().to_string(),
             tool_name: request.tool_name.clone(),
-            call_id: None,
+            call_id,
             reason: Some(request.reason.clone()),
-            arguments: Some(serde_json::json!({
-                "operation": request.operation,
-                "path": request.path.map(|path| path.display().to_string()),
-                "destructive": request.destructive,
-            })),
+            arguments: Some(full_arguments),
         };
         match self.resolver.resolve(agent_request).await {
             Ok(novidia_agent::types::ApprovalDecision::Approved) => {
@@ -149,11 +223,32 @@ pub async fn build_session_tools_with_rtk(
     resolver: Arc<dyn novidia_agent::approval::ApprovalResolver>,
     rtk: Arc<novidia_tools::RtkTracker>,
 ) -> Result<novidia_agent::ToolRegistry, String> {
+    build_session_tools_with_mode(
+        workspace,
+        root,
+        resolver,
+        rtk,
+        shared_approval_mode(ApprovalMode::Normal),
+    )
+    .await
+}
+
+/// Build the tool registry of one session with a shared RTK tracker and dynamic [`ApprovalMode`].
+pub async fn build_session_tools_with_mode(
+    workspace: &novidia_tools::ToolRegistry,
+    root: &std::path::Path,
+    resolver: Arc<dyn novidia_agent::approval::ApprovalResolver>,
+    rtk: Arc<novidia_tools::RtkTracker>,
+    approval_mode: SharedApprovalMode,
+) -> Result<novidia_agent::ToolRegistry, String> {
     let context = novidia_tools::ToolContext::new(root)
         .await
         .map_err(|error| error.to_string())?
         .with_approval_policy(novidia_tools::ApprovalPolicy::OnRequest)
-        .with_approval_handler(Arc::new(WorkspaceApprovalHandler { resolver }))
+        .with_approval_handler(Arc::new(WorkspaceApprovalHandler::new(
+            resolver,
+            approval_mode,
+        )))
         .with_rtk(rtk);
     let registry = novidia_agent::ToolRegistry::new();
     register_workspace_tools(&registry, workspace, context).map_err(|error| error.to_string())?;

@@ -15,7 +15,15 @@ use novidia_boot::{
     BootBuilder, BootPlan, Cmdline, Invocation, MarketAction, PluginAction, PluginManager,
     PluginMarket,
 };
+use novidia_sdk::acp::protocol::{
+    AgentInfo, InitializeRequest, InitializeResponse, JsonRpcError, JsonRpcNotification,
+    JsonRpcRequest, JsonRpcResponse, METHOD_AUTHENTICATE, METHOD_INITIALIZE, METHOD_SESSION_CANCEL,
+    METHOD_SESSION_CLOSE, METHOD_SESSION_LIST, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT,
+    METHOD_SESSION_RESUME, METHOD_SESSION_UPDATE, NewSessionRequest, NewSessionResponse,
+    PROTOCOL_VERSION, PromptRequest, PromptResponse, SessionNotification, SessionUpdate,
+};
 use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -78,6 +86,21 @@ fn main() -> Result<()> {
                 &prompt,
             )
         }
+        Invocation::Acp {
+            profile,
+            model,
+            base_url,
+            patches,
+            json,
+            ..
+        } => acp(
+            &home,
+            profile.as_deref().unwrap_or("default"),
+            model.as_deref(),
+            base_url.as_deref(),
+            &patches,
+            json,
+        ),
         Invocation::Profiles { json } => profiles(&home, json),
         Invocation::Plugins {
             action,
@@ -128,6 +151,9 @@ fn help_text(topic: Option<&str>) -> String {
                 }
                 "ask" => {
                     "  novidia ask [<prompt>] [--profile <name>] [--patch <path>]... [--verbose] [--json]"
+                }
+                "acp" => {
+                    "  novidia acp [--profile <name>] [--patch <path>]... [--model <name>] [--base-url <url>] [--verbose] [--json]"
                 }
                 "profiles" => "  novidia profiles [--json]",
                 "plugins" => {
@@ -207,7 +233,81 @@ fn serve(
     })
 }
 
+const DEFAULT_ATTACH_HOST_URL: &str = "http://127.0.0.1:8788";
+
+/// Descobre um host local já em execução (`NOVIDIA_HOST_URL`, `$NOVIDIA_HOME/host.json` ou `http://127.0.0.1:8788`).
+async fn discover_running_host(home: &Path) -> Option<(String, String)> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(600))
+        .build()
+        .ok()?;
+
+    let endpoint_file = std::fs::read_to_string(home.join("host.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<novidia_runtime::EndpointFile>(&raw).ok());
+    let env_token = std::env::var("NOVIDIA_HOST_TOKEN")
+        .ok()
+        .filter(|t| !t.trim().is_empty());
+
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    if let Ok(url) = std::env::var("NOVIDIA_HOST_URL")
+        && !url.trim().is_empty()
+    {
+        let token = env_token
+            .clone()
+            .or_else(|| endpoint_file.as_ref().map(|e| e.token.clone()))
+            .unwrap_or_default();
+        candidates.push((url.trim_end_matches('/').to_owned(), token));
+    }
+    if let Some(ep) = &endpoint_file {
+        candidates.push((ep.url.trim_end_matches('/').to_owned(), ep.token.clone()));
+    }
+    let default_token = env_token
+        .or_else(|| {
+            endpoint_file
+                .as_ref()
+                .filter(|e| e.url.contains("8788"))
+                .map(|e| e.token.clone())
+        })
+        .unwrap_or_default();
+    candidates.push((DEFAULT_ATTACH_HOST_URL.to_owned(), default_token));
+
+    for (base, token) in candidates {
+        let Ok(resp) = client.get(format!("{base}/health")).send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        // Only attach if the server looks like a novidia-host (check /host/identity when token is present or probe /sessions).
+        let mut req = client.get(format!("{base}/host/identity"));
+        if !token.is_empty() {
+            req = req.header("x-novidia-host-token", &token);
+        }
+        if let Ok(id_resp) = req.send().await
+            && id_resp.status().is_success()
+        {
+            return Some((base, token));
+        }
+        // If `http://127.0.0.1:8788` is running without auth or with custom local host, accept /health if no auth required on /sessions.
+        let mut sess_req = client.get(format!("{base}/sessions"));
+        if !token.is_empty() {
+            sess_req = sess_req.header("x-novidia-host-token", &token);
+        }
+        if let Ok(sess_resp) = sess_req.send().await
+            && sess_resp.status().is_success()
+        {
+            return Some((base, token));
+        }
+    }
+    None
+}
+
 /// Modo headless: envia um prompt e imprime a resposta.
+///
+/// Anexa automaticamente a um host em execução (`$NOVIDIA_HOME/host.json` ou
+/// `http://127.0.0.1:8788`) quando disponível; caso contrário, sobe um harness
+/// embutido.
 fn ask(
     home: &Path,
     profile: &str,
@@ -222,6 +322,11 @@ fn ask(
         .build()
         .context("falha ao iniciar o runtime assíncrono")?;
     runtime.block_on(async move {
+        if let Some((base, token)) = discover_running_host(home).await {
+            tracing::info!(url = %base, "anexando ao host em execução");
+            return run_prompt(&base, &token, json, prompt).await;
+        }
+
         tracing::info!(home = %home.display(), profile, "modo headless");
         let workspace = std::env::current_dir().unwrap_or_else(|_| home.to_path_buf());
         let (preset_model, preset_base) = profile_settings(home, profile);
@@ -245,6 +350,317 @@ fn ask(
 
         run_prompt(&base, &token, json, prompt).await
     })
+}
+
+/// Modo ACP (Agent Client Protocol): servidor JSON-RPC 2.0 sobre stdio.
+fn acp(
+    home: &Path,
+    profile: &str,
+    model: Option<&str>,
+    base_url: Option<&str>,
+    _patches: &[PathBuf],
+    _json: bool,
+) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("falha ao iniciar o runtime assíncrono")?;
+    runtime.block_on(async move {
+        let mut _embedded_harness = None;
+        let (base, token) = if let Some(found) = discover_running_host(home).await {
+            found
+        } else {
+            let workspace = std::env::current_dir().unwrap_or_else(|_| home.to_path_buf());
+            let (preset_model, preset_base) = profile_settings(home, profile);
+            let mut builder = novidia_runtime::HarnessBuilder::new()
+                .home(home.to_path_buf())
+                .profile(profile.to_string())
+                .workspace(workspace);
+            if let Some(model) = model.or(preset_model.as_deref()) {
+                builder = builder.model(model.to_string());
+            }
+            if let Some(base) = base_url.or(preset_base.as_deref()) {
+                builder = builder.nvidia_base(base.to_string());
+            }
+            let mut harness = builder.build().await.context("falha ao montar o harness")?;
+            harness
+                .start()
+                .await
+                .context("falha ao subir o host local")?;
+            let base = harness.base_url().unwrap_or_default().to_string();
+            let token = harness.credential().unwrap_or_default().to_string();
+            _embedded_harness = Some(harness);
+            (base, token)
+        };
+
+        run_acp_stdio_loop(&base, &token).await
+    })
+}
+
+async fn run_acp_stdio_loop(base: &str, token: &str) -> Result<()> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .context("falha ao criar o cliente HTTP ACP")?;
+
+    let stdin = BufReader::new(tokio::io::stdin());
+    let mut lines = stdin.lines();
+    let stdout = std::sync::Arc::new(tokio::sync::Mutex::new(tokio::io::stdout()));
+
+    while let Some(line) = lines.next_line().await.context("falha ao ler stdin ACP")? {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(raw) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+
+        // Notification without `id` (e.g. `session/cancel`).
+        if raw.get("id").is_none() {
+            if let Ok(notif) = serde_json::from_value::<JsonRpcNotification>(raw)
+                && notif.method == METHOD_SESSION_CANCEL
+                && let Some(sid) = notif
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("sessionId"))
+                    .and_then(Value::as_str)
+            {
+                let mut req = client.post(format!("{base}/sessions/{sid}/cancel"));
+                if !token.is_empty() {
+                    req = req.header("x-novidia-host-token", token);
+                }
+                let _ = req.send().await;
+            }
+            continue;
+        }
+
+        let request: JsonRpcRequest = match serde_json::from_value(raw) {
+            Ok(req) => req,
+            Err(error) => {
+                let response = JsonRpcResponse {
+                    jsonrpc: "2.0".to_owned(),
+                    id: Value::Null,
+                    result: None,
+                    error: Some(JsonRpcError {
+                        code: -32600,
+                        message: format!("invalid request: {error}"),
+                        data: None,
+                    }),
+                };
+                write_acp_line(&stdout, &response).await?;
+                continue;
+            }
+        };
+
+        let id = request.id.clone();
+        let params = request.params.unwrap_or(Value::Null);
+        let outcome = handle_acp_request(&client, base, token, &request.method, params, &stdout).await;
+        let response = match outcome {
+            Ok(result) => JsonRpcResponse {
+                jsonrpc: "2.0".to_owned(),
+                id,
+                result: Some(result),
+                error: None,
+            },
+            Err(error) => JsonRpcResponse {
+                jsonrpc: "2.0".to_owned(),
+                id,
+                result: None,
+                error: Some(JsonRpcError {
+                    code: -32000,
+                    message: error.to_string(),
+                    data: None,
+                }),
+            },
+        };
+        write_acp_line(&stdout, &response).await?;
+    }
+    Ok(())
+}
+
+async fn handle_acp_request(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    method: &str,
+    params: Value,
+    stdout: &std::sync::Arc<tokio::sync::Mutex<tokio::io::Stdout>>,
+) -> Result<Value> {
+    match method {
+        METHOD_INITIALIZE => {
+            let _req: InitializeRequest = serde_json::from_value(params).unwrap_or_default();
+            let resp = InitializeResponse {
+                protocol_version: PROTOCOL_VERSION,
+                agent_info: Some(AgentInfo {
+                    name: "novidia".to_owned(),
+                    version: env!("CARGO_PKG_VERSION").to_owned(),
+                }),
+                agent_capabilities: Some(serde_json::json!({
+                    "loadSession": true,
+                    "promptCapabilities": { "embeddedContext": true },
+                })),
+                auth_methods: Some(serde_json::json!([])),
+            };
+            Ok(serde_json::to_value(resp)?)
+        }
+        METHOD_AUTHENTICATE => Ok(serde_json::json!({ "authenticated": true })),
+        METHOD_SESSION_NEW => {
+            let req: NewSessionRequest = serde_json::from_value(params)?;
+            let mut http = client.post(format!("{base}/sessions")).json(&serde_json::json!({
+                "workspace": req.cwd,
+            }));
+            if !token.is_empty() {
+                http = http.header("x-novidia-host-token", token);
+            }
+            let detail: Value = http.send().await?.error_for_status()?.json().await?;
+            let session_id = detail
+                .get("id")
+                .and_then(Value::as_str)
+                .context("host response missing session id")?
+                .to_owned();
+            let resp = NewSessionResponse {
+                session_id,
+                config_options: None,
+            };
+            Ok(serde_json::to_value(resp)?)
+        }
+        METHOD_SESSION_LIST => {
+            let mut http = client.get(format!("{base}/sessions"));
+            if !token.is_empty() {
+                http = http.header("x-novidia-host-token", token);
+            }
+            let body: Value = http.send().await?.error_for_status()?.json().await?;
+            Ok(body)
+        }
+        METHOD_SESSION_RESUME => {
+            let sid = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .context("missing sessionId")?;
+            let mut http = client.get(format!("{base}/sessions/{sid}"));
+            if !token.is_empty() {
+                http = http.header("x-novidia-host-token", token);
+            }
+            let body: Value = http.send().await?.error_for_status()?.json().await?;
+            Ok(body)
+        }
+        METHOD_SESSION_CLOSE => {
+            let sid = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .context("missing sessionId")?;
+            let mut http = client.post(format!("{base}/sessions/{sid}/cancel"));
+            if !token.is_empty() {
+                http = http.header("x-novidia-host-token", token);
+            }
+            let _ = http.send().await;
+            Ok(serde_json::json!({ "closed": true }))
+        }
+        METHOD_SESSION_PROMPT => {
+            let req: PromptRequest = serde_json::from_value(params)?;
+            let prompt_text = req
+                .prompt
+                .iter()
+                .filter_map(|block| match block {
+                    novidia_sdk::acp::protocol::ContentBlock::Text { text, .. } => {
+                        Some(text.as_str())
+                    }
+                    novidia_sdk::acp::protocol::ContentBlock::Resource {
+                        text: Some(text), ..
+                    } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+
+            let mut events_req = client.get(format!("{base}/sessions/{}/events", req.session_id));
+            if !token.is_empty() {
+                events_req = events_req.header("x-novidia-host-token", token);
+            }
+            let sse_response = events_req.send().await?.error_for_status()?;
+
+            let mut msg_req = client
+                .post(format!("{base}/sessions/{}/messages", req.session_id))
+                .json(&serde_json::json!({ "text": prompt_text }));
+            if !token.is_empty() {
+                msg_req = msg_req.header("x-novidia-host-token", token);
+            }
+            msg_req.send().await?.error_for_status()?;
+
+            let mut stream = sse_response.bytes_stream();
+            let mut buffer = String::new();
+            let mut stop_reason = "end_turn".to_owned();
+            let mut finished = false;
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk?;
+                buffer.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(position) = buffer.find('\n') {
+                    let line = buffer[..position].to_string();
+                    buffer = buffer[position + 1..].to_string();
+                    let Some(payload) = line.trim_end_matches('\r').strip_prefix("data:") else {
+                        continue;
+                    };
+                    let Ok(event) = serde_json::from_str::<Value>(payload.trim()) else {
+                        continue;
+                    };
+                    let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+                    let data = event.get("data").cloned().unwrap_or(Value::Null);
+                    match kind {
+                        "assistant.delta" => {
+                            if let Some(text) = data.get("text").and_then(Value::as_str) {
+                                let notif = JsonRpcNotification {
+                                    jsonrpc: "2.0".to_owned(),
+                                    method: METHOD_SESSION_UPDATE.to_owned(),
+                                    params: Some(serde_json::to_value(SessionNotification {
+                                        session_id: req.session_id.clone(),
+                                        update: SessionUpdate::agent_message_chunk(text),
+                                    })?),
+                                };
+                                write_acp_line(stdout, &notif).await?;
+                            }
+                        }
+                        "agent.finished" => {
+                            if let Some(reason) = data.get("reason").and_then(Value::as_str)
+                                && reason.eq_ignore_ascii_case("Cancelled")
+                            {
+                                stop_reason = "cancelled".to_owned();
+                            }
+                        }
+                        "agent.done" => {
+                            finished = true;
+                        }
+                        "agent.error" => {
+                            let msg = data
+                                .get("message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("agent error");
+                            anyhow::bail!("{msg}");
+                        }
+                        _ => {}
+                    }
+                }
+                if finished {
+                    break;
+                }
+            }
+            let resp = PromptResponse { stop_reason };
+            Ok(serde_json::to_value(resp)?)
+        }
+        other => anyhow::bail!("unsupported ACP method: {other}"),
+    }
+}
+
+async fn write_acp_line<T: serde::Serialize>(
+    stdout: &std::sync::Arc<tokio::sync::Mutex<tokio::io::Stdout>>,
+    payload: &T,
+) -> Result<()> {
+    let encoded = serde_json::to_string(payload)?;
+    let mut guard = stdout.lock().await;
+    guard.write_all(encoded.as_bytes()).await?;
+    guard.write_all(b"\n").await?;
+    guard.flush().await?;
+    Ok(())
 }
 
 /// Cria a sessão, envia o prompt e consome o stream de eventos.

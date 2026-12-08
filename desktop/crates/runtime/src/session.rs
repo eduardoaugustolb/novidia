@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -6,17 +7,19 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use crate::approvals::PendingApprovalRegistry;
+use crate::harness_features::DiffRecorder;
 use novidia_agent::CancellationToken;
 use novidia_agent::session::{SessionError, SessionSink};
 use novidia_agent::types::{ChatMessage, ContentBlock, Role, SessionEvent, ToolCallResult};
 use novidia_host::{
-    CreateSessionRequest, EventPublisher, EventStream, HostError, Message, SessionDetail,
+    CreateSessionRequest, EventPublisher, EventStream, HostError, Message,
+    MessageBlock as HostMessageBlock, SessionDetail, SessionDiffsResponse,
     SessionEvent as HostSessionEvent, SessionProvider, SessionState as HostSessionState,
-    SessionSummary,
+    SessionSummary, UpdateSessionRequest, format_tool_natural_summary,
 };
 use novidia_session::{
     CreateSessionOptions, Message as StoreMessage, MessageBlock, MessageRole, SessionEventKind,
-    SessionState as StoreSessionState, SessionStore,
+    SessionState as StoreSessionState, SessionStore, UpdateSessionOptions,
 };
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -60,6 +63,7 @@ pub struct StoreSessionProvider {
     next_ids: Arc<Mutex<HashMap<String, u64>>>,
     cancellations: CancellationRegistry,
     approvals: PendingApprovalRegistry,
+    diffs: DiffRecorder,
 }
 
 impl StoreSessionProvider {
@@ -72,11 +76,17 @@ impl StoreSessionProvider {
             next_ids: Arc::new(Mutex::new(HashMap::new())),
             cancellations,
             approvals: PendingApprovalRegistry::default(),
+            diffs: DiffRecorder::default(),
         }
     }
 
     pub fn with_approvals(mut self, approvals: PendingApprovalRegistry) -> Self {
         self.approvals = approvals;
+        self
+    }
+
+    pub fn with_diffs(mut self, diffs: DiffRecorder) -> Self {
+        self.diffs = diffs;
         self
     }
 
@@ -146,6 +156,8 @@ impl StoreSessionProvider {
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned()),
             state: Self::host_state(session.state),
+            pinned: session.pinned,
+            archived: session.archived,
             created_at: timestamp(session.created_at),
             updated_at: timestamp(session.updated_at),
             message_count: session.messages.len(),
@@ -186,8 +198,12 @@ impl SessionProvider for StoreSessionProvider {
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| "Nova sessão".to_owned()),
                 model: summary.model,
-                workspace: None,
+                workspace: summary
+                    .working_directory
+                    .map(|path| path.to_string_lossy().into_owned()),
                 state: Self::host_state(summary.state),
+                pinned: summary.pinned,
+                archived: summary.archived,
                 created_at: timestamp(summary.created_at),
                 updated_at: timestamp(summary.updated_at),
                 message_count: summary.message_count,
@@ -204,16 +220,48 @@ impl SessionProvider for StoreSessionProvider {
         let messages = session
             .messages
             .iter()
-            .map(|message| Message {
-                id: message.id.clone(),
-                role: message.role.as_str().to_owned(),
-                text: message
+            .map(|message| {
+                let blocks = message
                     .blocks
                     .iter()
-                    .filter_map(MessageBlock::text)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                created_at: timestamp(message.created_at),
+                    .map(|block| match block {
+                        MessageBlock::Text { text } => HostMessageBlock::Text { text: text.clone() },
+                        MessageBlock::Reasoning { text } => {
+                            HostMessageBlock::Reasoning { text: text.clone() }
+                        }
+                        MessageBlock::ToolCall {
+                            call_id,
+                            name,
+                            arguments,
+                        } => HostMessageBlock::ToolCall {
+                            call_id: call_id.clone(),
+                            name: name.clone(),
+                            arguments: arguments.clone(),
+                            summary: Some(format_tool_natural_summary(name, arguments)),
+                        },
+                        MessageBlock::ToolResult {
+                            call_id,
+                            content,
+                            is_error,
+                        } => HostMessageBlock::ToolResult {
+                            call_id: call_id.clone(),
+                            content: content.clone(),
+                            is_error: *is_error,
+                        },
+                    })
+                    .collect();
+                Message {
+                    id: message.id.clone(),
+                    role: message.role.as_str().to_owned(),
+                    text: message
+                        .blocks
+                        .iter()
+                        .filter_map(MessageBlock::text)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    created_at: timestamp(message.created_at),
+                    blocks,
+                }
             })
             .collect();
         Ok(SessionDetail {
@@ -232,6 +280,51 @@ impl SessionProvider for StoreSessionProvider {
         self.get(id).await.map(|detail| detail.summary)
     }
 
+    async fn update(
+        &self,
+        id: &str,
+        request: UpdateSessionRequest,
+    ) -> Result<SessionSummary, HostError> {
+        let options = UpdateSessionOptions {
+            title: request.title,
+            working_directory: request.workspace.map(|ws| {
+                if ws.trim().is_empty() {
+                    None
+                } else {
+                    Some(PathBuf::from(ws))
+                }
+            }),
+            pinned: request.pinned,
+            archived: request.archived,
+        };
+        let session = self
+            .store
+            .update_session(id, options)
+            .await
+            .map_err(Self::host_error)?;
+        Ok(Self::summary(&session))
+    }
+
+    async fn delete(&self, id: &str) -> Result<(), HostError> {
+        self.cancellations.cancel(id);
+        self.approvals.clear_session(id);
+        self.diffs.clear_session(id);
+        self.store
+            .delete_session(id)
+            .await
+            .map_err(Self::host_error)?;
+        self.logs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(id);
+        Ok(())
+    }
+
+    async fn diffs(&self, id: &str) -> Result<SessionDiffsResponse, HostError> {
+        self.store.open_session(id).await.map_err(Self::host_error)?;
+        Ok(self.diffs.for_session(id))
+    }
+
     async fn set_state(&self, id: &str, state: HostSessionState) -> Result<(), HostError> {
         self.store
             .set_state(id, Self::store_state(state))
@@ -246,6 +339,21 @@ impl SessionProvider for StoreSessionProvider {
             "tool" => MessageRole::Tool,
             _ => MessageRole::User,
         };
+        if role == MessageRole::User {
+            if let Ok(session) = self.store.open_session(id).await {
+                let needs_title = session
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .is_none_or(|t| t.is_empty() || t == "Nova sessão");
+                if needs_title {
+                    let derived = derive_session_title(&message.text);
+                    if !derived.is_empty() {
+                        let _ = self.store.rename_session(id, derived).await;
+                    }
+                }
+            }
+        }
         self.store
             .append_message(
                 id,
@@ -299,6 +407,20 @@ impl SessionProvider for StoreSessionProvider {
             }
         });
         Ok(Box::pin(futures::stream::iter(replay).chain(live)))
+    }
+
+    fn subscribe_all(&self) -> Option<EventStream> {
+        let receiver = self.sender.subscribe();
+        let live = futures::stream::unfold(receiver, |mut receiver| async move {
+            loop {
+                match receiver.recv().await {
+                    Ok(event) => return Some((event, receiver)),
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        });
+        Some(Box::pin(live))
     }
 }
 
@@ -506,14 +628,22 @@ impl SessionSink for StoreSessionSink {
             SessionEvent::TextDelta { text } => {
                 ("assistant.delta", serde_json::json!({ "text": text }))
             }
-            SessionEvent::ToolCall { call } => (
-                "tool.called",
-                serde_json::json!({
-                    "id": call.id,
-                    "name": call.name,
-                    "arguments": call.arguments,
-                }),
-            ),
+            SessionEvent::ToolCall { call } => {
+                let summary = format_tool_natural_summary(&call.name, &call.arguments);
+                (
+                    "tool.called",
+                    serde_json::json!({
+                        "id": call.id,
+                        "name": call.name,
+                        "arguments": call.arguments,
+                        "humanTitle": summary.human_title,
+                        "humanDescription": summary.human_description,
+                        "target": summary.target,
+                        "riskLevel": summary.risk_level,
+                        "diffStats": summary.diff_stats,
+                    }),
+                )
+            }
             SessionEvent::ToolResult { result } => (
                 "tool.result",
                 serde_json::json!({
@@ -522,14 +652,24 @@ impl SessionSink for StoreSessionSink {
                     "text": result.text(),
                 }),
             ),
-            SessionEvent::ApprovalRequested { request } => (
-                "approval.requested",
-                serde_json::json!({
-                    "id": request.id,
-                    "tool": request.tool_name,
-                    "callId": request.call_id,
-                }),
-            ),
+            SessionEvent::ApprovalRequested { request } => {
+                let args = request.arguments.clone().unwrap_or(Value::Null);
+                let summary = format_tool_natural_summary(&request.tool_name, &args);
+                (
+                    "approval.requested",
+                    serde_json::json!({
+                        "id": request.id,
+                        "tool": request.tool_name,
+                        "callId": request.call_id,
+                        "arguments": args,
+                        "humanTitle": summary.human_title,
+                        "humanDescription": summary.human_description,
+                        "target": summary.target,
+                        "riskLevel": summary.risk_level,
+                        "diffStats": summary.diff_stats,
+                    }),
+                )
+            }
             SessionEvent::ApprovalResolved {
                 request_id,
                 decision,
@@ -595,4 +735,31 @@ fn store_to_agent_message(message: &StoreMessage) -> ChatMessage {
 
 fn timestamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn derive_session_title(text: &str) -> String {
+    let first_line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let cleaned = first_line
+        .trim_start_matches(['#', '*', '-', '>', '`', ' '])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    const MAX_CHARS: usize = 42;
+    if cleaned.chars().count() <= MAX_CHARS {
+        return cleaned;
+    }
+    let mut prefix: String = cleaned.chars().take(MAX_CHARS).collect();
+    if let Some(last_space) = prefix.rfind(' ')
+        && last_space >= 12
+    {
+        prefix.truncate(last_space);
+    }
+    format!("{}…", prefix.trim_end())
 }

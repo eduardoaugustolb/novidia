@@ -14,9 +14,15 @@ use novidia_agent::types::ChatMessage;
 use novidia_context_tools::{ContextBlock, ContextRuntime};
 
 /// Sink que injeta o contexto do sistema antes do histórico da sessão.
+///
+/// Para preservar o prefix cache do modelo (disciplina DSH), o prefixo de sistema
+/// (`CODING_HARNESS_GUIDANCE` + instruções estáticas do projeto) permanece
+/// imutável entre turnos, enquanto o contexto dinâmico de tempo é anexado no
+/// sufixo da conversa como mensagem `<system-reminder>`.
 pub struct ContextSessionSink {
     inner: Arc<dyn SessionSink>,
     context: Arc<ContextRuntime>,
+    static_prefix: tokio::sync::OnceCell<Vec<ChatMessage>>,
 }
 
 /// Diretriz concisa de engenharia (ACI / SWE-agent) para orientar modelos de
@@ -31,26 +37,36 @@ Coding workflow & tool discipline:
 
 impl ContextSessionSink {
     pub fn new(inner: Arc<dyn SessionSink>, context: Arc<ContextRuntime>) -> Self {
-        Self { inner, context }
+        Self {
+            inner,
+            context,
+            static_prefix: tokio::sync::OnceCell::new(),
+        }
     }
 
-    /// Mensagens de sistema do contexto (diretriz de engenharia + hora + instruções do projeto).
+    /// Prefixo imutável do sistema (diretriz de engenharia + instruções do projeto),
+    /// carregado uma vez por sessão para manter o prefix-cache estável.
     async fn system_messages(&self) -> Vec<ChatMessage> {
-        let blocks = match self.context.build_system_context().await {
-            Ok(blocks) => blocks,
-            Err(error) => {
-                tracing::warn!(%error, "não foi possível montar o contexto do sistema");
-                Vec::new()
-            }
-        };
-        let mut messages = vec![ChatMessage::system(CODING_HARNESS_GUIDANCE)];
-        messages.extend(
-            blocks
-                .into_iter()
-                .filter(|block| !block.content.trim().is_empty())
-                .map(|block| ChatMessage::system(block.content)),
-        );
-        messages
+        self.static_prefix
+            .get_or_init(|| async {
+                let blocks = match self.context.agent_instructions().await {
+                    Ok(blocks) => blocks,
+                    Err(error) => {
+                        tracing::warn!(%error, "não foi possível carregar instruções do projeto");
+                        Vec::new()
+                    }
+                };
+                let mut messages = vec![ChatMessage::system(CODING_HARNESS_GUIDANCE)];
+                messages.extend(
+                    blocks
+                        .into_iter()
+                        .filter(|block| !block.content.trim().is_empty())
+                        .map(|block| ChatMessage::system(block.content)),
+                );
+                messages
+            })
+            .await
+            .clone()
     }
 }
 
@@ -60,6 +76,10 @@ impl SessionSink for ContextSessionSink {
         let mut history = self.inner.history().await?;
         let mut messages = self.system_messages().await;
         messages.append(&mut history);
+        let time_block = self.context.time_context(Local::now()).await;
+        if !time_block.content.trim().is_empty() {
+            messages.push(time_block.into_chat_message());
+        }
         Ok(messages)
     }
 

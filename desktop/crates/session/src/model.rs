@@ -213,6 +213,10 @@ pub struct Session {
     pub working_directory: Option<PathBuf>,
     pub model: Option<String>,
     pub state: SessionState,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub archived: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub messages: Vec<Message>,
@@ -227,4 +231,13 @@ pub struct CreateSessionOptions {
     pub model: Option<String>,
     pub state: Option<SessionState>,
     pub id: Option<String>,
+}
+
+/// Options accepted when updating session metadata.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateSessionOptions {
+    pub title: Option<String>,
+    pub working_directory: Option<Option<PathBuf>>,
+    pub pinned: Option<bool>,
+    pub archived: Option<bool>,
 }

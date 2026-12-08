@@ -38,10 +38,12 @@ impl LlmChatProvider {
             .model
             .clone()
             .ok_or_else(|| ProviderError::Request("agent request has no model".to_owned()))?;
+        let mut tools: Vec<ToolDefinition> = request.tools.iter().map(map_tool_schema).collect();
+        tools.sort_by(|left, right| left.name.cmp(&right.name));
         Ok(ChatRequest {
             model,
             messages: request.messages.iter().map(map_message).collect(),
-            tools: request.tools.iter().map(map_tool_schema).collect(),
+            tools,
             temperature: None,
             reasoning_effort: None,
             max_tokens: None,

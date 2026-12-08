@@ -39,6 +39,7 @@ pub struct ApprovalRequest {
     pub path: Option<PathBuf>,
     pub reason: String,
     pub destructive: bool,
+    pub arguments: Option<serde_json::Value>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -220,12 +221,27 @@ impl ToolContext {
         reason: &str,
         destructive: bool,
     ) -> Result<()> {
+        self.approve_with_args(tool_name, operation, path, reason, destructive, None)
+            .await
+    }
+
+    /// Resolve and approve one protected operation with full structured tool arguments.
+    pub async fn approve_with_args(
+        &self,
+        tool_name: &str,
+        operation: &str,
+        path: Option<&Path>,
+        reason: &str,
+        destructive: bool,
+        arguments: Option<serde_json::Value>,
+    ) -> Result<()> {
         let request = ApprovalRequest {
             tool_name: tool_name.to_owned(),
             operation: operation.to_owned(),
             path: path.map(Path::to_path_buf),
             reason: reason.to_owned(),
             destructive,
+            arguments,
         };
         let decision = match self.approval_policy {
             ApprovalPolicy::Always => ApprovalDecision::AllowOnce,

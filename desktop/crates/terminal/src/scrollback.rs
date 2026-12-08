@@ -61,6 +61,15 @@ impl BoundedScrollback {
         self.lines.iter().cloned().collect()
     }
 
+    /// Last `max_lines` retained lines in chronological order, without cloning older lines.
+    pub fn tail_lines(&self, max_lines: usize) -> Vec<String> {
+        if max_lines == 0 || self.lines.is_empty() {
+            return Vec::new();
+        }
+        let skip = self.lines.len().saturating_sub(max_lines);
+        self.lines.iter().skip(skip).cloned().collect()
+    }
+
     /// Retained lines joined with `\n`.
     pub fn text(&self) -> String {
         self.lines.iter().cloned().collect::<Vec<_>>().join("\n")

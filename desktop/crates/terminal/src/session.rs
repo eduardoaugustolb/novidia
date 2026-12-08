@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
 
 use crate::backend::{ExitStatus, TerminalBackend, TerminalProcess, TerminalSignal};
-use crate::config::{BackendPreference, SpawnSpec, TerminalConfig};
+use crate::config::{BackendPreference, SpawnSpec, TerminalConfig, TerminalOwner};
 use crate::error::{Result, TerminalError};
 use crate::parser::TerminalParser;
 use crate::pipe::PipeBackend;
@@ -45,6 +45,7 @@ pub struct TerminalSession {
     parser: Arc<Mutex<TerminalParser>>,
     exit: watch::Receiver<Option<ExitStatus>>,
     terminate_grace: Duration,
+    owner: TerminalOwner,
 }
 
 impl std::fmt::Debug for TerminalSession {
@@ -128,7 +129,13 @@ impl TerminalSession {
             parser,
             exit,
             terminate_grace,
+            owner: config.owner,
         })
+    }
+
+    /// Owner of this terminal session (`user` or `agent`).
+    pub fn owner(&self) -> TerminalOwner {
+        self.owner
     }
 
     /// Identifier of the backend that runs this session.
@@ -290,6 +297,69 @@ impl TerminalSession {
             Err(poisoned) => poisoned.into_inner(),
         };
         guard.clear_scrollback();
+    }
+
+    /// Monotonically incremented parser revision counter.
+    pub fn revision(&self) -> u64 {
+        let guard = match self.parser.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.revision()
+    }
+
+    /// Visible cursor position `(row, col)`, zero based.
+    pub fn cursor_position(&self) -> (usize, usize) {
+        let guard = match self.parser.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.cursor_position()
+    }
+
+    /// Whether the cursor is visible (`?25h`/`?25l`).
+    pub fn cursor_visible(&self) -> bool {
+        let guard = match self.parser.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.cursor_visible()
+    }
+
+    /// Whether bracketed paste mode (`?2004h`/`?2004l`) is active.
+    pub fn bracketed_paste(&self) -> bool {
+        let guard = match self.parser.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.bracketed_paste()
+    }
+
+    /// Whether the session is currently in the alternate screen buffer (`?1049h`).
+    pub fn is_alt_screen(&self) -> bool {
+        let guard = match self.parser.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.is_alt_screen()
+    }
+
+    /// Terminal title reported via OSC 0 / OSC 2.
+    pub fn title(&self) -> String {
+        let guard = match self.parser.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.title().to_owned()
+    }
+
+    /// Bounded visible window of at most `max_scrollback` scrollback lines plus current screen rows.
+    pub fn visible_window(&self, max_scrollback: usize) -> Vec<String> {
+        let guard = match self.parser.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.visible_window(max_scrollback)
     }
 }
 

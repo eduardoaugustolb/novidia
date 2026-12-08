@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::error::{Result, SessionError};
 use crate::model::{
     CreateSessionOptions, Message, MessageBlock, MessageRole, Session, SessionEvent,
-    SessionEventKind, SessionState, TokenUsage,
+    SessionEventKind, SessionState, TokenUsage, UpdateSessionOptions,
 };
 use crate::projection::SessionSummary;
 
@@ -16,10 +16,10 @@ use crate::projection::SessionSummary;
 pub const APPLICATION_ID: i64 = 0x4E56_5345;
 
 /// Schema version understood by this build.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Ordered list of schema migrations. Index `i` migrates to version `i + 1`.
-pub const SCHEMA_MIGRATIONS: &[&str] = &[MIGRATION_V1, MIGRATION_V2];
+pub const SCHEMA_MIGRATIONS: &[&str] = &[MIGRATION_V1, MIGRATION_V2, MIGRATION_V3];
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE sessions (
@@ -68,6 +68,11 @@ CREATE INDEX idx_sessions_updated_at ON sessions(updated_at DESC);
 const MIGRATION_V2: &str = r#"
 ALTER TABLE sessions ADD COLUMN model TEXT;
 CREATE INDEX idx_sessions_created_at ON sessions(created_at DESC);
+"#;
+
+const MIGRATION_V3: &str = r#"
+ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
 "#;
 
 /// One search hit over message content.
@@ -189,6 +194,8 @@ impl SessionStore {
             working_directory: options.working_directory,
             model: options.model,
             state,
+            pinned: false,
+            archived: false,
             created_at: now,
             updated_at: now,
             messages: Vec::new(),
@@ -200,22 +207,27 @@ impl SessionStore {
     pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT s.id, s.title, s.model, s.state, s.created_at, s.updated_at,
+                "SELECT s.id, s.title, s.working_directory, s.model, s.state, s.pinned, s.archived, s.created_at, s.updated_at,
                         (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
                         (SELECT COUNT(*) FROM session_events e WHERE e.session_id = s.id) AS event_count,
                         (SELECT COALESCE(SUM(m.input_tokens), 0) FROM messages m WHERE m.session_id = s.id) AS input_tokens,
                         (SELECT COALESCE(SUM(m.output_tokens), 0) FROM messages m WHERE m.session_id = s.id) AS output_tokens,
                         COALESCE((SELECT MAX(e.created_at) FROM session_events e WHERE e.session_id = s.id), s.updated_at) AS last_activity_at
                  FROM sessions s
-                 ORDER BY s.updated_at DESC, s.id ASC",
+                 ORDER BY s.pinned DESC, s.updated_at DESC, s.id ASC",
             )?;
             let rows = statement.query_map([], |row| {
                 let state: String = row.get("state")?;
+                let pinned: i64 = row.get("pinned")?;
+                let archived: i64 = row.get("archived")?;
                 Ok((
                     row.get::<_, String>("id")?,
                     row.get::<_, Option<String>>("title")?,
+                    row.get::<_, Option<String>>("working_directory")?,
                     row.get::<_, Option<String>>("model")?,
                     state,
+                    pinned != 0,
+                    archived != 0,
                     row.get::<_, i64>("message_count")?,
                     row.get::<_, i64>("event_count")?,
                     row.get::<_, i64>("input_tokens")?,
@@ -231,8 +243,11 @@ impl SessionStore {
                 let (
                     id,
                     title,
+                    working_directory,
                     model,
                     state,
+                    pinned,
+                    archived,
                     message_count,
                     event_count,
                     input_tokens,
@@ -245,9 +260,12 @@ impl SessionStore {
                 summaries.push(SessionSummary {
                     id,
                     title,
+                    working_directory: working_directory.map(PathBuf::from),
                     model,
                     status: state,
                     state,
+                    pinned,
+                    archived,
                     message_count: message_count as usize,
                     event_count: event_count as usize,
                     token_usage: TokenUsage {
@@ -288,6 +306,42 @@ impl SessionStore {
                 params![id, title, to_millis(Utc::now())],
             )?;
             Ok(())
+        })
+        .await
+    }
+
+    /// Updates mutable metadata fields (`title`, `working_directory`, `pinned`, `archived`) of a session.
+    pub async fn update_session(&self, id: &str, options: UpdateSessionOptions) -> Result<Session> {
+        let id = id.to_owned();
+        self.with_connection(move |connection| {
+            ensure_session_exists(connection, &id)?;
+            let now = to_millis(Utc::now());
+            if let Some(title) = options.title {
+                connection.execute(
+                    "UPDATE sessions SET title = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![id, title, now],
+                )?;
+            }
+            if let Some(working_directory) = options.working_directory {
+                let dir = working_directory.map(|p| p.to_string_lossy().into_owned());
+                connection.execute(
+                    "UPDATE sessions SET working_directory = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![id, dir, now],
+                )?;
+            }
+            if let Some(pinned) = options.pinned {
+                connection.execute(
+                    "UPDATE sessions SET pinned = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![id, i64::from(pinned), now],
+                )?;
+            }
+            if let Some(archived) = options.archived {
+                connection.execute(
+                    "UPDATE sessions SET archived = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![id, i64::from(archived), now],
+                )?;
+            }
+            load_session(connection, &id)
         })
         .await
     }
@@ -587,16 +641,20 @@ fn block_kind(block: &MessageBlock) -> &'static str {
 fn load_session(connection: &Connection, id: &str) -> Result<Session> {
     let session = connection
         .query_row(
-            "SELECT id, title, working_directory, model, state, created_at, updated_at
+            "SELECT id, title, working_directory, model, state, pinned, archived, created_at, updated_at
              FROM sessions WHERE id = ?1",
             params![id],
             |row| {
+                let pinned: i64 = row.get("pinned")?;
+                let archived: i64 = row.get("archived")?;
                 Ok((
                     row.get::<_, String>("id")?,
                     row.get::<_, Option<String>>("title")?,
                     row.get::<_, Option<String>>("working_directory")?,
                     row.get::<_, Option<String>>("model")?,
                     row.get::<_, String>("state")?,
+                    pinned != 0,
+                    archived != 0,
                     row.get::<_, i64>("created_at")?,
                     row.get::<_, i64>("updated_at")?,
                 ))
@@ -605,13 +663,25 @@ fn load_session(connection: &Connection, id: &str) -> Result<Session> {
         .optional()?
         .ok_or_else(|| SessionError::SessionNotFound(id.to_owned()))?;
 
-    let (session_id, title, working_directory, model, state, created_at, updated_at) = session;
+    let (
+        session_id,
+        title,
+        working_directory,
+        model,
+        state,
+        pinned,
+        archived,
+        created_at,
+        updated_at,
+    ) = session;
     let session = Session {
         id: session_id,
         title,
         working_directory: working_directory.map(PathBuf::from),
         model,
         state: SessionState::from_str_lossy(&state).unwrap_or(SessionState::Idle),
+        pinned,
+        archived,
         created_at: from_millis(created_at)?,
         updated_at: from_millis(updated_at)?,
         messages: Vec::new(),

@@ -37,6 +37,7 @@ async fn a_aprova_pendente_expoe_a_tool_os_argumentos_e_o_horario() {
                 approval_id: Some("approval-1".to_owned()),
                 session_id: None,
                 approved: true,
+                decision: None,
             },
         )
         .await

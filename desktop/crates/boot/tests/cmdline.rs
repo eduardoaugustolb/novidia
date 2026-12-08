@@ -177,3 +177,29 @@ fn reports_clear_errors() {
         "{missing_command}"
     );
 }
+
+#[test]
+fn parses_the_acp_subcommand() {
+    let cmdline = Cmdline::parse(&args(&[
+        "acp",
+        "--profile",
+        "work",
+        "--model",
+        "deepseek-v3",
+        "--json",
+    ]))
+    .unwrap();
+    match cmdline.invocation {
+        Invocation::Acp {
+            profile,
+            model,
+            json,
+            ..
+        } => {
+            assert_eq!(profile.as_deref(), Some("work"));
+            assert_eq!(model.as_deref(), Some("deepseek-v3"));
+            assert!(json);
+        }
+        other => panic!("unexpected invocation: {other:?}"),
+    }
+}

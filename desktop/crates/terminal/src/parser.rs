@@ -19,6 +19,8 @@ enum ParseState {
     Ground,
     /// Escape sequence introducer.
     Escape,
+    /// Intermediate bytes after ESC (e.g. `ESC ( B` charset designation).
+    EscapeIntermediate,
     /// Control sequence introducer (`CSI`).
     Csi,
     /// Operating system command.
@@ -44,6 +46,14 @@ pub struct TerminalParser {
     pending: Vec<u8>,
     state: ParseState,
     params: String,
+    osc_buffer: String,
+    title: String,
+    revision: u64,
+    in_alt_screen: bool,
+    alt_saved_screen: Option<Vec<Vec<char>>>,
+    alt_saved_cursor: (usize, usize),
+    cursor_visible: bool,
+    bracketed_paste: bool,
 }
 
 impl TerminalParser {
@@ -62,6 +72,14 @@ impl TerminalParser {
             pending: Vec::new(),
             state: ParseState::Ground,
             params: String::new(),
+            osc_buffer: String::new(),
+            title: String::new(),
+            revision: 0,
+            in_alt_screen: false,
+            alt_saved_screen: None,
+            alt_saved_cursor: (0, 0),
+            cursor_visible: true,
+            bracketed_paste: false,
         }
     }
 
@@ -124,6 +142,32 @@ impl TerminalParser {
         self.cols = cols;
         self.cursor_row = self.cursor_row.min(rows - 1);
         self.cursor_col = self.cursor_col.min(cols - 1);
+        self.bump_revision();
+    }
+
+    /// Monotonically incremented revision counter bumped on any grid, cursor, title, or mode change.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether the cursor is currently visible (`?25h`/`?25l`).
+    pub fn cursor_visible(&self) -> bool {
+        self.cursor_visible
+    }
+
+    /// Whether bracketed paste mode (`?2004h`/`?2004l`) is active.
+    pub fn bracketed_paste(&self) -> bool {
+        self.bracketed_paste
+    }
+
+    /// Whether the parser is currently displaying the alternate screen buffer (`?1049h`).
+    pub fn is_alt_screen(&self) -> bool {
+        self.in_alt_screen
+    }
+
+    /// Terminal window title reported via OSC 0 or OSC 2.
+    pub fn title(&self) -> &str {
+        &self.title
     }
 
     /// Current terminal height in rows.
@@ -136,14 +180,29 @@ impl TerminalParser {
         self.cols as u16
     }
 
-    /// Cursor position as `(row, column)`, zero based.
+    /// Visible cursor position as `(row, column)`, zero based.
     pub fn cursor_position(&self) -> (usize, usize) {
-        (self.cursor_row, self.cursor_col)
+        (
+            self.cursor_row.min(self.rows.saturating_sub(1)),
+            self.cursor_col.min(self.cols.saturating_sub(1)),
+        )
     }
 
     /// Visible screen lines, one entry per row, without trailing spaces.
     pub fn screen_lines(&self) -> Vec<String> {
         self.screen.iter().map(|line| render_line(line)).collect()
+    }
+
+    /// Visible window containing at most `max_scrollback` recent scrollback lines followed by
+    /// the current screen rows, avoiding cloning the full scrollback history.
+    pub fn visible_window(&self, max_scrollback: usize) -> Vec<String> {
+        let mut lines = if self.in_alt_screen {
+            Vec::new()
+        } else {
+            self.scrollback.tail_lines(max_scrollback)
+        };
+        lines.extend(self.screen_lines());
+        lines
     }
 
     /// Visible screen as text, rows joined with `\n`.
@@ -163,25 +222,41 @@ impl TerminalParser {
 
     /// Removes every retained scrollback line.
     pub fn clear_scrollback(&mut self) {
-        self.scrollback.clear();
+        if !self.scrollback.is_empty() {
+            self.scrollback.clear();
+            self.bump_revision();
+        }
+    }
+
+    fn bump_revision(&mut self) {
+        self.revision = self.revision.saturating_add(1);
     }
 
     fn handle_character(&mut self, character: char, text: &mut String) {
         match self.state {
             ParseState::Ground => self.handle_ground(character, text),
             ParseState::Escape => self.handle_escape(character),
+            ParseState::EscapeIntermediate => self.handle_escape_intermediate(character),
             ParseState::Csi => self.handle_csi(character),
             ParseState::Osc => match character {
-                '\u{7}' => self.state = ParseState::Ground,
+                '\u{7}' => {
+                    self.finish_osc();
+                    self.state = ParseState::Ground;
+                }
                 '\u{1b}' => self.state = ParseState::OscEscape,
-                _ => {}
+                ch => {
+                    if self.osc_buffer.len() < 4096 {
+                        self.osc_buffer.push(ch);
+                    }
+                }
             },
             ParseState::OscEscape => {
-                self.state = if character == '\\' {
-                    ParseState::Ground
+                if character == '\\' {
+                    self.finish_osc();
+                    self.state = ParseState::Ground;
                 } else {
-                    ParseState::Osc
-                };
+                    self.state = ParseState::Osc;
+                }
             }
             ParseState::StringSeq => match character {
                 '\u{7}' => self.state = ParseState::Ground,
@@ -198,6 +273,16 @@ impl TerminalParser {
         }
     }
 
+    fn finish_osc(&mut self) {
+        let osc = std::mem::take(&mut self.osc_buffer);
+        if let Some(title) = osc.strip_prefix("0;").or_else(|| osc.strip_prefix("2;"))
+            && self.title != title
+        {
+            self.title = title.to_owned();
+            self.bump_revision();
+        }
+    }
+
     fn handle_ground(&mut self, character: char, text: &mut String) {
         match character {
             '\u{1b}' => {
@@ -208,18 +293,27 @@ impl TerminalParser {
                 self.line_feed();
                 self.cursor_col = 0;
                 text.push('\n');
+                self.bump_revision();
             }
-            '\r' => self.cursor_col = 0,
-            '\u{8}' => self.cursor_col = self.cursor_col.saturating_sub(1),
+            '\r' => {
+                self.cursor_col = 0;
+                self.bump_revision();
+            }
+            '\u{8}' => {
+                self.cursor_col = self.cursor_col.saturating_sub(1);
+                self.bump_revision();
+            }
             '\t' => {
                 let next = (self.cursor_col / TAB_WIDTH + 1) * TAB_WIDTH;
                 self.cursor_col = next.min(self.cols - 1);
+                self.bump_revision();
             }
-            '\u{7}' => {}
+            '\u{7}' | '\u{7f}' => {}
             control if (control as u32) < 0x20 => {}
             printable => {
                 self.put_char(printable);
                 text.push(printable);
+                self.bump_revision();
             }
         }
     }
@@ -231,17 +325,49 @@ impl TerminalParser {
                 self.state = ParseState::Csi;
                 self.params.clear();
             }
-            ']' => self.state = ParseState::Osc,
+            ']' => {
+                self.state = ParseState::Osc;
+                self.osc_buffer.clear();
+            }
             'P' | 'X' | '^' | '_' => self.state = ParseState::StringSeq,
-            '7' => self.saved_cursor = (self.cursor_row, self.cursor_col),
+            '(' | ')' | '*' | '+' | '-' | '.' | '/' | '#' | ' ' => {
+                self.state = ParseState::EscapeIntermediate;
+            }
+            '7' => {
+                self.saved_cursor = (self.cursor_row, self.cursor_col);
+                self.bump_revision();
+            }
             '8' => {
                 self.cursor_row = self.saved_cursor.0.min(self.rows - 1);
                 self.cursor_col = self.saved_cursor.1.min(self.cols - 1);
+                self.bump_revision();
             }
-            'D' => self.line_feed(),
-            'M' => self.reverse_index(),
-            'c' => self.reset(),
+            'D' => {
+                self.line_feed();
+                self.bump_revision();
+            }
+            'M' => {
+                self.reverse_index();
+                self.bump_revision();
+            }
+            'c' => {
+                self.reset();
+                self.bump_revision();
+            }
             _ => {}
+        }
+    }
+
+    fn handle_escape_intermediate(&mut self, character: char) {
+        match character {
+            '\u{1b}' => {
+                self.state = ParseState::Escape;
+                self.params.clear();
+            }
+            ch if (0x20..=0x2F).contains(&(ch as u32)) => {}
+            _ => {
+                self.state = ParseState::Ground;
+            }
         }
     }
 
@@ -264,44 +390,175 @@ impl TerminalParser {
             self.params.as_str()
         };
         let numbers = parse_numbers(body);
+        if private {
+            match final_byte {
+                'h' => {
+                    for mode in numbers {
+                        match mode {
+                            1049 => self.enter_alt_screen(),
+                            2004 => {
+                                self.bracketed_paste = true;
+                                self.bump_revision();
+                            }
+                            25 => {
+                                self.cursor_visible = true;
+                                self.bump_revision();
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
+                'l' => {
+                    for mode in numbers {
+                        match mode {
+                            1049 => self.leave_alt_screen(),
+                            2004 => {
+                                self.bracketed_paste = false;
+                                self.bump_revision();
+                            }
+                            25 => {
+                                self.cursor_visible = false;
+                                self.bump_revision();
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
+                _ => return,
+            }
+        }
         let first = numbers.first().copied().unwrap_or(1).max(1) as usize;
 
         match final_byte {
-            'A' => self.cursor_row = self.cursor_row.saturating_sub(first),
-            'B' => self.cursor_row = (self.cursor_row + first).min(self.rows - 1),
-            'C' => self.cursor_col = (self.cursor_col + first).min(self.cols - 1),
-            'D' => self.cursor_col = self.cursor_col.saturating_sub(first),
+            'A' => {
+                self.cursor_row = self.cursor_row.saturating_sub(first);
+                self.bump_revision();
+            }
+            'B' => {
+                self.cursor_row = (self.cursor_row + first).min(self.rows - 1);
+                self.bump_revision();
+            }
+            'C' => {
+                self.cursor_col = (self.cursor_col + first).min(self.cols - 1);
+                self.bump_revision();
+            }
+            'D' => {
+                self.cursor_col = self.cursor_col.saturating_sub(first);
+                self.bump_revision();
+            }
             'E' => {
                 self.cursor_row = (self.cursor_row + first).min(self.rows - 1);
                 self.cursor_col = 0;
+                self.bump_revision();
             }
             'F' => {
                 self.cursor_row = self.cursor_row.saturating_sub(first);
                 self.cursor_col = 0;
+                self.bump_revision();
             }
-            'G' | '`' => self.cursor_col = (first - 1).min(self.cols - 1),
-            'd' => self.cursor_row = (first - 1).min(self.rows - 1),
+            'G' | '`' => {
+                self.cursor_col = (first - 1).min(self.cols - 1);
+                self.bump_revision();
+            }
+            'd' => {
+                self.cursor_row = (first - 1).min(self.rows - 1);
+                self.bump_revision();
+            }
             'H' | 'f' => {
                 let row = numbers.first().copied().unwrap_or(1).max(1) as usize;
                 let col = numbers.get(1).copied().unwrap_or(1).max(1) as usize;
                 self.cursor_row = (row - 1).min(self.rows - 1);
                 self.cursor_col = (col - 1).min(self.cols - 1);
+                self.bump_revision();
             }
-            'J' => self.erase_display(numbers.first().copied().unwrap_or(0)),
-            'K' => self.erase_line(numbers.first().copied().unwrap_or(0)),
-            'L' => self.insert_lines(first),
-            'M' => self.delete_lines(first),
-            'P' => self.delete_chars(first),
-            '@' => self.insert_chars(first),
-            'X' => self.erase_chars(first),
-            'S' => self.scroll_up(first),
-            'T' => self.scroll_down(first),
-            's' => self.saved_cursor = (self.cursor_row, self.cursor_col),
+            'J' => {
+                self.erase_display(numbers.first().copied().unwrap_or(0));
+                self.bump_revision();
+            }
+            'K' => {
+                self.erase_line(numbers.first().copied().unwrap_or(0));
+                self.bump_revision();
+            }
+            'L' => {
+                self.insert_lines(first);
+                self.bump_revision();
+            }
+            'M' => {
+                self.delete_lines(first);
+                self.bump_revision();
+            }
+            'P' => {
+                self.delete_chars(first);
+                self.bump_revision();
+            }
+            '@' => {
+                self.insert_chars(first);
+                self.bump_revision();
+            }
+            'X' => {
+                self.erase_chars(first);
+                self.bump_revision();
+            }
+            'S' => {
+                self.scroll_up(first);
+                self.bump_revision();
+            }
+            'T' => {
+                self.scroll_down(first);
+                self.bump_revision();
+            }
+            's' => {
+                self.saved_cursor = (self.cursor_row, self.cursor_col);
+                self.bump_revision();
+            }
             'u' => {
                 self.cursor_row = self.saved_cursor.0.min(self.rows - 1);
                 self.cursor_col = self.saved_cursor.1.min(self.cols - 1);
+                self.bump_revision();
             }
             _ => {}
+        }
+    }
+
+    fn enter_alt_screen(&mut self) {
+        if !self.in_alt_screen {
+            self.alt_saved_screen = Some(std::mem::replace(
+                &mut self.screen,
+                vec![vec![' '; self.cols]; self.rows],
+            ));
+            self.alt_saved_cursor = (self.cursor_row, self.cursor_col);
+            self.in_alt_screen = true;
+        } else {
+            for row in &mut self.screen {
+                row.fill(' ');
+            }
+        }
+        self.cursor_row = 0;
+        self.cursor_col = 0;
+        self.bump_revision();
+    }
+
+    fn leave_alt_screen(&mut self) {
+        if self.in_alt_screen {
+            if let Some(mut saved) = self.alt_saved_screen.take() {
+                if saved.len() > self.rows {
+                    saved.truncate(self.rows);
+                } else {
+                    while saved.len() < self.rows {
+                        saved.push(vec![' '; self.cols]);
+                    }
+                }
+                for line in &mut saved {
+                    line.resize(self.cols, ' ');
+                }
+                self.screen = saved;
+            }
+            self.cursor_row = self.alt_saved_cursor.0.min(self.rows - 1);
+            self.cursor_col = self.alt_saved_cursor.1.min(self.cols - 1);
+            self.in_alt_screen = false;
+            self.bump_revision();
         }
     }
 
@@ -338,7 +595,9 @@ impl TerminalParser {
                 break;
             }
             let line = self.screen.remove(0);
-            self.scrollback.push(render_line(&line));
+            if !self.in_alt_screen {
+                self.scrollback.push(render_line(&line));
+            }
             self.screen.push(vec![' '; self.cols]);
         }
     }
@@ -381,7 +640,8 @@ impl TerminalParser {
             if self.cols == 0 {
                 break;
             }
-            self.screen[row].insert(self.cursor_col, ' ');
+            let col = self.cursor_col.min(self.cols - 1);
+            self.screen[row].insert(col, ' ');
             self.screen[row].truncate(self.cols);
         }
     }
