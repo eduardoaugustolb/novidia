@@ -1,0 +1,20 @@
+[package]
+name = "novidia-sessionquery"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Consulta de sessões do workspace e tools de leitura do harness NOVIDIA."
+
+[dependencies]
+async-trait = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+novidia-agent = { path = "../agent" }
+novidia-session = { path = "../session" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

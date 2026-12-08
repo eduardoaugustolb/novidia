@@ -1,0 +1,20 @@
+[package]
+name = "novidia-workflow-tools"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Tool `workflow` do NOVIDIA Harness: executa scripts de orquestração por fases e devolve resultados estruturados."
+
+[dependencies]
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }
+novidia-agent = { path = "../agent" }
+novidia-team = { path = "../team" }
+
+[dev-dependencies]
+tokio = { workspace = true }

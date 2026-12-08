@@ -1,0 +1,498 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-04T01:04:02.440Z",
+  "title": "Design System: NOVIDIA",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Cinza claro de ação",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "accent-ink": {
+        "role": "neutral",
+        "displayName": "Texto escuro da ação",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Carvão de fundo",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "Carvão da barra lateral",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Carvão do painel",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Carvão do controle",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Linha neutra",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Branco suave",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Cinza de texto secundário",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "ready": {
+        "role": "neutral",
+        "displayName": "Indicador de conexão livre",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "error": {
+        "role": "neutral",
+        "displayName": "Indicador de erro",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "danger-surface": {
+        "role": "neutral",
+        "displayName": "Fundo destrutivo",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "heat-0": {
+        "role": "neutral",
+        "displayName": "Calendário sem uso",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "heat-1": {
+        "role": "neutral",
+        "displayName": "Calendário baixo",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "heat-2": {
+        "role": "neutral",
+        "displayName": "Calendário médio",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "heat-3": {
+        "role": "neutral",
+        "displayName": "Calendário alto",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "mascot-mint": {
+        "role": "neutral",
+        "displayName": "Mascote em cinza claro",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "mascot-blue": {
+        "role": "neutral",
+        "displayName": "Mascote em cinza suave",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "mascot-peach": {
+        "role": "neutral",
+        "displayName": "Mascote em cinza médio",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "mascot-lilac": {
+        "role": "neutral",
+        "displayName": "Mascote em cinza escuro",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "chart-1": {
+        "role": "data",
+        "displayName": "Série de gráfico 1",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "chart-2": {
+        "role": "data",
+        "displayName": "Série de gráfico 2",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "chart-3": {
+        "role": "data",
+        "displayName": "Série de gráfico 3",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "chart-4": {
+        "role": "data",
+        "displayName": "Série de gráfico 4",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(25% 0 0)",
+          "oklch(35% 0 0)",
+          "oklch(45% 0 0)",
+          "oklch(55% 0 0)",
+          "oklch(68% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Título do painel",
+        "purpose": "Título de abertura."
+      },
+      "title": {
+        "displayName": "Título de seção",
+        "purpose": "Legenda principal da aba Configurações."
+      },
+      "body": {
+        "displayName": "Corpo",
+        "purpose": "Descrições e instruções."
+      },
+      "label": {
+        "displayName": "Rótulo",
+        "purpose": "Indicadores e subtítulos de seção."
+      }
+    },
+    "shadows": [
+      {
+        "name": "picker",
+        "value": "0 11px 28px #0008",
+        "purpose": "Destaca a lista de opções aberta."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(.23, 1, .32, 1)",
+        "purpose": "Curva de resposta ao pressionar e ao abrir um diálogo."
+      },
+      {
+        "name": "press",
+        "value": "140ms",
+        "purpose": "Resposta visual de botões, seletores e linhas do Rodízio."
+      },
+      {
+        "name": "dialog",
+        "value": "180ms",
+        "purpose": "Entrada do diálogo com escala e opacidade."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "rail",
+        "value": "1130px"
+      },
+      {
+        "name": "stacked-overview",
+        "value": "880px"
+      },
+      {
+        "name": "mobile-toolbar",
+        "value": "640px"
+      },
+      {
+        "name": "compact-logs",
+        "value": "400px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Botão principal",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ação principal do painel.",
+      "html": "<button class=\"ds-button\">Adicionar perfil</button>",
+      "css": ".ds-button{border:1px solid var(--line,#3b3b3b);border-radius:8px;min-height:38px;padding:8px 13px;font-family:system-ui,sans-serif;font-size:.82rem;font-weight:620;white-space:nowrap;cursor:pointer;transition: transform 140ms var(--ease-out,cubic-bezier(.23,1,.32,1)), border-color 140ms var(--ease-out,cubic-bezier(.23,1,.32,1)), background-color 140ms var(--ease-out,cubic-bezier(.23,1,.32,1))} .ds-button:hover{filter:brightness(1.15)} .ds-button:focus-visible{outline: 2px solid var(--accent,#c6c6c6); outline-offset: 4px} .ds-button:disabled{opacity:.7;cursor:wait} .ds-button:active:not(:disabled){transform:scale(.98)} @media(prefers-reduced-motion:reduce){.ds-button{transition:none;transform:none!important}}.ds-button{background:var(--accent,#c6c6c6);border-color:transparent;color:#1a1a1a}"
+    },
+    {
+      "name": "Botão secundário",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Ação alternativa ao lado do título da seção.",
+      "html": "<button class=\"ds-button\">Copiar URL da API</button>",
+      "css": ".ds-button{border:1px solid var(--line,#3b3b3b);border-radius:8px;min-height:38px;padding:8px 13px;font-family:system-ui,sans-serif;font-size:.82rem;font-weight:620;white-space:nowrap;cursor:pointer;transition: transform 140ms var(--ease-out,cubic-bezier(.23,1,.32,1)), border-color 140ms var(--ease-out,cubic-bezier(.23,1,.32,1)), background-color 140ms var(--ease-out,cubic-bezier(.23,1,.32,1))} .ds-button:hover{filter:brightness(1.15)} .ds-button:focus-visible{outline: 2px solid var(--accent,#c6c6c6); outline-offset: 4px} .ds-button:disabled{opacity:.7;cursor:wait} .ds-button:active:not(:disabled){transform:scale(.98)} @media(prefers-reduced-motion:reduce){.ds-button{transition:none;transform:none!important}}.ds-button{background:#292929;color:#f2f2f2}"
+    },
+    {
+      "name": "Botão destrutivo",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Confirmação de remoção de perfil.",
+      "html": "<button class=\"ds-button\">Remover</button>",
+      "css": ".ds-button{border:1px solid var(--line,#3b3b3b);border-radius:8px;min-height:38px;padding:8px 13px;font-family:system-ui,sans-serif;font-size:.82rem;font-weight:620;white-space:nowrap;cursor:pointer;transition: transform 140ms var(--ease-out,cubic-bezier(.23,1,.32,1)), border-color 140ms var(--ease-out,cubic-bezier(.23,1,.32,1)), background-color 140ms var(--ease-out,cubic-bezier(.23,1,.32,1))} .ds-button:hover{filter:brightness(1.15)} .ds-button:focus-visible{outline: 2px solid var(--accent,#c6c6c6); outline-offset: 4px} .ds-button:disabled{opacity:.7;cursor:wait} .ds-button:active:not(:disabled){transform:scale(.98)} @media(prefers-reduced-motion:reduce){.ds-button{transition:none;transform:none!important}}.ds-button{background:#383838;color:#f2f2f2}"
+    },
+    {
+      "name": "Campo de identidade",
+      "kind": "input",
+      "refersTo": "identity-field",
+      "description": "Nome exibido junto da prévia de identidade.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-mascot\" aria-hidden=\"true\"></span><span class=\"ds-field-copy\">Nome do perfil<input value=\"Principal\"></span></label>",
+      "css": ".ds-field{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line,#3b3b3b);border-radius:9px;background:#292929;color:var(--muted,#ababab);font-family:system-ui,sans-serif;font-size:.75rem} .ds-field:hover{border-color:#7a7a7a} .ds-field:focus-within{border-color:#c6c6c6} .ds-field-copy{display:grid;gap:2px;flex:1;min-width:0} .ds-field input{width:100%;min-height:24px;border:0;padding:0;background:transparent;color:#f2f2f2;font:inherit;font-size:.84rem;font-weight:630;outline:0;caret-color:var(--accent,#c6c6c6)} .ds-mascot{display:grid;place-items:center;width:41px;height:38px;flex:none;border-radius:44% 49% 42% 49%;background:#d9d9d9;color:#171717} .ds-mascot::after{content:\"\";width:4px;height:5px;border-radius:4px;background:currentColor;box-shadow:10px 0 currentColor;transform:translateX(-5px)}"
+    },
+    {
+      "name": "Navegação lateral",
+      "kind": "nav",
+      "description": "Links de seção com destaque para a localização atual.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Painel\"><a href=\"#atividade\" aria-current=\"location\">Atividade</a><a href=\"#perfis\">Perfis</a><a href=\"#modelos\">Modelos</a><a href=\"#logs\">Logs</a></nav>",
+      "css": ".ds-nav{display:flex;flex-direction:column;gap:4px;width:146px;padding:14px;background:#1b1b1b;color:var(--muted,#ababab);font-family:system-ui,sans-serif;font-size:.84rem} .ds-nav a{display:flex;align-items:center;min-height:40px;padding:6px 10px;border-radius:7px;color:inherit;text-decoration:none} .ds-nav a:hover{color:#f2f2f2;background:#272727} .ds-nav a[aria-current]{color:var(--accent,#c6c6c6);background:#2b2b2b} .ds-nav a:focus-visible{outline: 2px solid var(--accent,#c6c6c6); outline-offset: 4px}"
+    },
+    {
+      "name": "Nível de log",
+      "kind": "chip",
+      "description": "Rótulo textual de severidade do evento.",
+      "html": "<span class=\"ds-log\">INFO</span> <span class=\"ds-log ds-warn\">WARN</span> <span class=\"ds-log ds-error\">ERROR</span>",
+      "css": ".ds-log{display:inline-block;min-width:46px;text-align:center;color:#d1d1d1;background:#363636;border-radius:4px;font-family:system-ui,sans-serif;font-size:.71rem;line-height:1.6} .ds-warn{color:#d4d4d4;background:#393939} .ds-error{color:#f2f2f2;background:#333333}"
+    },
+    {
+      "name": "Painel de rodízio",
+      "kind": "card",
+      "refersTo": "pool-panel",
+      "description": "Visão resumida da ocupação e da fila.",
+      "html": "<aside class=\"ds-pool\" aria-labelledby=\"ds-pool-title\"><div class=\"ds-pool-head\"><h2 id=\"ds-pool-title\">Rodízio</h2><a href=\"#perfis\">Ver perfis</a></div><dl><div><dt>Em uso</dt><dd>2</dd></div><div><dt>Livres</dt><dd>1</dd></div><div><dt>Na fila</dt><dd>0</dd></div></dl></aside>",
+      "css": ".ds-pool{color:#f2f2f2;background:var(--panel,#202020);border:1px solid var(--line,#3b3b3b);border-radius:13px;padding:16px 13px;font-family:system-ui,sans-serif} .ds-pool-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 5px 13px} .ds-pool h2{margin:0;font-size:1.32rem;font-weight:660;line-height:1.2;letter-spacing:-.026em} .ds-pool a{font-size:.78rem;color:var(--accent,#c6c6c6);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px} .ds-pool a:focus-visible{outline: 2px solid var(--accent,#c6c6c6); outline-offset: 4px} .ds-pool dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 12px;padding:11px 5px 13px;border-block:1px solid var(--line,#3b3b3b)} .ds-pool dl div{display:flex;flex-direction:column-reverse;gap:3px} .ds-pool dt{font-size:.73rem;color:var(--muted,#ababab)} .ds-pool dd{margin:0;font-size:1.4rem;line-height:1.05;font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Conexão no rodízio",
+      "kind": "custom",
+      "refersTo": "pool-row",
+      "description": "Linha selecionável que filtra as métricas por conexão.",
+      "html": "<button class=\"ds-row\" aria-pressed=\"true\"><span class=\"ds-api\" aria-hidden=\"true\">API</span><span><strong>Chave principal</strong><small>API NVIDIA</small></span><span class=\"ds-state\">Livre</span></button>",
+      "css": ".ds-row{display:grid;grid-template-columns:29px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;min-height:43px;padding:5px;border:0;border-radius:7px;background:transparent;color:#f2f2f2;text-align:left;font-family:system-ui,sans-serif;cursor:pointer;transition: transform 140ms var(--ease-out,cubic-bezier(.23,1,.32,1)), border-color 140ms var(--ease-out,cubic-bezier(.23,1,.32,1)), background-color 140ms var(--ease-out,cubic-bezier(.23,1,.32,1))} .ds-row:hover,.ds-row[aria-pressed=\"true\"]{background:#2c2c2c} .ds-row:focus-visible{outline: 2px solid var(--accent,#c6c6c6); outline-offset: 4px} .ds-api{display:grid;place-items:center;width:29px;height:27px;border-radius:9px;background:#2b2b2b;color:var(--accent,#c6c6c6);font-size:.65rem;font-weight:650} .ds-row strong,.ds-row small{display:block;overflow-wrap:anywhere} .ds-row strong{font-size:.78rem;line-height:1.22;font-weight:660} .ds-row small,.ds-state{font-size:.72rem;color:var(--muted,#ababab)} .ds-row .ds-state{color:#d4d4d4} .ds-row:active:not(:disabled){transform:scale(.98)} @media(prefers-reduced-motion:reduce){.ds-row{transition:none;transform:none!important}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Operar",
+    "overview": "A leitura começa pelo uso e pelo estado do rodízio. A navegação divide o painel em abas — Atividade, Telemetria, Recursos, Ferramentas, Perfis, Modelos e Logs — para investigar uma conexão, o consumo de CPU/RAM ou agir sobre os perfis. Carvão neutro, linhas finas e cinza claro tornam visíveis os controles e a seleção sem competir com os dados.",
+    "keyCharacteristics": [
+      "Superfícies em carvão neutro com cinza claro para ações, foco e seleção.",
+      "Barra lateral fixa em telas largas e barra superior aderente no celular.",
+      "Abas que ocupam a altura inteira da área de conteúdo: a página nunca rola.",
+      "Filtro de conexão compartilhado entre Atividade e Rodízio; filtro por modelo nas abas de telemetria.",
+      "Gráficos em SVG próprio, na rampa de cinza da escala do calendário.",
+      "Movimento breve para confirmar uma ação."
+    ],
+    "rules": [
+      {
+        "name": "Hierarquia das configurações",
+        "body": "Deixe origem e prioridade visíveis. Agrupe parâmetros avançados e configuração em uso em seções expansíveis, fechadas por padrão.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Identifique estados com rótulos e ícones. Mantenha contraste mínimo de 4,5:1 para texto comum e 3:1 para indicadores de foco.",
+      "Mostre prévias em escolhas com resultado visual.",
+      "Preserve o foco visível e a navegação por teclado."
+    ],
+    "donts": [
+      "Evite menus, botões e campos com a aparência padrão do navegador.",
+      "Reserve as variações dos mascotes para as prévias de identidade.",
+      ""
+    ]
+  }
+}

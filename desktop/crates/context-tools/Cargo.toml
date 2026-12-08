@@ -1,0 +1,19 @@
+[package]
+name = "novidia-context-tools"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Contexto de tempo e instruções de workspace para o NOVIDIA Harness."
+
+[dependencies]
+async-trait = { workspace = true }
+chrono = { workspace = true, features = ["clock"] }
+novidia-agent = { path = "../agent" }
+novidia-team = { path = "../team" }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,91 @@
+name: Desktop AppImage
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build-appimage:
+    name: Build AppImage (Linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Instalar dependências de sistema do gpUI e AppImage
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libvulkan-dev \
+            desktop-file-utils \
+            zstd
+
+      - name: Configurar Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo (desktop)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> desktop/target
+
+      - name: Compilar e empacotar AppImage
+        run: ./build-appimage.sh --out-dir dist
+
+      - name: Enviar AppImage como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: novidia-app-linux-x86_64-appimage
+          path: |
+            dist/novidia-app-x86_64.AppImage
+            dist/novidia-app-x86_64.AppImage.sha256
+          if-no-files-found: error
+
+  release-appimage:
+    name: Publicar Release (main)
+    needs: build-appimage
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Baixar artefato AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: novidia-app-linux-x86_64-appimage
+          path: dist
+
+      - name: Publicar GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' desktop/app/Cargo.toml | head -n 1)"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="desktop-v${VERSION}-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          TITLE="NOVIDIA Desktop v${VERSION} (${SHORT_SHA})"
+
+          gh release create "$TAG" \
+            dist/novidia-app-x86_64.AppImage \
+            dist/novidia-app-x86_64.AppImage.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "$TITLE" \
+            --generate-notes

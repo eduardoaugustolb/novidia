@@ -1,0 +1,17 @@
+[package]
+name = "novidia-interaction-tools"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Registro de comandos de slash e ferramenta de pergunta ao usuário do NOVIDIA Harness."
+
+[dependencies]
+async-trait = { workspace = true }
+futures = { workspace = true }
+novidia-agent = { path = "../agent" }
+novidia-team = { path = "../team" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }

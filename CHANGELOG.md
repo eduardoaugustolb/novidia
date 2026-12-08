@@ -6,8 +6,18 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+### Alterado
+
+- O gate de escopo (`.harness/scope.ts`) passa a ler os orçamentos de `.harness/scope.json` (padrão: 25 arquivos, 500 linhas, 8 commits). O arquivo registra o **orçamento de pouso** da entrega do runtime desktop Rust (500 arquivos, 120.000 linhas, 8 commits por PR) e deve ser reapertado para o padrão em PR seguinte. Detalhes em `CONTRIBUTING.md`.
+
 ### Adicionado
 
+- Rebrand do projeto para **Novidia** (`eduardoaugustolb/novidia`), com logotipo em `brand/engraving.png`, novos metadados do repositório e documentação modularizada em `docs/` (`architecture.md`, `installation.md`, `orchestrator.md`, `configuration.md`, `api-and-telemetry.md`, `cli-and-desktop.md` e `deepseek-harness-gap.md`).
+- Instaladores separados para cada cliente (`install-cli.sh` e `install-desktop.sh`) que verificam automaticamente se o backend compartilhado (`~/.local/share/novidia/backend`) já está instalado e só o baixam quando necessário.
+- Backend local unificado em `http://127.0.0.1:8788` (`bun run backend` / `bun run novidia`), descoberta atômica em `~/.novidia/backend.json`, barramento em tempo real via SSE (`GET /api/events` com `Last-Event-ID`) e WebSocket (`WS /api/ws`), além de gerenciamento de pastas de projeto (`/api/projects`).
+- Orquestrador **Garçom Inteligente** (`"model": "orchestrator"`): classifica requisições em `planning` (`z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash`), `coding` (`thinkingmachines/inkling-2-small`) e `extreme` (`moonshotai/kimi-k3.1-pro`) por contexto, ferramentas recentes, palavras-chave e escalonamento automático em loops de erro, além de suporte ao modelo `mistralai/mistral-large-4-1t-a52b`.
+- CLI interativa TUI em TypeScript (`bun run cli`, inspirada no `MoonshotAI/kimi-code`) com editor multi-linha, seletor interativo de modelo (`Ctrl+M`), alternância de modo de aprovação (`Shift+Tab`), execução one-shot (`--prompt`), retomada (`--resume`) e comandos `/new`, `/sessions`, `/model`, `/mode`, `/btw`, `/plan`, `/compact`, `/diff`, `/backend`, `/help` e `/quit`.
+- Rebuild do app desktop nativo gpUI (`desktop/app`) e do harness Rust: barra lateral de pastas de projeto (`~/.novidia/projects.json` + `/api/projects`), aprovações com resumos em linguagem natural (`format_tool_natural_summary`), modos de aprovação sincronizados (`Normal`, `Accept Edits`, `YOLO`), terminal PTY integrado corrigido com streaming via WebSocket/host, heatmap de atividade no estilo GitHub (`53×7` com alternância Gerações/Tokens), `spill` de saídas > 16 KB, `DiffRecorder`, hooks (`pre_tool`, `post_tool`, `on_stop`), `/btw` e suporte ACP (`novidia acp`).
 - Proxy local compatível com OpenAI Chat Completions e Anthropic Messages.
 - Adapter do Z.ai GLM-5.3-Flash (`z-ai/glm-5.3-flash`) pelo mesmo fluxo dos demais modelos.
 - Streaming de respostas e conversão de ferramentas.
@@ -16,4 +26,46 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - Listagem de modelos e comando para perguntas diretas.
 - Testes automatizados da interface de linha de comando e do proxy HTTP.
 - Documentação de instalação, uso, contribuição, conduta e segurança.
+- Máscara de dispositivo por conta e por chave de API (user agent, tela, fuso, idioma, WebGL, WebRTC).
+- Suporte a proxy HTTP/SOCKS por conta, por chave ou em lista compartilhada.
+- Prioridade dos perfis do Playground sobre as chaves de API na escolha do executor.
+- `PLAYGROUND_ACCOUNT_CONCURRENCY` para permitir mais de uma geração simultânea por conta ou chave.
+- Gerações compartilhadas: um pedido idêntico em voo é reaproveitado em vez de entrar de novo na fila da NVIDIA.
+- Troca automática da máscara de dispositivo após stall local no Playground, com `PLAYGROUND_DEVICE_MASK_ROTATE` para desligar.
+- `PLAYGROUND_FLIGHT_REUSE` e `PLAYGROUND_FLIGHT_ABANDON` para controlar o reuso e a sobrevida de uma geração abandonada.
+- Roteamento por latência medida dentro de cada transporte, exposto como `latency_ms` em `GET /v1/accounts`.
+- `PLAYGROUND_GLM_STREAM_REASONING` para transmitir o raciocínio do GLM durante a geração.
+- Botão **Sincronizar API keys** no painel: relê `NVIDIA_API_KEY*` e o arquivo de `PLAYGROUND_KEYS_FILE` sem reiniciar o proxy.
+- `PLAYGROUND_KEYS_FILE` para conectar e rotacionar chaves fora do ambiente do processo.
+- Reserva de páginas pré-hidratadas acompanha `PLAYGROUND_ACCOUNT_CONCURRENCY`.
+- Painel reorganizado em abas (Atividade, Telemetria, Ferramentas, Perfis, Modelos e Logs), sem rolagem de página, com gráficos próprios em SVG.
+- Telemetria local por modelo: tokens consumidos e gerados, tokens por prompt, tool, skill e MCP, índices de uso de tools e de MCPs e tempo de execução de cada item.
+- `POST /dashboard/telemetry` para clientes reportarem o tempo real de execução de tools, MCPs e skills.
+- Respostas no formato Anthropic passam a informar `cache_read_input_tokens` e `cache_creation_input_tokens`, derivados do cache automático de prefixo já feito pelo Playground/NVIDIA; antes o cliente via apenas `input_tokens` cheio e nenhum acerto de cache.
+- Sistema de visão de baixa latência para modelos sem suporte nativo a imagens (OpenAI `image_url`/`input_image` e Anthropic `image`), com extração de `inputModalities`, `outputModalities` e `parameters` da página de detalhes da NVIDIA, rodízio por tempo de resposta e failover entre `google/paligemma` (API) e `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (API e Playground), cache de descrições em memória, persistência no SQLite e aba **Visão** no dashboard atualizada em tempo real via SSE (`GET /dashboard/vision/stream`).
+- Paridade de UX e redesign **Warm Obsidian & Warm Cream** no app desktop gpUI (`desktop/app`): tema escuro `#11100F` com acento creme `#F2E4CB` (e variante clara Warm Parchment `#FAF7F2`), ícones vetoriais desenhados nativamente via `gpui::canvas` + `PathBuilder` em `ui/icons.rs`, botão `+ Nova sessão` sólido warm cream, card de sessão ativa em taupe `#9D907E`, cápsula delineada para mensagens do usuário, grupo tabular `Atividade do turno`, barra de execução ao vivo com spinner radial de 8 pontos e barra inclinada de 12 paralelogramos, equalizador de 5 barras no header e compositor, renderizador nativo de Markdown e blocos `<think>` colapsáveis, herói New Session com compositor e chip de workspace, visão alternativa **Trajetória**, popups `/` e `@` instantâneos em teclado, `ContextMeter`, telemetria de turno com streaming SSE em tempo real (`Last-Event-ID`, sem timeout de 10s), coluna de conversa até `1180px`, fixação/arquivamento de sessões, DockKit com navegador real de **Arquivos**, diálogo de atalhos (`Ctrl+/`), configurações interativas, painel **Plugins** real, curvas Bézier em `ui/motion.rs` e script `run-app.sh`.
+- Inicialização automática, madura e segura do backend no `novidia-app` para distribuição portátil (AppImage, `.tar.xz`, `.exe`): binário único multi-modo (`--internal-host`) com `BackendManager` attach-or-spawn sob lock exclusivo (`host.lock`), bootstrap via `stdin`, `host.json` atômico (`0600` em Unix) com `instanceId` e `protocolVersion`, rotas `GET /host/identity` e `POST /host/shutdown`, proteção anti-DNS-rebinding e anti-cross-origin no `novidia-host`, watchdog anti-órfão via pipe, pool HTTP Keep-Alive compartilhado com polling paralelo, indicador de saúde/reconexão na sidebar e simplificação de `run-app.sh`.
+- Workflow do GitHub Actions (`.github/workflows/desktop-appimage.yml`) para compilar o `novidia-app` e empacotar o AppImage (`novidia-app-x86_64.AppImage`) a cada `push`, publicando automaticamente uma GitHub Release quando o `push` ocorrer na branch `main`.
 - Licença MIT.
+
+### Alterado
+
+- Módulos TypeScript da aplicação reorganizados em `src/` e testes automatizados agrupados em `tests/`, mantendo a raiz do repositório limpa.
+
+### Removido
+
+- Suporte ao Lightpanda e as opções `--lightpanda`, `--lightpanda-cdp` e o campo de endereço CDP do painel. O Playwright usa apenas Chromium, com o `chrome-headless-shell` no modo sem janela.
+- Arquivos obsoletos sem uso: `brand/favicon.ico`, `brand/favicon-v2.ico`, `brand/symbol.png`, `dashboard/design-system.html` e a função não utilizada `createContextLengthLookup` em `src/model-metadata.ts`.
+
+### Corrigido
+
+- Históricos compactados com mensagem `tool` órfã ou com `tool_call_id` numérico eram recusados com `400` pelo serviço de inferência da NVIDIA. O proxy normaliza os ids para texto e converte essas mensagens em resultados de usuário antes de encaminhar o pedido, e exibe o `detail` do erro mesmo quando o Playground o embrulha em SSE.
+- O transporte do Playground captura o corpo de erros HTTP antes de devolver a resposta à página, preservando o diagnóstico quando o site cancela a requisição.
+- Imagens de resultados de ferramentas chegam ao MiniMax M3.1 Flash em uma mensagem de usuário após o lote de resultados. Erros de validação estruturados do Playground informam o campo e a mensagem ao cliente.
+- Modelos com visão nativa recebem as imagens diretamente, inclusive quando há política de ponte configurada. O proxy envia ao MiniMax M3.1 Flash as oito imagens mais recentes e marca as anteriores como omitidas no pedido encaminhado.
+
+- A janela padrão do orquestrador passou de 60 s para 120 s: o Playground pode segurar o POST na fila da NVIDIA por cerca de 60 s antes do primeiro evento, e o corte anterior abortava a geração exatamente quando ela começaria.
+- Troca de máscara persiste a sessão antes de fechar o contexto, evitando o erro `Target.createTarget: browserContextId` ao salvar `storage-state.json`.
+- Cooldown de 429/529 por conexão, permitindo que os demais perfis e chaves elegíveis continuem atendendo.
+- A rota da API da NVIDIA passa a pedir `stream_options.include_usage`, então o painel recebe a contagem real de tokens.
+- Geração abandonada por timeout do cliente deixa de ser cancelada na hora e deixa de recomeçar do fim da fila.

@@ -1,0 +1,602 @@
+//! End-to-end tests of the agent loop with fake providers.
+
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use common::{FakeProvider, FixedResolver, NeverResolver, SilentProvider};
+use novidia_agent::{
+    AgentLoop, AgentLoopConfig, ApprovalPolicy, ApprovalPolicy as Policy, ChatMessage,
+    ContentBlock, FinishReason, FunctionTool, MemorySession, ProviderEvent, Role, SessionEvent,
+    SessionSink, ToolCall, ToolOutput,
+};
+use serde_json::json;
+
+fn echo_tool(counter: Arc<AtomicUsize>) -> Arc<FunctionTool> {
+    Arc::new(FunctionTool::new(
+        "echo",
+        "Repete o texto recebido",
+        json!({
+            "type": "object",
+            "properties": { "text": { "type": "string" } },
+            "required": ["text"],
+            "additionalProperties": false
+        }),
+        false,
+        move |arguments, _context| {
+            let counter = Arc::clone(&counter);
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let text = arguments
+                    .get("text")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                Ok(ToolOutput::text(format!("echo: {text}")))
+            }
+        },
+    ))
+}
+
+#[tokio::test]
+async fn loop_runs_llm_tool_call_and_final_answer() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta {
+                text: "consultando".to_owned(),
+            },
+            ProviderEvent::ToolCall {
+                call: ToolCall::new("call-1", "echo", json!({ "text": "oi" })),
+            },
+        ],
+        vec![ProviderEvent::TextDelta {
+            text: "resposta final".to_owned(),
+        }],
+    ]));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(echo_tool(Arc::clone(&counter)))
+        .expect("tool registered");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider.clone(),
+        registry,
+        ApprovalPolicy::Auto,
+    );
+
+    let outcome = loop_instance.run().await.expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(outcome.iterations, 2);
+    assert_eq!(counter.load(Ordering::SeqCst), 1);
+
+    let final_message = outcome.final_message.expect("final message");
+    assert_eq!(final_message.role, Role::Assistant);
+    assert_eq!(final_message.text(), "resposta final");
+
+    let events = session.events();
+    assert!(matches!(
+        events.first(),
+        Some(SessionEvent::TextDelta { text }) if text == "consultando"
+    ));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::ToolCall { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::ToolResult { result } if !result.is_error))
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        SessionEvent::Finished {
+            reason: FinishReason::Completed
+        }
+    )));
+
+    // The tool result is recorded in the session history.
+    let messages = session.messages();
+    let tool_message = messages
+        .iter()
+        .find(|message| message.role == Role::Tool)
+        .expect("tool message");
+    assert!(tool_message.text().contains("echo: oi"));
+
+    // The registered tool is advertised to the model with its schema.
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].tools.len(), 1);
+    assert_eq!(requests[0].tools[0].name, "echo");
+    assert_eq!(
+        requests[0].tools[0].parameters["properties"]["text"]["type"],
+        "string"
+    );
+}
+
+#[tokio::test]
+async fn granted_approval_runs_the_tool() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-1", "danger", json!({})),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "pronto".to_owned(),
+        }],
+    ]));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(Arc::new(FunctionTool::new(
+            "danger",
+            "Ferramenta perigosa",
+            json!({ "type": "object" }),
+            true,
+            {
+                let counter = Arc::clone(&counter);
+                move |_arguments, _context| {
+                    let counter = Arc::clone(&counter);
+                    async move {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        Ok(ToolOutput::text("executado"))
+                    }
+                }
+            },
+        )))
+        .expect("tool registered");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::AlwaysAsk,
+    )
+    .with_approval_resolver(FixedResolver::approved());
+
+    let outcome = loop_instance.run().await.expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(counter.load(Ordering::SeqCst), 1);
+    assert!(session.events().iter().any(|event| matches!(
+        event,
+        SessionEvent::ApprovalRequested { request } if request.tool_name == "danger"
+    )));
+    assert!(session.events().iter().any(|event| matches!(
+        event,
+        SessionEvent::ApprovalResolved { decision, .. } if decision.is_approved()
+    )));
+}
+
+#[tokio::test]
+async fn denied_approval_skips_the_tool() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-1", "danger", json!({})),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "sem execução".to_owned(),
+        }],
+    ]));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(Arc::new(FunctionTool::new(
+            "danger",
+            "Ferramenta perigosa",
+            json!({ "type": "object" }),
+            true,
+            {
+                let counter = Arc::clone(&counter);
+                move |_arguments, _context| {
+                    let counter = Arc::clone(&counter);
+                    async move {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        Ok(ToolOutput::text("executado"))
+                    }
+                }
+            },
+        )))
+        .expect("tool registered");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::AlwaysAsk,
+    )
+    .with_approval_resolver(FixedResolver::denied());
+
+    let outcome = loop_instance.run().await.expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(counter.load(Ordering::SeqCst), 0);
+    assert!(session.events().iter().any(|event| matches!(
+        event,
+        SessionEvent::ToolResult { result } if result.is_error && result.text().contains("negada")
+    )));
+}
+
+#[tokio::test(start_paused = true)]
+async fn approval_timeout_denies_the_call() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-1", "danger", json!({})),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "sem execução".to_owned(),
+        }],
+    ]));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(Arc::new(FunctionTool::new(
+            "danger",
+            "Ferramenta perigosa",
+            json!({ "type": "object" }),
+            true,
+            {
+                let counter = Arc::clone(&counter);
+                move |_arguments, _context| {
+                    let counter = Arc::clone(&counter);
+                    async move {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        Ok(ToolOutput::text("executado"))
+                    }
+                }
+            },
+        )))
+        .expect("tool registered");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        Policy::AlwaysAsk,
+    )
+    .with_approval_resolver(Arc::new(NeverResolver))
+    .with_config(AgentLoopConfig {
+        approval_timeout: Duration::from_secs(30),
+        ..AgentLoopConfig::default()
+    });
+
+    let run = tokio::spawn(async move { loop_instance.run().await });
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    let outcome = run.await.expect("task joins").expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(counter.load(Ordering::SeqCst), 0);
+    assert!(session.events().iter().any(|event| matches!(
+        event,
+        SessionEvent::ApprovalResolved { decision, .. }
+            if matches!(decision, novidia_agent::ApprovalDecision::Denied { .. })
+    )));
+}
+
+#[tokio::test]
+async fn tool_error_is_reported_to_the_model() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-1", "broken", json!({})),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "erro tratado".to_owned(),
+        }],
+    ]));
+
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(Arc::new(FunctionTool::new(
+            "broken",
+            "Falha de propósito",
+            json!({ "type": "object" }),
+            false,
+            |_arguments, _context| async {
+                Err(novidia_agent::ToolError::new("ferramenta quebrada"))
+            },
+        )))
+        .expect("tool registered");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::Auto,
+    );
+
+    let outcome = loop_instance.run().await.expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert!(session.events().iter().any(|event| matches!(
+        event,
+        SessionEvent::ToolResult { result }
+            if result.is_error && result.text().contains("ferramenta quebrada")
+    )));
+}
+
+#[tokio::test]
+async fn invalid_arguments_do_not_run_the_tool() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-1", "echo", json!({ "wrong": 1 })),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "argumento inválido".to_owned(),
+        }],
+    ]));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(echo_tool(Arc::clone(&counter)))
+        .expect("tool registered");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::Auto,
+    );
+
+    loop_instance.run().await.expect("run finishes");
+
+    assert_eq!(counter.load(Ordering::SeqCst), 0);
+    assert!(session.events().iter().any(|event| matches!(
+        event,
+        SessionEvent::ToolResult { result }
+            if result.is_error && result.text().contains("obrigatório")
+    )));
+}
+
+#[tokio::test]
+async fn cancellation_stops_the_run() {
+    let session = MemorySession::new();
+    let provider: Arc<dyn novidia_agent::ChatProvider> = Arc::new(SilentProvider);
+    let registry = novidia_agent::ToolRegistry::new();
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::Auto,
+    );
+    let token = loop_instance.cancellation_token();
+
+    let run = tokio::spawn(async move { loop_instance.run().await });
+    tokio::task::yield_now().await;
+    token.cancel();
+    let outcome = run.await.expect("task joins").expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::Cancelled);
+    assert!(session.events().iter().any(|event| matches!(
+        event,
+        SessionEvent::Finished {
+            reason: FinishReason::Cancelled
+        }
+    )));
+}
+
+#[tokio::test]
+async fn max_iterations_stops_the_loop() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-1", "echo", json!({ "text": "a" })),
+        }],
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-2", "echo", json!({ "text": "b" })),
+        }],
+    ]));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(echo_tool(Arc::clone(&counter)))
+        .expect("tool registered");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::Auto,
+    )
+    .with_config(AgentLoopConfig {
+        max_iterations: 2,
+        ..AgentLoopConfig::default()
+    });
+
+    let outcome = loop_instance.run().await.expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::MaxIterations);
+    assert_eq!(counter.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn assistant_message_keeps_the_tool_call() {
+    let session = MemorySession::new();
+    session
+        .append(ChatMessage::user("olá"))
+        .await
+        .expect("append user message");
+
+    let provider = Arc::new(FakeProvider::new(vec![vec![ProviderEvent::TextDelta {
+        text: "oi".to_owned(),
+    }]]));
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        novidia_agent::ToolRegistry::new(),
+        ApprovalPolicy::Auto,
+    );
+
+    loop_instance.run().await.expect("run finishes");
+
+    let messages = session.messages();
+    assert_eq!(
+        messages.first().map(|message| message.role),
+        Some(Role::User)
+    );
+    assert!(matches!(
+        messages.get(1).map(|message| message.content.first()),
+        Some(Some(ContentBlock::Text { .. }))
+    ));
+}
+
+struct FlakyProvider {
+    attempts: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl novidia_agent::ChatProvider for FlakyProvider {
+    fn id(&self) -> &str {
+        "flaky"
+    }
+
+    async fn stream(
+        &self,
+        _request: novidia_agent::ChatRequest,
+    ) -> Result<
+        futures::stream::BoxStream<'static, Result<ProviderEvent, novidia_agent::ProviderError>>,
+        novidia_agent::ProviderError,
+    > {
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt == 0 {
+            return Err(novidia_agent::ProviderError::Request(
+                "HTTP 429 rate limit exceeded".to_owned(),
+            ));
+        }
+        Ok(futures::stream::iter(vec![Ok(ProviderEvent::TextDelta {
+            text: "recuperado após retry".to_owned(),
+        })])
+        .pipe(Box::pin))
+    }
+}
+
+trait PipeExt: Sized {
+    fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T {
+        f(self)
+    }
+}
+impl<S> PipeExt for S {}
+
+#[tokio::test]
+async fn transient_provider_error_retries_and_succeeds() {
+    let session = MemorySession::new();
+    session
+        .append(ChatMessage::user("teste"))
+        .await
+        .expect("append");
+
+    let provider = Arc::new(FlakyProvider {
+        attempts: AtomicUsize::new(0),
+    });
+    let loop_instance = AgentLoop::new(
+        Arc::new(session),
+        provider.clone(),
+        novidia_agent::ToolRegistry::new(),
+        ApprovalPolicy::Auto,
+    )
+    .with_config(AgentLoopConfig {
+        retry: novidia_agent::RetryConfig {
+            initial_backoff: Duration::from_millis(1),
+            max_backoff: Duration::from_millis(5),
+            ..Default::default()
+        },
+        ..AgentLoopConfig::default()
+    });
+
+    let outcome = loop_instance.run().await.expect("recovers");
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(
+        outcome.final_message.expect("msg").text(),
+        "recuperado após retry"
+    );
+    assert_eq!(provider.attempts.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn repairs_fenced_json_and_trailing_comma_in_tool_arguments() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new(
+                "call-1",
+                "echo",
+                json!("```json\n{\"text\": \"reparado\",}\n```"),
+            ),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "ok".to_owned(),
+        }],
+    ]));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(echo_tool(Arc::clone(&counter)))
+        .expect("register");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::Auto,
+    );
+    let outcome = loop_instance.run().await.expect("run");
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(counter.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn unknown_tool_suggests_closest_registered_name() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-1", "read", json!({})),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "corrigido".to_owned(),
+        }],
+    ]));
+
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(Arc::new(FunctionTool::new(
+            "read_file",
+            "Lê arquivo",
+            json!({ "type": "object" }),
+            false,
+            |_args, _ctx| async { Ok(ToolOutput::text("ok")) },
+        )))
+        .expect("register");
+
+    let loop_instance = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider,
+        registry,
+        ApprovalPolicy::Auto,
+    );
+    let outcome = loop_instance.run().await.expect("run");
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    let tool_msg = session
+        .messages()
+        .into_iter()
+        .find(|m| m.role == Role::Tool)
+        .expect("tool msg");
+    assert!(tool_msg.text().contains("read_file"));
+}

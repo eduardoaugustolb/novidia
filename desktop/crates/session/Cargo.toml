@@ -1,0 +1,19 @@
+[package]
+name = "novidia-session"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }
+rusqlite = { version = "0.37", features = ["bundled"] }
+
+[dev-dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = { workspace = true }
+uuid = { workspace = true }

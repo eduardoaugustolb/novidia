@@ -1,0 +1,17 @@
+[package]
+name = "novidia-compaction"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Compactação de histórico de conversa e poda de resultados de ferramentas do NOVIDIA Harness."
+
+[dependencies]
+novidia-agent = { path = "../agent" }
+novidia-session = { path = "../session" }
+novidia-team = { path = "../team" }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }

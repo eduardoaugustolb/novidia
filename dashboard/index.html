@@ -1,68 +1,619 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-type="software">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#151818">
-  <title>Playground · Painel local</title>
+  <meta name="theme-color" content="#171715">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="description" content="Acompanhe conexões, uso e requisições do Novidia Backend.">
+  <title>Novidia Backend · Painel local</title>
+  <link rel="icon" type="image/png" href="./assets/engraving.png">
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
+  <a class="skip" href="#inicio">Pular para o conteúdo</a>
   <header class="mast">
-    <a class="wordmark" href="#inicio"><span class="mark" aria-hidden="true">P</span> Playground</a>
-    <nav aria-label="Painel"><a href="#atividade">Atividade</a><a href="#perfis">Perfis</a><a href="#modelos">Modelos</a><a href="#logs">Logs</a></nav>
+    <a class="wordmark" href="#inicio"><img class="brand-logo" src="./assets/engraving.png" alt="Novidia" width="36" height="20"> Novidia Backend</a>
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Seções do painel">
+      <button class="tab" id="tab-visao" role="tab" type="button" aria-selected="true" aria-controls="panel-visao" data-panel="visao">
+        <span class="nav-icon nav-activity" aria-hidden="true"></span>Atividade
+      </button>
+      <button class="tab" id="tab-config" role="tab" type="button" aria-selected="false" aria-controls="panel-config" data-panel="config" tabindex="-1">
+        <span class="nav-icon nav-settings" aria-hidden="true"></span>Configurações
+      </button>
+      <button class="tab" id="tab-telemetria" role="tab" type="button" aria-selected="false" aria-controls="panel-telemetria" data-panel="telemetria" tabindex="-1">
+        <span class="nav-icon nav-telemetry" aria-hidden="true"></span>Telemetria
+      </button>
+      <button class="tab" id="tab-recursos" role="tab" type="button" aria-selected="false" aria-controls="panel-recursos" data-panel="recursos" tabindex="-1">
+        <span class="nav-icon nav-resources" aria-hidden="true"></span>Recursos
+      </button>
+      <button class="tab" id="tab-ferramentas" role="tab" type="button" aria-selected="false" aria-controls="panel-ferramentas" data-panel="ferramentas" tabindex="-1">
+        <span class="nav-icon nav-tools" aria-hidden="true"></span>Ferramentas
+      </button>
+      <button class="tab" id="tab-perfis" role="tab" type="button" aria-selected="false" aria-controls="panel-perfis" data-panel="perfis" tabindex="-1">
+        <span class="nav-icon nav-profiles" aria-hidden="true"></span>Perfis
+      </button>
+      <button class="tab" id="tab-modelos" role="tab" type="button" aria-selected="false" aria-controls="panel-modelos" data-panel="modelos" tabindex="-1">
+        <span class="nav-icon nav-models" aria-hidden="true"></span>Modelos
+      </button>
+      <button class="tab" id="tab-orquestrador" role="tab" type="button" aria-selected="false" aria-controls="panel-orquestrador" data-panel="orquestrador" tabindex="-1">
+        <span class="nav-icon nav-orchestrator" aria-hidden="true"></span>Orquestrador
+      </button>
+      <button class="tab" id="tab-vision" role="tab" type="button" aria-selected="false" aria-controls="panel-vision" data-panel="vision" tabindex="-1">
+        <span class="nav-icon nav-vision" aria-hidden="true"></span>Visão
+      </button>
+      <button class="tab" id="tab-benchmarks" role="tab" type="button" aria-selected="false" aria-controls="panel-benchmarks" data-panel="benchmarks" tabindex="-1">
+        <span class="nav-icon nav-benchmarks" aria-hidden="true"></span>Benchmarks
+      </button>
+      <button class="tab" id="tab-logs" role="tab" type="button" aria-selected="false" aria-controls="panel-logs" data-panel="logs" tabindex="-1">
+        <span class="nav-icon nav-logs" aria-hidden="true"></span>Logs
+      </button>
+    </nav>
     <span class="connection" id="connection">Conectando</span>
   </header>
-  <main id="inicio">
-    <div class="intro">
-      <div><h1>Painel local</h1><p>Acompanhe o uso e administre suas contas NVIDIA.</p></div>
-      <button class="button primary" id="add" type="button">Adicionar perfil</button>
+  <main id="inicio" tabindex="-1">
+    <div class="topbar">
+      <div class="topbar-title"><h1>Painel local</h1><p id="topbar-note">Uso, conexões e telemetria do Novidia Backend.</p></div>
+      <div class="intro-actions">
+        <div class="action-menu" id="restart-menu">
+          <button class="button secondary action-trigger" id="restart-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="restart-list">
+            <span>Reiniciar</span><span class="picker-chevron" aria-hidden="true"></span>
+          </button>
+          <div class="picker-list action-menu-list" id="restart-list" role="menu" aria-label="Opções de reinício" hidden>
+            <button type="button" class="action-menu-item" role="menuitem" data-restart="all">
+              <strong>Reiniciar proxy + dashboard</strong>
+              <small>Drena em andamento, segura novas e sobe o novo núcleo</small>
+            </button>
+            <button type="button" class="action-menu-item" role="menuitem" data-restart="dashboard">
+              <strong>Reiniciar só o dashboard</strong>
+              <small>Recarrega a interface agora sem interromper agentes</small>
+            </button>
+          </div>
+        </div>
+        <button class="button secondary" id="sync-keys" type="button">Sincronizar API keys</button>
+        <button class="button primary" id="add" type="button">Adicionar perfil</button>
+      </div>
     </div>
     <p class="notice" id="notice" role="status" hidden></p>
-    <div class="usage-scope" id="atividade">
-      <div class="picker" id="scope">
-        <button class="picker-trigger scope-control" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="scope-list">
-          <span id="scope-preview" aria-hidden="true"></span>
-          <span class="picker-copy"><span class="scope-label">Filtrar uso por conexão</span><span data-value>Todas as conexões</span></span>
-          <span class="picker-chevron" aria-hidden="true"></span>
-        </button>
-        <div class="picker-list" id="scope-list" role="listbox" aria-label="Conexão" hidden></div>
-      </div>
-      <span class="scope-hint" id="scope-hint"></span>
-    </div>
-    <section class="metrics" aria-label="Resumo do uso">
-      <div><span>Tokens registrados</span><strong id="tokens">—</strong></div>
-      <div><span>Gerações concluídas</span><strong id="calls">—</strong></div>
-      <div><span>Geração mais longa</span><strong id="longest">—</strong></div>
-      <div><span>Dias com atividade</span><strong id="active">—</strong></div>
-    </section>
-    <section class="activity section">
-      <div class="section-head">
-        <div><h2>Atividade</h2><p id="usage-note">Gerações por dia, nos últimos 12 meses.</p></div>
-        <div class="picker picker-end" id="metric">
-          <button class="picker-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="metric-list">
-            <span class="sr-only">Métrica de atividade</span><span data-value>Gerações</span><span class="picker-chevron" aria-hidden="true"></span>
-          </button>
-          <div class="picker-list" id="metric-list" role="listbox" aria-label="Métrica de atividade" hidden></div>
+
+    <div class="tabpanels">
+      <section class="tabpanel" id="panel-visao" role="tabpanel" aria-labelledby="tab-visao" tabindex="0">
+        <div class="overview">
+          <div class="usage-panel">
+            <div class="usage-scope">
+              <div class="picker" id="scope">
+                <button class="picker-trigger scope-control" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="scope-list">
+                  <span id="scope-preview" aria-hidden="true"></span>
+                  <span class="picker-copy"><span class="scope-label">Filtrar uso por conexão</span><span data-value>Todas as conexões</span></span>
+                  <span class="picker-chevron" aria-hidden="true"></span>
+                </button>
+                <div class="picker-list" id="scope-list" role="listbox" aria-label="Conexão" hidden></div>
+              </div>
+              <span class="scope-hint" id="scope-hint"></span>
+            </div>
+            <section class="metrics" aria-label="Resumo do uso">
+              <div><span>Tokens registrados</span><strong id="tokens">—</strong></div>
+              <div><span>Gerações concluídas</span><strong id="calls">—</strong></div>
+              <div><span>Geração mais longa</span><strong id="longest">—</strong></div>
+              <div><span>Dias com atividade</span><strong id="active">—</strong></div>
+            </section>
+            <section class="activity section">
+              <div class="section-head">
+                <div><h2>Atividade</h2><p id="usage-note">Gerações por dia, nos últimos 12 meses.</p></div>
+                <div class="picker picker-end" id="metric">
+                  <button class="picker-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="metric-list">
+                    <span class="sr-only">Métrica de atividade</span><span data-value>Gerações</span><span class="picker-chevron" aria-hidden="true"></span>
+                  </button>
+                  <div class="picker-list" id="metric-list" role="listbox" aria-label="Métrica de atividade" hidden></div>
+                </div>
+              </div>
+              <div class="graph-scroll"><div class="calendar"><div id="months" aria-hidden="true"></div><div id="heatmap" aria-label="Atividade diária"></div></div></div>
+              <div class="graph-footer"><span id="day-detail" aria-live="polite">Selecione um dia para ver o total.</span><span class="legend" aria-label="Escala de intensidade">Menos <i data-level="0"></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i> Mais</span></div>
+            </section>
+          </div>
+          <aside class="pool-panel" aria-labelledby="pool-title">
+            <div class="section-head"><h2 id="pool-title">Rodízio</h2><a class="text-link" href="#perfis" data-goto="perfis">Ver perfis</a></div>
+            <dl class="pool-summary">
+              <div><dt>Requisições ativas</dt><dd id="in-flight">—</dd></div>
+              <div><dt>Conexões com vaga</dt><dd id="available">—</dd></div>
+              <div><dt>Na fila</dt><dd id="queued">—</dd></div>
+            </dl>
+            <div class="pool-list" id="pool-list"><p>Consultando conexões…</p></div>
+          </aside>
         </div>
-      </div>
-      <div class="graph-scroll"><div class="calendar"><div id="months" aria-hidden="true"></div><div id="heatmap" aria-label="Atividade diária"></div></div></div>
-      <div class="graph-footer"><span id="day-detail" aria-live="polite">Selecione um dia para ver o total.</span><span class="legend" aria-label="Escala de intensidade">Menos <i data-level="0"></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i> Mais</span></div>
-    </section>
-    <section class="section" id="perfis">
-      <div class="section-head"><div><h2>Perfis</h2><p id="queue">Consultando o rodízio…</p></div></div>
-      <div id="profiles" class="profiles"></div>
-    </section>
-    <section class="section" id="modelos">
-      <div class="section-head"><div><h2>Modelos</h2><p>Uso registrado e janela publicada pela NVIDIA.</p></div><button class="button secondary" type="button" id="copy">Copiar URL da API</button></div>
-      <div class="model-list" id="models"><p>Carregando modelos…</p></div>
-    </section>
-    <section class="section" id="logs">
-      <div class="section-head">
-        <div><h2>Logs</h2><p id="log-state" role="status">Conectando ao proxy…</p></div>
-        <button class="button secondary" id="pause-logs" type="button" aria-pressed="false">Pausar logs</button>
-      </div>
-      <ol class="log-list" id="log-list" aria-label="Operações recentes"></ol>
-    </section>
+      </section>
+
+      <section class="tabpanel" id="panel-telemetria" role="tabpanel" aria-labelledby="tab-telemetria" tabindex="0" hidden>
+        <div class="panel-head">
+          <div class="picker" id="telemetry-model">
+            <button class="picker-trigger scope-control" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="telemetry-model-list">
+              <span class="scope-icon scope-grid" aria-hidden="true"></span>
+              <span class="picker-copy"><span class="scope-label">Filtrar telemetria por modelo</span><span data-value>Todos os modelos</span></span>
+              <span class="picker-chevron" aria-hidden="true"></span>
+            </button>
+            <div class="picker-list" id="telemetry-model-list" role="listbox" aria-label="Modelo" hidden></div>
+          </div>
+          <p class="panel-note" id="telemetry-note">Telemetria local, nunca enviada para fora da máquina.</p>
+        </div>
+        <section class="metrics telemetry-metrics" aria-label="Resumo da telemetria">
+          <div><span>Tokens consumidos</span><strong id="tel-input">—</strong></div>
+          <div><span>Tokens gerados</span><strong id="tel-output">—</strong></div>
+          <div><span>Total</span><strong id="tel-total">—</strong></div>
+          <div><span>Requisições</span><strong id="tel-requests">—</strong></div>
+          <div><span>Tempo em geração</span><strong id="tel-duration">—</strong></div>
+        </section>
+        <div class="telemetry-grid">
+          <section class="panel" aria-labelledby="tel-categories-title">
+            <div class="section-head"><h2 id="tel-categories-title">Consumo por categoria</h2><p>Entrada de tokens por origem.</p></div>
+            <div class="chart-block" id="tel-categories"></div>
+          </section>
+          <section class="panel" aria-labelledby="tel-daily-title">
+            <div class="section-head"><h2 id="tel-daily-title">Consumo ao longo do tempo</h2><p>Últimos 30 dias: entrada e saída.</p></div>
+            <div class="chart-block" id="tel-daily"></div>
+          </section>
+        </div>
+        <div class="telemetry-tables">
+          <section class="panel" aria-labelledby="tel-models-title">
+            <div class="section-head"><h2 id="tel-models-title">Por modelo</h2><p>Consumo, categorias e tempo.</p></div>
+            <div class="table-wrap"><table class="data-table" id="tel-models"><thead><tr><th>Modelo</th><th>Consumidos</th><th>Gerados</th><th>Tools</th><th>Skills</th><th>MCPs</th><th>Tempo médio</th><th>Participação</th></tr></thead><tbody></tbody></table></div>
+          </section>
+          <section class="panel" aria-labelledby="tel-events-title">
+            <div class="section-head"><h2 id="tel-events-title">Requisições recentes</h2><p>Cada linha é uma geração registrada.</p></div>
+            <div class="table-wrap"><table class="data-table" id="tel-events"><thead><tr><th>Quando</th><th>Modelo</th><th>Conexão</th><th>Consumidos</th><th>Gerados</th><th>Tools</th><th>Skills</th><th>MCPs</th><th>Tempo</th></tr></thead><tbody></tbody></table></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="tabpanel" id="panel-recursos" role="tabpanel" aria-labelledby="tab-recursos" tabindex="0" hidden>
+        <div class="panel-head resources-head">
+          <h2>Uso de recursos</h2>
+          <div class="resources-actions">
+            <p class="panel-note" id="res-status">Coletando CPU e memória…</p>
+            <button class="button secondary" id="pause-resources" type="button" aria-pressed="false">Pausar coleta</button>
+          </div>
+        </div>
+
+        <section class="metrics resources-metrics" aria-label="Resumo de CPU e RAM">
+          <div><span>RAM do proxy (PSS)</span><strong id="res-proxy-ram">—</strong></div>
+          <div><span>CPU do proxy</span><strong id="res-proxy-cpu">—</strong></div>
+          <div><span>RAM da máquina</span><strong id="res-host-ram">—</strong></div>
+          <div><span>CPU da máquina</span><strong id="res-host-cpu">—</strong></div>
+        </section>
+
+        <section class="panel resource-history" aria-labelledby="res-history-title">
+          <div class="section-head">
+            <h2 id="res-history-title">Histórico · últimos 3 minutos</h2>
+            <div class="mode-switch" role="group" aria-label="Métrica do histórico">
+              <button type="button" data-res-chart="ram" aria-pressed="true">RAM</button>
+              <button type="button" data-res-chart="cpu" aria-pressed="false">CPU</button>
+            </div>
+          </div>
+          <div class="chart-block" id="res-history"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="res-left-title">
+          <div class="section-head">
+            <h2 id="res-left-title">Análise do proxy</h2>
+            <div class="mode-switch" role="group" aria-label="Visão da análise">
+              <button type="button" data-res-left="components" aria-pressed="true">Componentes</button>
+              <button type="button" data-res-left="accounts" aria-pressed="false">Contas</button>
+              <button type="button" data-res-left="processes" aria-pressed="false">Processos</button>
+            </div>
+          </div>
+          <div id="res-process-controls" class="resources-controls" hidden>
+            <div class="picker" id="res-filter">
+              <button class="picker-trigger scope-control" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="res-filter-list">
+                <span class="res-dot" id="res-filter-dot" data-tone="all" aria-hidden="true"></span>
+                <span class="picker-copy"><span class="scope-label">Filtrar por parte</span><span data-value>Todas as partes</span></span>
+                <span class="picker-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="picker-list" id="res-filter-list" role="listbox" aria-label="Componente" hidden></div>
+            </div>
+            <div class="picker" id="res-sort">
+              <button class="picker-trigger scope-control" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="res-sort-list">
+                <span class="picker-copy"><span class="scope-label">Ordenar processos</span><span data-value>Maior RAM (PSS)</span></span>
+                <span class="picker-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="picker-list" id="res-sort-list" role="listbox" aria-label="Ordenação" hidden></div>
+            </div>
+          </div>
+          <div id="res-components-wrap" class="table-wrap">
+            <table class="data-table" id="res-components">
+              <thead><tr><th>Componente</th><th>Processos</th><th>Threads</th><th>CPU</th><th>PSS</th><th>RSS</th><th>Privada</th><th>Fatia</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="table-wrap" id="res-accounts-wrap" hidden>
+            <table class="data-table" id="res-accounts">
+              <thead><tr><th>Conta</th><th>Transporte</th><th>Contexto</th><th>Abas</th><th>Aquecidas</th><th>Em voo</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="res-processes-wrap" hidden>
+            <p class="panel-note" id="res-proc-note"></p>
+            <div class="table-wrap">
+              <table class="data-table" id="res-processes">
+                <thead><tr><th>Processo</th><th>CPU</th><th>RAM (PSS)</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <details class="settings-disclosure resource-details" id="res-details">
+          <summary>Detalhes de memória, núcleos e runtime</summary>
+          <div class="section-head">
+            <div class="mode-switch" role="group" aria-label="Visão de recursos">
+              <button type="button" data-res-side="parts" aria-pressed="true">Resumo</button>
+              <button type="button" data-res-side="cores" aria-pressed="false">Núcleos CPU</button>
+              <button type="button" data-res-side="memory" aria-pressed="false">Memória</button>
+            </div>
+            <button class="button secondary" id="reset-peaks" type="button">Zerar picos</button>
+          </div>
+          <div id="res-side-parts" class="res-side-pane">
+            <div class="chart-block" id="res-ram-share"></div>
+            <dl class="res-mini-stats" id="res-bun-stats"></dl>
+            <section aria-labelledby="res-component-history-title">
+              <h3 id="res-component-history-title">Histórico por componente</h3>
+              <div class="chart-block" id="res-component-history"></div>
+            </section>
+          </div>
+          <div id="res-side-cores" class="res-side-pane" hidden>
+            <div class="core-grid" id="res-cores"></div>
+          </div>
+          <div id="res-side-memory" class="res-side-pane" hidden>
+            <div class="index-list" id="res-memory-detail"></div>
+          </div>
+        </details>
+      </section>
+
+      <section class="tabpanel" id="panel-ferramentas" role="tabpanel" aria-labelledby="tab-ferramentas" tabindex="0" hidden>
+        <div class="panel-head">
+          <div class="picker" id="tools-model">
+            <button class="picker-trigger scope-control" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="tools-model-list">
+              <span class="scope-icon scope-grid" aria-hidden="true"></span>
+              <span class="picker-copy"><span class="scope-label">Filtrar por modelo</span><span data-value>Todos os modelos</span></span>
+              <span class="picker-chevron" aria-hidden="true"></span>
+            </button>
+            <div class="picker-list" id="tools-model-list" role="listbox" aria-label="Modelo" hidden></div>
+          </div>
+          <p class="panel-note" id="tools-note">Índices de uso e tempo de execução por item.</p>
+        </div>
+        <div class="index-grid">
+          <section class="panel" aria-labelledby="index-tools-title">
+            <div class="section-head"><h2 id="index-tools-title">Índice de uso de tools</h2><p>Nome, chamadas, tokens e tempo.</p></div>
+            <div class="index-list" id="index-tools"></div>
+          </section>
+          <section class="panel" aria-labelledby="index-mcps-title">
+            <div class="section-head"><h2 id="index-mcps-title">Índice de uso de MCPs</h2><p>Servidores MCP por uso.</p></div>
+            <div class="index-list" id="index-mcps"></div>
+          </section>
+          <section class="panel" aria-labelledby="index-skills-title">
+            <div class="section-head"><h2 id="index-skills-title">Skills</h2><p>Skills carregadas e executadas.</p></div>
+            <div class="index-list" id="index-skills"></div>
+          </section>
+        </div>
+        <div class="runs-panel">
+          <section class="panel" aria-labelledby="runs-title">
+            <div class="section-head"><h2 id="runs-title">Execuções recentes</h2><p>Tempo real de execução por item e modelo.</p></div>
+            <div class="table-wrap"><table class="data-table" id="runs-table"><thead><tr><th>Quando</th><th>Tipo</th><th>Nome</th><th>Modelo</th><th>Duração</th><th>Tokens</th><th>Origem</th></tr></thead><tbody></tbody></table></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="tabpanel" id="panel-perfis" role="tabpanel" aria-labelledby="tab-perfis" tabindex="0" hidden>
+        <div class="panel-head"><div><h2>Perfis</h2><p id="queue">Consultando o rodízio…</p></div></div>
+        <div class="table-wrap tall"><div id="profiles" class="profiles"></div></div>
+      </section>
+
+      <section class="tabpanel" id="panel-modelos" role="tabpanel" aria-labelledby="tab-modelos" tabindex="0" hidden>
+        <div class="panel-head">
+          <div><h2>Modelos</h2><p>Uso registrado e janela publicada pela NVIDIA.</p></div>
+          <button class="button secondary" type="button" id="copy">Copiar URL da API</button>
+        </div>
+        <div class="chart-block wide" id="model-chart"></div>
+        <div class="table-wrap tall"><div class="model-list" id="models"><p>Carregando modelos…</p></div></div>
+      </section>
+
+      <section class="tabpanel" id="panel-orquestrador" role="tabpanel" aria-labelledby="tab-orquestrador" tabindex="0" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>Orquestrador</h2>
+            <p id="orch-note">Roteamento automático por velocidade e acertividade · ID do modelo: <code>orchestrator</code></p>
+          </div>
+          <div class="orchestrator-actions">
+            <button class="button secondary" id="orch-copy" type="button">Copiar ID</button>
+            <button class="button secondary" id="orch-reset" type="button">Zerar métricas</button>
+            <button class="button primary" id="orch-benchmark" type="button">Executar benchmark</button>
+          </div>
+        </div>
+
+        <section class="metrics orchestrator-metrics" aria-label="Resumo do orquestrador">
+          <div><span>Modelo líder</span><strong id="orch-leader">—</strong></div>
+          <div><span>Acertividade efetiva</span><strong id="orch-accuracy">—</strong></div>
+          <div><span>TTFT médio</span><strong id="orch-ttft">—</strong></div>
+          <div><span>Failovers salvos</span><strong id="orch-failovers">—</strong></div>
+          <div><span>Timeouts / Falhas</span><strong id="orch-failures">—</strong></div>
+        </section>
+
+        <section class="panel" aria-labelledby="orch-pool-title">
+          <div class="section-head">
+            <div><h2 id="orch-pool-title">Pool de modelos e parâmetros</h2><p>Escolha quais modelos entram na rotação, a estratégia e as janelas de falha.</p></div>
+            <div class="mode-switch" id="orch-strategy" role="group" aria-label="Estratégia do orquestrador">
+              <button type="button" data-orch-strategy="balanced" aria-pressed="true">Equilibrado</button>
+              <button type="button" data-orch-strategy="fastest" aria-pressed="false">Mais rápido</button>
+              <button type="button" data-orch-strategy="reliable" aria-pressed="false">Máxima acertividade</button>
+            </div>
+          </div>
+          <div class="orchestrator-config-grid">
+            <div class="orch-models-list" id="orch-models"></div>
+            <form class="orch-params-form" id="orch-params-form">
+              <div class="orch-params-grid">
+                <label>Janela de resposta (s)<input type="number" name="responseTimeoutSec" min="1" max="300" step="1" required></label>
+                <label>Prazo entre chunks (s)<input type="number" name="stallTimeoutSec" min="1" max="300" step="1" required></label>
+                <label>Validade do bench (min)<input type="number" name="benchStaleMin" min="0" max="60" step="1" required></label>
+                <label>Sonda a cada N pedidos<input type="number" name="exploreEvery" min="0" max="100" step="1" required></label>
+                <label>Tentativas em failover<input type="number" name="maxFailovers" min="1" max="10" step="1" required></label>
+                <label>Falhas para abrir circuito<input type="number" name="circuitBreakerFailures" min="1" max="20" step="1" required></label>
+                <label>Cooldown do circuito (s)<input type="number" name="circuitBreakerCooldownSec" min="1" max="600" step="1" required></label>
+              </div>
+              <div class="orch-params-actions">
+                <button class="button primary" type="submit" id="orch-save-params">Salvar parâmetros</button>
+                <span class="panel-note" id="orch-params-status" role="status"></span>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <div class="orchestrator-grid">
+          <section class="panel" aria-labelledby="orch-rank-title">
+            <div class="section-head">
+              <div><h2 id="orch-rank-title">Comparativo dos modelos</h2><p>Desempenho composto usado na decisão.</p></div>
+              <div class="mode-switch" role="group" aria-label="Métrica do ranking">
+                <button type="button" data-orch-rank="score" aria-pressed="true">Pontuação</button>
+                <button type="button" data-orch-rank="accuracy" aria-pressed="false">Acertividade</button>
+                <button type="button" data-orch-rank="ttft" aria-pressed="false">TTFT</button>
+                <button type="button" data-orch-rank="tps" aria-pressed="false">Vazão</button>
+              </div>
+            </div>
+            <div class="chart-block" id="orch-rank-chart"></div>
+          </section>
+          <section class="panel" aria-labelledby="orch-latency-title">
+            <div class="section-head">
+              <div><h2 id="orch-latency-title">Latência TTFT recente</h2><p>Tempo até a primeira resposta por modelo.</p></div>
+            </div>
+            <div class="chart-block" id="orch-latency-chart"></div>
+          </section>
+        </div>
+
+        <div class="orchestrator-tables">
+          <section class="panel" aria-labelledby="orch-metrics-title">
+            <div class="section-head"><h2 id="orch-metrics-title">Métricas por modelo</h2><p>Acertividade, percentis de TTFT, vazão e circuito.</p></div>
+            <div class="table-wrap"><table class="data-table" id="orch-models-table"><thead><tr><th>Modelo</th><th>Circuito</th><th>Pontos</th><th>Acertividade</th><th>TTFT (EWMA / p50 / p95)</th><th>Vazão</th><th>Duração</th><th>Amostras (OK / Timeout / Erro)</th><th>Última</th></tr></thead><tbody></tbody></table></div>
+          </section>
+          <section class="panel" aria-labelledby="orch-recent-title">
+            <div class="section-head"><h2 id="orch-recent-title">Decisões e medições recentes</h2><p>Cada linha mostra o modelo escolhido, o motivo ou failover.</p></div>
+            <div class="table-wrap"><table class="data-table" id="orch-recent-table"><thead><tr><th>Quando</th><th>Origem</th><th>Modelo</th><th>Motivo / Failover</th><th>Resultado</th><th>TTFT</th><th>Duração</th><th>Vazão</th></tr></thead><tbody></tbody></table></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="tabpanel" id="panel-vision" role="tabpanel" aria-labelledby="tab-vision" tabindex="0" hidden>
+        <div class="panel-head">
+          <div>
+            <div class="vision-title-row">
+              <h2>Visão</h2>
+              <span id="vision-live-badge" class="status-badge" data-tone="waiting"><span class="status-dot" aria-hidden="true"></span><span>Conectando</span></span>
+            </div>
+            <p id="vision-note">Tradução de imagens de baixa latência para modelos sem visão nativa, com rodízio por tempo de resposta.</p>
+          </div>
+          <div class="vision-actions">
+            <button type="button" class="orch-switch" id="vision-enabled-switch" role="switch" aria-checked="true" aria-label="Ativar ou desativar sistema de visão">
+              <span class="orch-switch-track"><span class="orch-switch-thumb"></span></span>
+              <span class="orch-switch-label">Visão ativa</span>
+            </button>
+            <button class="button secondary" id="vision-refresh-meta" type="button">Atualizar details</button>
+            <button class="button secondary" id="vision-clear-cache" type="button">Limpar cache</button>
+            <button class="button secondary" id="vision-reset" type="button">Zerar métricas</button>
+            <button class="button primary" id="vision-benchmark" type="button">Testar latência</button>
+          </div>
+        </div>
+
+        <section class="metrics vision-metrics" aria-label="Resumo do sistema de visão">
+          <div><span>Líder de visão</span><strong id="vision-leader">—</strong></div>
+          <div><span>Latência média</span><strong id="vision-latency">—</strong></div>
+          <div><span>Taxa de sucesso</span><strong id="vision-success">—</strong></div>
+          <div><span>Acertos no cache</span><strong id="vision-cache">—</strong></div>
+          <div><span>Failovers / Falhas</span><strong id="vision-failures">—</strong></div>
+        </section>
+
+        <section class="panel" aria-labelledby="vision-pool-title">
+          <div class="section-head">
+            <div><h2 id="vision-pool-title">Modelos de visão e rodízio</h2><p>Escolha a estratégia de seleção por tempo de resposta, parâmetros de latência e prompt.</p></div>
+            <div class="mode-switch" id="vision-strategy" role="group" aria-label="Estratégia de rodízio da visão">
+              <button type="button" data-vision-strategy="fastest" aria-pressed="true">Menor latência</button>
+              <button type="button" data-vision-strategy="balanced" aria-pressed="false">Equilibrado</button>
+              <button type="button" data-vision-strategy="round_robin" aria-pressed="false">Rodízio alternado</button>
+            </div>
+          </div>
+          <div class="vision-config-grid">
+            <div class="orch-models-list" id="vision-models"></div>
+            <form class="orch-params-form" id="vision-params-form">
+              <div class="orch-params-grid">
+                <label>Timeout por tentativa (ms)<input type="number" name="timeoutMs" min="500" max="300000" step="100" required></label>
+                <label>Sonda a cada N pedidos<input type="number" name="exploreEvery" min="0" max="100" step="1" required></label>
+                <label>Imagens em paralelo<input type="number" name="maxConcurrentImages" min="1" max="16" step="1" required></label>
+                <label>TTL do cache (s)<input type="number" name="cacheTtlSec" min="0" max="3600" step="10" required></label>
+                <label>Falhas p/ circuito<input type="number" name="circuitBreakerFailures" min="1" max="20" step="1" required></label>
+                <label>Cooldown circuito (s)<input type="number" name="circuitBreakerCooldownSec" min="1" max="600" step="1" required></label>
+                <label>PaliGemma max_tokens<input type="number" name="paligemmaMaxTokens" min="32" max="4096" step="16" required></label>
+                <label>Nemotron max_tokens<input type="number" name="nemotronMaxTokens" min="32" max="65536" step="64" required></label>
+                <label>Nemotron reasoning_budget<input type="number" name="nemotronReasoningBudget" min="0" max="32768" step="64" required></label>
+              </div>
+              <div class="vision-toggle-row">
+                <button type="button" class="orch-switch" id="vision-cache-switch" role="switch" aria-checked="true" aria-label="Ativar cache de descrições de imagem">
+                  <span class="orch-switch-track"><span class="orch-switch-thumb"></span></span>
+                  <span class="orch-switch-label">Cache de descrições</span>
+                </button>
+                <button type="button" class="orch-switch" id="vision-keep-image-switch" role="switch" aria-checked="false" aria-label="Manter imagem original junto da descrição">
+                  <span class="orch-switch-track"><span class="orch-switch-thumb"></span></span>
+                  <span class="orch-switch-label">Manter imagem original</span>
+                </button>
+              </div>
+              <label class="vision-prompt-field">Prompt de descrição
+                <textarea name="visionPrompt" rows="2" maxlength="2000" required></textarea>
+              </label>
+              <div class="orch-params-actions">
+                <button class="button primary" type="submit" id="vision-save-params">Salvar parâmetros</button>
+                <span class="panel-note" id="vision-params-status" role="status"></span>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="vision-targets-title">
+          <div class="section-head">
+            <div><h2 id="vision-targets-title">Capacidade dos modelos de destino (NVIDIA details)</h2><p id="vision-metadata-note">Modalidades e contexto extraídos da página pública de detalhes da NVIDIA.</p></div>
+          </div>
+          <div class="vision-targets-list" id="vision-targets"></div>
+        </section>
+
+        <div class="vision-grid">
+          <section class="panel" aria-labelledby="vision-rank-title">
+            <div class="section-head">
+              <div><h2 id="vision-rank-title">Comparativo de resposta</h2><p>Tempo total, TTFT e taxa de sucesso.</p></div>
+              <div class="mode-switch" role="group" aria-label="Métrica do comparativo de visão">
+                <button type="button" data-vision-rank="duration" aria-pressed="true">Duração</button>
+                <button type="button" data-vision-rank="ttft" aria-pressed="false">TTFT</button>
+                <button type="button" data-vision-rank="success" aria-pressed="false">Sucesso</button>
+              </div>
+            </div>
+            <div class="chart-block" id="vision-rank-chart"></div>
+          </section>
+          <section class="panel" aria-labelledby="vision-latency-title">
+            <div class="section-head">
+              <div><h2 id="vision-latency-title">Latência recente em tempo real (ms)</h2><p>Tempo de descrição por modelo de visão.</p></div>
+            </div>
+            <div class="chart-block" id="vision-latency-chart"></div>
+          </section>
+        </div>
+
+        <section class="panel" aria-labelledby="vision-recent-title">
+          <div class="section-head"><h2 id="vision-recent-title">Execuções recentes de visão</h2><p>Atualizado em tempo real via SSE a cada descrição, cache ou failover.</p></div>
+          <div class="table-wrap"><table class="data-table" id="vision-recent-table"><thead><tr><th>Quando</th><th>Destino</th><th>Modelo de visão</th><th>Conta / Origem</th><th>Motivo / Failover</th><th>Status</th><th>TTFT</th><th>Duração</th><th>Imagem</th></tr></thead><tbody></tbody></table></div>
+        </section>
+      </section>
+
+      <section class="tabpanel" id="panel-benchmarks" role="tabpanel" aria-labelledby="tab-benchmarks" tabindex="0" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>Benchmarks</h2>
+            <p id="bench-note">Tempos por fase de cada requisição: fila, preparo da página, submit, Send → POST, upstream e streaming.</p>
+          </div>
+          <div class="benchmark-actions">
+            <div class="picker" id="bench-model">
+              <button class="picker-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="bench-model-list">
+                <span class="sr-only">Filtrar benchmark por modelo</span><span data-value>Todos os modelos</span><span class="picker-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="picker-list" id="bench-model-list" role="listbox" aria-label="Modelo" hidden></div>
+            </div>
+            <div class="picker" id="bench-transport">
+              <button class="picker-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="bench-transport-list">
+                <span class="sr-only">Filtrar benchmark por transporte</span><span data-value>Todos os transportes</span><span class="picker-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="picker-list" id="bench-transport-list" role="listbox" aria-label="Transporte" hidden></div>
+            </div>
+            <div class="picker" id="bench-mode">
+              <button class="picker-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="bench-mode-list">
+                <span class="sr-only">Filtrar benchmark por modo de página</span><span data-value>Todos os modos</span><span class="picker-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="picker-list" id="bench-mode-list" role="listbox" aria-label="Modo de página" hidden></div>
+            </div>
+            <div class="picker" id="bench-rounds">
+              <button class="picker-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="bench-rounds-list">
+                <span class="sr-only">Rodadas por modelo no benchmark</span><span data-value>1 rodada</span><span class="picker-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="picker-list" id="bench-rounds-list" role="listbox" aria-label="Rodadas" hidden></div>
+            </div>
+            <button class="button secondary" id="bench-reset" type="button">Limpar histórico</button>
+            <button class="button primary" id="bench-run" type="button">Rodar benchmark</button>
+          </div>
+        </div>
+
+        <section class="metrics benchmark-metrics" aria-label="Resumo de benchmarks">
+          <div><span>Amostras</span><strong id="bench-samples">—</strong></div>
+          <div><span>Sucesso</span><strong id="bench-success">—</strong></div>
+          <div><span>Total p50 / p95</span><strong id="bench-p50-p95">—</strong></div>
+          <div><span>TTFT médio</span><strong id="bench-ttft">—</strong></div>
+          <div><span>Vazão média</span><strong id="bench-tps">—</strong></div>
+        </section>
+
+        <div class="benchmark-grid">
+          <section class="panel" aria-labelledby="bench-stages-title">
+            <div class="section-head">
+              <div><h2 id="bench-stages-title">Distribuição média por fase</h2><p>Onde o tempo é gasto em cada geração.</p></div>
+            </div>
+            <div id="bench-stages-bar"></div>
+            <div class="table-wrap"><table class="data-table" id="bench-stages-table"><thead><tr><th>Fase</th><th>Amostras</th><th>Média</th><th>p50</th><th>p95</th><th>Mín / Máx</th></tr></thead><tbody></tbody></table></div>
+          </section>
+          <section class="panel" aria-labelledby="bench-trend-title">
+            <div class="section-head">
+              <div><h2 id="bench-trend-title">Latência recente (ms)</h2><p>Total, 1º byte e espera do upstream nas últimas requisições.</p></div>
+            </div>
+            <div class="chart-block" id="bench-trend-chart"></div>
+          </section>
+        </div>
+
+        <div class="benchmark-breakdowns">
+          <section class="panel" aria-labelledby="bench-modes-title">
+            <div class="section-head"><h2 id="bench-modes-title">Por modo de página</h2><p>Comparação entre página reciclada, quente, fria e API.</p></div>
+            <div class="table-wrap"><table class="data-table" id="bench-modes-table"><thead><tr><th>Modo</th><th>Amostras</th><th>Prep/Nav</th><th>Submit</th><th>Send→POST</th><th>Upstream</th><th>Stream</th><th>Total p50 / p95</th></tr></thead><tbody></tbody></table></div>
+          </section>
+          <section class="panel" aria-labelledby="bench-accounts-title">
+            <div class="section-head"><h2 id="bench-accounts-title">Por conta / transporte</h2><p>Comparação por sessão e tipo de transporte.</p></div>
+            <div class="table-wrap"><table class="data-table" id="bench-accounts-table"><thead><tr><th>Conta</th><th>Amostras</th><th>Sucesso</th><th>Send→POST</th><th>Upstream</th><th>TTFT</th><th>Total p50</th><th>Vazão</th></tr></thead><tbody></tbody></table></div>
+          </section>
+        </div>
+
+        <section class="panel" aria-labelledby="bench-models-title">
+          <div class="section-head"><h2 id="bench-models-title">Por modelo</h2><p>Média de cada etapa, percentis totais e vazão por modelo.</p></div>
+          <div class="table-wrap"><table class="data-table" id="bench-models-table"><thead><tr><th>Modelo</th><th>Amostras</th><th>Sucesso</th><th>Fila</th><th>Prep</th><th>Submit</th><th>Send→POST</th><th>Upstream</th><th>Stream</th><th>Total (média / p50 / p95)</th><th>Vazão</th></tr></thead><tbody></tbody></table></div>
+        </section>
+
+        <section class="panel" aria-labelledby="bench-recent-title">
+          <div class="section-head"><h2 id="bench-recent-title">Linha do tempo por requisição</h2><p>Timestamps completos de cada etapa para as medições recentes.</p></div>
+          <div class="table-wrap"><table class="data-table" id="bench-recent-table"><thead><tr><th>Quando</th><th>Origem</th><th>Modelo</th><th>Conta</th><th>Modo</th><th>Status</th><th>Fila</th><th>Prep</th><th>Submit</th><th>Send→POST</th><th>Upstream</th><th>Stream</th><th>Total</th><th>Vazão</th></tr></thead><tbody></tbody></table></div>
+        </section>
+      </section>
+
+      <section class="tabpanel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" tabindex="0" hidden>
+        <div class="panel-head">
+          <div><h2>Logs</h2><p id="log-state" role="status">Conectando ao proxy…</p></div>
+          <button class="button secondary" id="pause-logs" type="button" aria-pressed="false">Pausar logs</button>
+        </div>
+        <div class="table-wrap tall"><ol class="log-list" id="log-list" aria-label="Operações recentes"></ol></div>
+      </section>
+      <section class="tabpanel" id="panel-config" role="tabpanel" aria-labelledby="tab-config" tabindex="0" hidden>
+        <form id="proxy-settings">
+          <fieldset id="proxy-settings-fields" disabled><legend>Configuração do proxy</legend>
+            <div id="proxy-settings-inputs"></div>
+            <details class="settings-disclosure" id="advanced-settings" hidden>
+              <summary>Configurações avançadas</summary>
+              <div id="advanced-settings-inputs"></div>
+            </details>
+            <div class="settings-actions">
+              <button class="button primary" type="submit">Salvar alterações</button>
+              <span id="proxy-settings-status" role="status"></span>
+            </div>
+          </fieldset>
+        </form>
+        <details class="settings-disclosure runtime-config">
+          <summary>Ver configuração em uso</summary>
+          <dl id="runtime-config"><div><dt>Estado</dt><dd>Aguardando conexão…</dd></div></dl>
+        </details>
+      </section>
+    </div>
   </main>
   <dialog id="dialog">
     <form id="form" novalidate>
@@ -76,9 +627,31 @@
         <fieldset><legend>Forma</legend><div class="preview-options" id="shape-options"></div></fieldset>
         <fieldset><legend>Cor</legend><div class="preview-options" id="color-options"></div></fieldset>
       </div>
+      <p class="form-progress" id="form-progress" role="status" hidden></p>
       <p class="form-error" id="form-error" role="alert" hidden></p>
       <div class="dialog-actions"><button class="button secondary" id="cancel" type="button">Cancelar</button><button class="button primary" id="confirm" type="submit">Salvar</button></div>
     </form>
+  </dialog>
+  <dialog id="chat-dialog" class="chat-dialog" aria-labelledby="chat-dialog-title">
+    <div class="chat-dialog-head">
+      <div class="chat-dialog-meta">
+        <div class="chat-dialog-title-row">
+          <h2 id="chat-dialog-title">Chat ao vivo</h2>
+          <div class="chat-dialog-badges" id="chat-dialog-badges"></div>
+        </div>
+        <p id="chat-dialog-note">Fixado nesta conversa · não troca se o perfil iniciar outro chat.</p>
+      </div>
+      <div class="chat-dialog-actions">
+        <button class="button secondary" id="chat-autoscroll" type="button" aria-pressed="true">Auto-rolagem</button>
+        <a class="button secondary" id="chat-open-tab" href="#chat=" target="_blank" rel="noopener">Nova aba</a>
+        <button class="icon-button" id="chat-close" type="button" aria-label="Fechar chat">×</button>
+      </div>
+    </div>
+    <div class="chat-feed" id="chat-feed" tabindex="0" aria-live="off"></div>
+    <div class="chat-dialog-foot">
+      <span id="chat-foot-info">Conectando ao stream…</span>
+      <span id="chat-foot-usage"></span>
+    </div>
   </dialog>
   <script type="module" src="/main.js"></script>
 </body>

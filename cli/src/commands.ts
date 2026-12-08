@@ -1,0 +1,394 @@
+import { basename } from "node:path";
+import {
+  DEFAULT_MODELS,
+  normalizeApprovalMode,
+  resolveModelAlias,
+  type ApprovalMode,
+  type ModelCatalogItem,
+  type NovidiaBackendClient,
+  type SessionDetail,
+} from "./backend-client";
+import {
+  formatApprovalModeBadge,
+  formatModelLabel,
+  formatTurnDiffSummary,
+} from "./format";
+
+export interface SlashCommandSpec {
+  name: string;
+  aliases: readonly string[];
+  usage: string;
+  description: string;
+  argHints?: readonly string[];
+}
+
+export const SLASH_COMMANDS: readonly SlashCommandSpec[] = [
+  {
+    name: "new",
+    aliases: [],
+    usage: "/new [title]",
+    description: "Create a new session in the current workspace",
+  },
+  {
+    name: "sessions",
+    aliases: ["session"],
+    usage: "/sessions [id]",
+    description: "List workspace sessions or switch to session <id>",
+  },
+  {
+    name: "model",
+    aliases: ["m"],
+    usage: "/model [id]",
+    description: "Switch active model (or open model picker)",
+    argHints: ["orchestrator", "glm", "minimax", "inkling", "kimi"],
+  },
+  {
+    name: "mode",
+    aliases: ["approval"],
+    usage: "/mode [normal|accept_edits|yolo]",
+    description: "View or change tool approval mode",
+    argHints: ["normal", "accept_edits", "yolo"],
+  },
+  {
+    name: "btw",
+    aliases: [],
+    usage: "/btw <question>",
+    description: "Ask a side question without interrupting the main session",
+  },
+  {
+    name: "plan",
+    aliases: [],
+    usage: "/plan [on|off|task]",
+    description: "Toggle plan mode or ask the agent to draft an implementation plan",
+    argHints: ["on", "off"],
+  },
+  {
+    name: "compact",
+    aliases: [],
+    usage: "/compact",
+    description: "Compact session conversation history",
+  },
+  {
+    name: "diff",
+    aliases: [],
+    usage: "/diff",
+    description: "Show file changes recorded in the current session",
+  },
+  {
+    name: "backend",
+    aliases: ["status"],
+    usage: "/backend",
+    description: "Inspect shared Novidia backend status and orchestrator state",
+  },
+  {
+    name: "help",
+    aliases: ["h", "?"],
+    usage: "/help",
+    description: "Show slash commands and keyboard shortcuts",
+  },
+  {
+    name: "quit",
+    aliases: ["exit", "q"],
+    usage: "/quit",
+    description: "Exit the Novidia CLI",
+  },
+];
+
+export interface ParsedSlashCommand {
+  name: string;
+  args: string;
+  raw: string;
+}
+
+export function parseSlashCommand(input: string): ParsedSlashCommand | null {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/")) return null;
+  const body = trimmed.slice(1);
+  if (!body) return { name: "help", args: "", raw: trimmed };
+  const spaceIdx = body.search(/\s/);
+  if (spaceIdx === -1) {
+    return { name: body.toLowerCase(), args: "", raw: trimmed };
+  }
+  return {
+    name: body.slice(0, spaceIdx).toLowerCase(),
+    args: body.slice(spaceIdx + 1).trim(),
+    raw: trimmed,
+  };
+}
+
+export function findSlashCommandSpec(name: string): SlashCommandSpec | undefined {
+  const lower = name.toLowerCase();
+  return SLASH_COMMANDS.find(
+    (cmd) => cmd.name === lower || cmd.aliases.includes(lower),
+  );
+}
+
+export function matchSlashCommands(input: string): SlashCommandSpec[] {
+  const trimmed = input.trimStart();
+  if (!trimmed.startsWith("/")) return [];
+  const prefix = trimmed.slice(1).split(/\s+/)[0]?.toLowerCase() ?? "";
+  if (!prefix) return [...SLASH_COMMANDS];
+  return SLASH_COMMANDS.filter(
+    (cmd) =>
+      cmd.name.startsWith(prefix) ||
+      cmd.aliases.some((alias) => alias.startsWith(prefix)),
+  );
+}
+
+export interface SlashCommandContext {
+  client: NovidiaBackendClient;
+  cwd: string;
+  sessionId: string;
+  model: string;
+  approvalMode: ApprovalMode;
+  planMode: boolean;
+  color?: boolean;
+  availableModels?: readonly ModelCatalogItem[];
+  setSession(session: SessionDetail): void;
+  setModel(model: string): void;
+  setApprovalMode(mode: ApprovalMode): void;
+  setPlanMode(enabled: boolean): void;
+  print(text: string): void;
+  printError(text: string): void;
+  openModelPicker?: () => void;
+  quit?: () => void;
+  onSessionMessageSent?: () => void;
+}
+
+export interface SlashCommandResult {
+  handled: boolean;
+  shouldQuit?: boolean;
+}
+
+export function formatHelpText(): string {
+  const lines = [
+    "Slash Commands:",
+    ...SLASH_COMMANDS.map((cmd) => `  ${cmd.usage.padEnd(34)} ${cmd.description}`),
+    "",
+    "Keyboard Shortcuts:",
+    "  Shift+Tab     Cycle approval mode (Normal -> Accept Edits -> YOLO)",
+    "  Ctrl+M        Open interactive model picker",
+    "  Ctrl+C        Cancel active turn (press again / when idle to exit)",
+    "  Ctrl+L        Redraw screen",
+    "  Shift+Enter   Insert newline in prompt (or Alt+Enter / Ctrl+J)",
+    "  Tab           Complete /slash command",
+  ];
+  return lines.join("\n");
+}
+
+export async function executeSlashCommand(
+  ctx: SlashCommandContext,
+  input: string,
+): Promise<SlashCommandResult> {
+  const parsed = parseSlashCommand(input);
+  if (!parsed) return { handled: false };
+
+  const spec = findSlashCommandSpec(parsed.name);
+  if (!spec) {
+    ctx.printError(`Unknown command "/${parsed.name}". Type /help for available commands.`);
+    return { handled: true };
+  }
+
+  switch (spec.name) {
+    case "help": {
+      ctx.print(formatHelpText());
+      return { handled: true };
+    }
+
+    case "quit": {
+      ctx.quit?.();
+      return { handled: true, shouldQuit: true };
+    }
+
+    case "new": {
+      const title = parsed.args || `${basename(ctx.cwd) || "Novidia"} (${new Date().toLocaleTimeString()})`;
+      const created = await ctx.client.createSession({
+        title,
+        model: ctx.model,
+        workspace: ctx.cwd,
+      });
+      ctx.setSession(created);
+      ctx.print(`Started new session ${created.id} (${created.title})`);
+      return { handled: true };
+    }
+
+    case "sessions": {
+      const sessions = await ctx.client.listSessions(ctx.cwd);
+      const targetArg = parsed.args.trim();
+      if (targetArg) {
+        let targetId = targetArg;
+        if (/^\d+$/.test(targetArg)) {
+          const idx = Number(targetArg) - 1;
+          if (idx >= 0 && idx < sessions.length) {
+            targetId = sessions[idx]!.id;
+          }
+        }
+        const detail = await ctx.client.getSession(targetId);
+        ctx.setSession(detail);
+        if (detail.model) ctx.setModel(detail.model);
+        ctx.print(
+          `Switched to session ${detail.id} (${detail.title || "Untitled"}) [${detail.messages.length} messages]`,
+        );
+        return { handled: true };
+      }
+
+      if (sessions.length === 0) {
+        ctx.print(`No sessions found for workspace ${ctx.cwd}. Use /new to create one.`);
+        return { handled: true };
+      }
+      const lines = [`Sessions for ${basename(ctx.cwd) || ctx.cwd}:`];
+      sessions.forEach((s, index) => {
+        const activeMark = s.id === ctx.sessionId ? "*" : " ";
+        const count = s.messageCount ?? s.message_count ?? 0;
+        lines.push(
+          `  ${activeMark} [${index + 1}] ${s.id}  ${s.title || "Untitled"}  (${s.state}, ${count} msgs)`,
+        );
+      });
+      lines.push("Use /sessions <id or #> to switch.");
+      ctx.print(lines.join("\n"));
+      return { handled: true };
+    }
+
+    case "model": {
+      if (!parsed.args) {
+        if (ctx.openModelPicker) {
+          ctx.openModelPicker();
+          return { handled: true };
+        }
+        const models = ctx.availableModels?.length ? ctx.availableModels : DEFAULT_MODELS;
+        const lines = [
+          `Active model: ${formatModelLabel(ctx.model)} (${ctx.model})`,
+          "Available models:",
+          ...models.map((m) => `  ${m.id === ctx.model ? "*" : " "} ${m.id} (${m.name})`),
+        ];
+        ctx.print(lines.join("\n"));
+        return { handled: true };
+      }
+      const resolved = resolveModelAlias(parsed.args);
+      ctx.setModel(resolved);
+      ctx.print(`Active model set to ${formatModelLabel(resolved)} (${resolved})`);
+      return { handled: true };
+    }
+
+    case "mode": {
+      if (!parsed.args) {
+        ctx.print(
+          `Approval mode: ${formatApprovalModeBadge(ctx.approvalMode, { color: ctx.color })} (${ctx.approvalMode})\nUsage: /mode normal | accept_edits | yolo`,
+        );
+        return { handled: true };
+      }
+      const next =
+        parsed.args.toLowerCase() === "next"
+          ? await ctx.client.cycleApprovalMode(ctx.approvalMode)
+          : (() => {
+              const normalized = normalizeApprovalMode(parsed.args);
+              if (!normalized) return null;
+              return ctx.client.setApprovalMode(normalized);
+            })();
+      if (!next) {
+        ctx.printError(`Invalid mode "${parsed.args}". Choose normal, accept_edits, or yolo.`);
+        return { handled: true };
+      }
+      const updated = await next;
+      ctx.setApprovalMode(updated);
+      ctx.print(`Approval mode set to ${formatApprovalModeBadge(updated, { color: ctx.color })}`);
+      return { handled: true };
+    }
+
+    case "btw": {
+      if (!parsed.args) {
+        ctx.printError("Usage: /btw <question>");
+        return { handled: true };
+      }
+      const res = await ctx.client.askBtw(ctx.sessionId, parsed.args, ctx.model);
+      const label = res.model ? ` (${formatModelLabel(res.model)})` : "";
+      ctx.print(`[btw${label}] ${res.answer}`);
+      return { handled: true };
+    }
+
+    case "plan": {
+      const arg = parsed.args.trim();
+      const lower = arg.toLowerCase();
+      if (!arg) {
+        const next = !ctx.planMode;
+        ctx.setPlanMode(next);
+        ctx.print(`Plan mode ${next ? "enabled (read-only planning guidance)" : "disabled"}.`);
+        return { handled: true };
+      }
+      if (lower === "on") {
+        ctx.setPlanMode(true);
+        ctx.print("Plan mode enabled.");
+        return { handled: true };
+      }
+      if (lower === "off" || lower === "clear") {
+        ctx.setPlanMode(false);
+        ctx.print("Plan mode disabled.");
+        return { handled: true };
+      }
+      ctx.setPlanMode(true);
+      await ctx.client.sendMessage(ctx.sessionId, {
+        text: `[Plan mode: explore and propose a concise implementation plan without modifying files]\n\n${arg}`,
+        model: ctx.model,
+      });
+      ctx.onSessionMessageSent?.();
+      return { handled: true };
+    }
+
+    case "compact": {
+      await ctx.client.sendMessage(ctx.sessionId, {
+        text: "/compact",
+        model: ctx.model,
+      });
+      ctx.onSessionMessageSent?.();
+      ctx.print("Requested session compaction…");
+      return { handled: true };
+    }
+
+    case "diff": {
+      const res = await ctx.client.getSessionDiffs(ctx.sessionId);
+      ctx.print(
+        formatTurnDiffSummary(res.diffs ?? [], {
+          color: ctx.color,
+          includePatches: true,
+        }),
+      );
+      return { handled: true };
+    }
+
+    case "backend": {
+      const [info, state] = await Promise.all([
+        ctx.client.getBackendInfo(),
+        ctx.client.getBackendState().catch(() => null),
+      ]);
+      const lines = [
+        `Backend URL:   ${info.url}`,
+        `Backend PID:   ${info.pid || "unknown"}`,
+        `Version:       ${info.version}`,
+        `Rust Host:     ${info.host_connected ? `connected (${info.host_url})` : "disconnected"}`,
+      ];
+      if (state) {
+        const accounts = Array.isArray((state as Record<string, unknown>).accounts)
+          ? ((state as Record<string, unknown>).accounts as Array<Record<string, unknown>>)
+          : [];
+        const activeReqs = Array.isArray((state as Record<string, unknown>).activeRequests)
+          ? ((state as Record<string, unknown>).activeRequests as unknown[]).length
+          : 0;
+        const orch = (state as Record<string, unknown>).orchestrator as
+          | { config?: { strategy?: string }; summary?: { leader?: string | null } }
+          | undefined;
+        lines.push(`Accounts:      ${accounts.length}`);
+        lines.push(`Active Reqs:   ${activeReqs}`);
+        if (orch) {
+          lines.push(
+            `Orchestrator:  strategy=${orch.config?.strategy ?? "balanced"}, leader=${orch.summary?.leader ?? "auto"}`,
+          );
+        }
+      }
+      ctx.print(lines.join("\n"));
+      return { handled: true };
+    }
+
+    default:
+      return { handled: false };
+  }
+}

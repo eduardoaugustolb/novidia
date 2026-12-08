@@ -1,0 +1,19 @@
+[package]
+name = "novidia-terminal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "PTY and pipe backed terminal sessions with a minimal ANSI parser and bounded scrollback"
+
+[dependencies]
+libc = "0.2"
+nix = { version = "0.31", features = ["term", "process", "signal"] }
+serde = { workspace = true }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+
+[dev-dependencies]
+libc = "0.2"
+tokio = { version = "1", features = ["full", "test-util"] }

@@ -1,0 +1,5 @@
+{
+  "maxFiles": 500,
+  "maxLines": 120000,
+  "maxCommits": 8
+}

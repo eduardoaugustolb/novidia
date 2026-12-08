@@ -1,0 +1,29 @@
+[package]
+name = "novidia-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Aplicativo nativo do NVIDIA Playground Proxy"
+license = "MIT"
+
+[dependencies]
+getrandom = "0.3"
+gpui = "0.2.2"
+novidia-host = { path = "../crates/host" }
+novidia-runtime = { path = "../crates/runtime" }
+novidia-terminal = { path = "../crates/terminal" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tokio = { workspace = true }
+
+[patch.crates-io]
+# xattr 0.2.3 usa libc::ENOATTR, removido do libc para Linux; no Linux o valor
+# é idêntico a ENODATA, então o crate é vendorizado com essa correção mínima.
+xattr = { path = "vendor/xattr" }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,15 @@
+[package]
+name = "novidia-guard-tools"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Guardas de loop do agente: lembrete de repetição de tool calls e adaptadores de integração."
+
+[dependencies]
+novidia-agent = { path = "../agent" }
+novidia-team = { path = "../team" }
+async-trait = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
