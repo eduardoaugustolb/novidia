@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { BrowserContext, Page } from "playwright";
 import { adapters, defaultModel, selectModel, type Model } from "./models";
@@ -318,8 +318,9 @@ async function main() {
         maxRequestBodySize: 16 * 1024 * 1024,
         fetch(request, server) {
           server.timeout(request, 0);
-          return supervisor.handler(request);
+          return supervisor.handleFetch(request, server as any);
         },
+        websocket: supervisor.websocket as any,
       });
       try {
         await supervisor.start(server.url.origin);
@@ -347,7 +348,19 @@ async function main() {
           process.off("SIGTERM", stop);
           process.off("SIGUSR2", reload);
           process.off("SIGHUP", reload);
+          const removeOwnedBackendFile = async () => {
+            const { resolveNovidiaHome } = await import("./backend-hub");
+            const backendFile = join(resolveNovidiaHome(), "backend.json");
+            const raw = await readFile(backendFile, "utf8").catch(() => "");
+            if (raw) {
+              const parsed = JSON.parse(raw) as { pid?: unknown };
+              if (parsed?.pid === process.pid) {
+                await rm(backendFile, { force: true }).catch(() => {});
+              }
+            }
+          };
           void rm(supervisorFile, { force: true }).catch(() => {})
+            .then(() => removeOwnedBackendFile().catch(() => {}))
             .then(() => supervisor.close())
             .finally(() => {
               void server.stop(true);

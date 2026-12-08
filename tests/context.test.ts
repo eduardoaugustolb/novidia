@@ -1,5 +1,55 @@
 import { describe, expect, test } from "bun:test";
-import { optimizeContextMessages } from "../src/proxy/context";
+import { optimizeContextMessages, sanitizeToolMessages } from "../src/proxy/context";
+
+describe("sanitizeToolMessages", () => {
+  test("converte tool órfã, sem tool_calls antes, em resultado de usuário", () => {
+    const messages = [
+      { role: "user", content: "a" },
+      { role: "tool", tool_call_id: "c1", content: "saída da ferramenta" },
+    ];
+    expect(sanitizeToolMessages(messages)).toEqual([
+      { role: "user", content: "a" },
+      { role: "user", content: "[Resultado de ferramenta]\nsaída da ferramenta" },
+    ]);
+  });
+
+  test("normaliza tool_call_id numérico do assistente e da tool para texto", () => {
+    const messages = [
+      { role: "user", content: "a" },
+      { role: "assistant", tool_calls: [{ id: 7, type: "function", function: { name: "t", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: 7, content: "resultado" },
+    ];
+    expect(sanitizeToolMessages(messages)).toEqual([
+      { role: "user", content: "a" },
+      { role: "assistant", tool_calls: [{ id: "7", type: "function", function: { name: "t", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "7", content: "resultado" },
+    ]);
+  });
+
+  test("preserva imagens ao converter tool órfã em resultado de usuário", () => {
+    const image = { type: "image_url", image_url: { url: "https://example.com/a.png" } };
+    const messages = [
+      { role: "user", content: "a" },
+      { role: "tool", tool_call_id: "compactada", content: [{ type: "text", text: "captura" }, image] },
+    ];
+    expect(sanitizeToolMessages(messages)).toEqual([
+      { role: "user", content: "a" },
+      {
+        role: "user",
+        content: [{ type: "text", text: "[Resultado de ferramenta]" }, { type: "text", text: "captura" }, image],
+      },
+    ]);
+  });
+
+  test("mantém tool bem formada depois de um assistant com tool_calls", () => {
+    const messages = [
+      { role: "user", content: "a" },
+      { role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "t", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "c1", content: "ok" },
+    ];
+    expect(sanitizeToolMessages(messages)).toEqual(messages);
+  });
+});
 
 describe("optimizeContextMessages", () => {
   test("mantém mensagens intactas abaixo do softBudgetTokens (preserva prefix cache)", () => {

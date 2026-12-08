@@ -1,7 +1,16 @@
 import { Database } from "bun:sqlite";
+import { basename, resolve } from "node:path";
 import type { NamedItem, TelemetryEvent, TelemetryRun } from "./telemetry";
 
 export type DashboardSettings = Record<string, string | number | boolean>;
+
+export type ProjectRecord = {
+  id: string;
+  name: string;
+  path: string;
+  last_opened_at: string;
+  created_at: string;
+};
 
 export type OrchestratorOutcomeRecord = {
   at?: string;
@@ -10,6 +19,7 @@ export type OrchestratorOutcomeRecord = {
   transport?: string;
   source: "orchestrator" | "benchmark" | "direct";
   decision_reason?: string;
+  task_kind?: string | null;
   ok: boolean;
   timed_out?: boolean;
   failure_kind?: string;
@@ -29,6 +39,7 @@ export type OrchestratorOutcomeRow = {
   transport: string | null;
   source: "orchestrator" | "benchmark" | "direct";
   decision_reason: string | null;
+  task_kind: string | null;
   ok: number;
   timed_out: number;
   failure_kind: string | null;
@@ -186,11 +197,19 @@ export function openDashboardState(path: string) {
     CREATE TABLE IF NOT EXISTS orchestrator_outcomes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       at TEXT NOT NULL, day TEXT NOT NULL, model TEXT NOT NULL, account TEXT, transport TEXT,
-      source TEXT NOT NULL, decision_reason TEXT,
+      source TEXT NOT NULL, decision_reason TEXT, task_kind TEXT,
       ok INTEGER NOT NULL, timed_out INTEGER NOT NULL DEFAULT 0, failure_kind TEXT,
       ttft_ms INTEGER, duration_ms INTEGER NOT NULL, output_tokens INTEGER NOT NULL DEFAULT 0,
       tokens_per_sec REAL, failover_from TEXT
     );
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      path TEXT NOT NULL UNIQUE,
+      last_opened_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS projects_last_opened ON projects(last_opened_at DESC);
     CREATE TABLE IF NOT EXISTS vision_config (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       value TEXT NOT NULL
@@ -236,6 +255,10 @@ export function openDashboardState(path: string) {
     CREATE INDEX IF NOT EXISTS request_timings_at ON request_timings(at);
     CREATE INDEX IF NOT EXISTS request_timings_model_at ON request_timings(model, at DESC);
   `);
+  const outcomeColumns = db.query<{ name: string }, []>("PRAGMA table_info(orchestrator_outcomes)").all();
+  if (!outcomeColumns.some(col => col.name === "task_kind")) {
+    db.exec("ALTER TABLE orchestrator_outcomes ADD COLUMN task_kind TEXT");
+  }
   const record = db.prepare(`
     INSERT INTO usage_by_account VALUES (?, ?, ?, 1, ?, ?, ?)
     ON CONFLICT(day, model, account) DO UPDATE SET calls = calls + 1,
@@ -262,9 +285,9 @@ export function openDashboardState(path: string) {
   `);
   const insertOrchestratorOutcome = db.prepare(`
     INSERT INTO orchestrator_outcomes (
-      at, day, model, account, transport, source, decision_reason,
+      at, day, model, account, transport, source, decision_reason, task_kind,
       ok, timed_out, failure_kind, ttft_ms, duration_ms, output_tokens, tokens_per_sec, failover_from
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertVisionOutcome = db.prepare(`
     INSERT INTO vision_outcomes (
@@ -431,7 +454,7 @@ export function openDashboardState(path: string) {
       db.transaction(() => {
         insertOrchestratorOutcome.run(
           at, day, outcome.model, outcome.account ?? null, outcome.transport ?? null,
-          outcome.source, outcome.decision_reason ?? null,
+          outcome.source, outcome.decision_reason ?? null, outcome.task_kind ?? null,
           outcome.ok ? 1 : 0, outcome.timed_out ? 1 : 0, outcome.failure_kind ?? null,
           outcome.ttft_ms === undefined ? null : Math.max(0, Math.round(outcome.ttft_ms)),
           Math.max(0, Math.round(outcome.duration_ms)),
@@ -450,7 +473,7 @@ export function openDashboardState(path: string) {
     },
     orchestratorOutcomes(limit = 300): OrchestratorOutcomeRow[] {
       return db.query<OrchestratorOutcomeRow, [number]>(`
-        SELECT id, at, day, model, account, transport, source, decision_reason,
+        SELECT id, at, day, model, account, transport, source, decision_reason, task_kind,
           ok, timed_out, failure_kind, ttft_ms, duration_ms, output_tokens, tokens_per_sec, failover_from
         FROM orchestrator_outcomes ORDER BY id DESC LIMIT ?
       `).all(limit);
@@ -533,6 +556,46 @@ export function openDashboardState(path: string) {
     },
     resetTimings() {
       db.run("DELETE FROM request_timings");
+    },
+    listProjects(): ProjectRecord[] {
+      return db.query<ProjectRecord, []>(`
+        SELECT id, name, path, last_opened_at, created_at
+        FROM projects ORDER BY last_opened_at DESC, created_at DESC
+      `).all();
+    },
+    upsertProject(input: { name?: string; path: string }): ProjectRecord {
+      const rawPath = typeof input.path === "string" ? input.path.trim() : "";
+      if (!rawPath) throw new Error("Caminho do projeto obrigatório.");
+      const normalizedPath = resolve(rawPath);
+      const nowIso = new Date().toISOString();
+      const existing = db.query<ProjectRecord, [string]>(
+        "SELECT id, name, path, last_opened_at, created_at FROM projects WHERE path = ?",
+      ).get(normalizedPath);
+      if (existing) {
+        const nextName = input.name?.trim() || existing.name;
+        db.run("UPDATE projects SET name = ?, last_opened_at = ? WHERE id = ?", [nextName, nowIso, existing.id]);
+        return { ...existing, name: nextName, last_opened_at: nowIso };
+      }
+      const id = crypto.randomUUID();
+      const name = input.name?.trim() || basename(normalizedPath) || normalizedPath;
+      db.run(
+        "INSERT INTO projects (id, name, path, last_opened_at, created_at) VALUES (?, ?, ?, ?, ?)",
+        [id, name, normalizedPath, nowIso, nowIso],
+      );
+      return { id, name, path: normalizedPath, last_opened_at: nowIso, created_at: nowIso };
+    },
+    removeProject(id: string): boolean {
+      const res = db.run("DELETE FROM projects WHERE id = ?", [id]);
+      return res.changes > 0;
+    },
+    touchProject(id: string): ProjectRecord | null {
+      const existing = db.query<ProjectRecord, [string]>(
+        "SELECT id, name, path, last_opened_at, created_at FROM projects WHERE id = ?",
+      ).get(id);
+      if (!existing) return null;
+      const nowIso = new Date().toISOString();
+      db.run("UPDATE projects SET last_opened_at = ? WHERE id = ?", [nowIso, id]);
+      return { ...existing, last_opened_at: nowIso };
     },
     close: () => db.close(),
   };

@@ -1,8 +1,22 @@
 import type { openDashboardState, OrchestratorOutcomeRecord, OrchestratorOutcomeRow } from "../dashboard-state";
 import { adapters, allModels, type Model } from "../models";
 import type { Failure } from "./failures";
+import { hasImagesInMessages } from "./vision";
 
 export type OrchestratorStrategy = "balanced" | "fastest" | "reliable";
+export type WaiterTaskKind = "planning" | "coding" | "extreme";
+
+export type WaiterRouting = {
+  planning: Model[];
+  coding: Model[];
+  extreme: Model[];
+};
+
+export type RequestTaskClassification = {
+  task: WaiterTaskKind;
+  reason: string;
+  hasImages: boolean;
+};
 
 export type OrchestratorConfig = {
   models: Model[];
@@ -14,10 +28,15 @@ export type OrchestratorConfig = {
   strategy: OrchestratorStrategy;
   circuitBreakerFailures: number;
   circuitBreakerCooldownMs: number;
+  waiterEnabled: boolean;
+  waiterRouting: WaiterRouting;
+  extremeContextChars: number;
+  autoEscalateOnError: boolean;
 };
 
 export type OrchestratorDecisionReason =
   | OrchestratorStrategy
+  | "waiter"
   | "benchmark"
   | "recovery"
   | "failover"
@@ -34,6 +53,17 @@ export type OrchestratorPlan = {
   primary: Model;
   reason: OrchestratorDecisionReason;
   candidates: OrchestratorCandidate[];
+  task?: WaiterTaskKind;
+  taskReason?: string;
+  hasImages?: boolean;
+};
+
+export type OrchestratorPlanContext = {
+  task?: WaiterTaskKind;
+  reason?: string;
+  hasImages?: boolean;
+  body?: unknown;
+  headers?: Headers | Record<string, string | undefined>;
 };
 
 export type ModelSnapshot = {
@@ -72,6 +102,7 @@ export type OrchestratorRecentEntry = {
   transport: string | null;
   source: "orchestrator" | "benchmark" | "direct";
   decision_reason: string | null;
+  task_kind: string | null;
   ok: boolean;
   timed_out: boolean;
   failure_kind: string | null;
@@ -117,6 +148,41 @@ export type OrchestratorSnapshot = {
 const WINDOW_SIZE = 40;
 const EWMA_ALPHA = 0.35;
 const STRATEGIES: readonly OrchestratorStrategy[] = ["balanced", "fastest", "reliable"];
+const WAITER_TASKS: readonly WaiterTaskKind[] = ["planning", "coding", "extreme"];
+const CODING_TOOLS = new Set([
+  "edit_file",
+  "write_file",
+  "run_command",
+  "bash",
+  "delete_file",
+  "move_file",
+  "apply_patch",
+  "create_directory",
+  "edit",
+  "write",
+]);
+const ERROR_PATTERN = /\b(error|exception|traceback|panic|failed|stack trace|segfault|enoent|econnrefused|syntaxerror|typeerror|referenceerror|exit code [1-9]\d*|compilation failed|cargo error|test failed|rust_backtrace)\b/i;
+const EXTREME_MARKER_PATTERN = /\b(deep debug(ging)?|security audit|auditoria de seguran[çc]a|reverse engineer(ing)?|engenharia reversa|complex concurrency|concorr[êe]ncia complexa|algorithmic design|design algor[íi]tmico|multi-file[\w\s-]*refactor|refator[aã][çc][ãa]o[\w\s-]*m[úu]ltiplos arquivos|deadlock|race condition|memory leak|exploit|vulnerability scan)\b/i;
+const CODE_BLOCK_PATTERN = /```[\s\S]*?```/;
+const DIFF_HUNK_PATTERN = /^(?:@@\s*-\d+|\+\+\+\s+\S|---\s+\S|diff --git )/m;
+const FILE_PATH_PATTERN = /(?:^|[\s`'"(])(?:(?:[\w.-]+\/)+[\w.-]+\.[a-z0-9]{1,8}|[\w-]+\.(?:ts|tsx|js|jsx|rs|py|go|toml|sql|sh|css|html|json|ya?ml|c|cpp|h))\b/i;
+const CODING_VERB_PATTERN = /\b(implement|implementar|fix|corrigir|consertar|editar|edit|refactor|refatorar|compilar|compile|debug|patch|escrever c[óo]digo|write code|add method|adicionar m[ée]todo)\b/i;
+const CODING_KEYWORD_PATTERN = /\b(implement|implementar|fix|corrigir|consertar|criar|create|editar|edit|refactor|refatorar|test|testar|bug|fun[çc][ãa]o|function|endpoint|compilar|compile|cargo|typescript|rust|patch|debug)\b/i;
+const PLANNING_INTENT_PATTERN = /\b(plan|planej\w*|architecture|arquitetura|brainstorm\w*|design|explain|explicar|explique|summarize|resumir|review|revisar|docs|documenta[çc][ãa]o|compare|comparar|what is|o que [ée]|how does|como funciona)\b/i;
+
+export const defaultWaiterRouting = (): WaiterRouting => ({
+  planning: ["z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"],
+  coding: ["thinkingmachines/inkling-2-small"],
+  extreme: ["moonshotai/kimi-k3.1-pro"],
+});
+
+function cloneWaiterRouting(routing: WaiterRouting): WaiterRouting {
+  return {
+    planning: [...routing.planning],
+    coding: [...routing.coding],
+    extreme: [...routing.extreme],
+  };
+}
 
 export const defaultOrchestratorConfig = (): OrchestratorConfig => ({
   models: [...allModels],
@@ -132,6 +198,10 @@ export const defaultOrchestratorConfig = (): OrchestratorConfig => ({
   strategy: "balanced",
   circuitBreakerFailures: 3,
   circuitBreakerCooldownMs: 60_000,
+  waiterEnabled: true,
+  waiterRouting: defaultWaiterRouting(),
+  extremeContextChars: 48_000,
+  autoEscalateOnError: true,
 });
 
 function clampInt(value: unknown, label: string, min: number, max: number): number {
@@ -139,6 +209,19 @@ function clampInt(value: unknown, label: string, min: number, max: number): numb
     throw new Error(`${label} deve ser um inteiro entre ${min} e ${max}.`);
   }
   return value;
+}
+
+function validateModelList(value: unknown, label: string): Model[] {
+  if (!Array.isArray(value)) throw new Error(`${label} deve ser um array.`);
+  const unique: Model[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !Object.hasOwn(adapters, item)) {
+      throw new Error(`Modelo desconhecido no orquestrador: ${String(item)}.`);
+    }
+    if (!unique.includes(item as Model)) unique.push(item as Model);
+  }
+  if (!unique.length) throw new Error(`${label} deve conter pelo menos um modelo.`);
+  return unique;
 }
 
 export function validateOrchestratorConfig(
@@ -149,19 +232,14 @@ export function validateOrchestratorConfig(
     throw new Error("Configuração do orquestrador inválida.");
   }
   const input = patch as Record<string, unknown>;
-  const next: OrchestratorConfig = { ...current, models: [...current.models] };
+  const next: OrchestratorConfig = {
+    ...current,
+    models: [...current.models],
+    waiterRouting: cloneWaiterRouting(current.waiterRouting),
+  };
 
   if (Object.hasOwn(input, "models")) {
-    if (!Array.isArray(input.models)) throw new Error("A lista de modelos deve ser um array.");
-    const unique: Model[] = [];
-    for (const item of input.models) {
-      if (typeof item !== "string" || !Object.hasOwn(adapters, item)) {
-        throw new Error(`Modelo desconhecido no orquestrador: ${String(item)}.`);
-      }
-      if (!unique.includes(item as Model)) unique.push(item as Model);
-    }
-    if (!unique.length) throw new Error("Selecione pelo menos um modelo para o orquestrador.");
-    next.models = unique;
+    next.models = validateModelList(input.models, "A lista de modelos");
   }
   if (Object.hasOwn(input, "responseTimeoutMs")) {
     next.responseTimeoutMs = clampInt(input.responseTimeoutMs, "Janela de resposta (ms)", 200, 300_000);
@@ -190,7 +268,222 @@ export function validateOrchestratorConfig(
   if (Object.hasOwn(input, "circuitBreakerCooldownMs")) {
     next.circuitBreakerCooldownMs = clampInt(input.circuitBreakerCooldownMs, "Cooldown do circuito (ms)", 500, 600_000);
   }
+  if (Object.hasOwn(input, "waiterEnabled")) {
+    if (typeof input.waiterEnabled !== "boolean") {
+      throw new Error("waiterEnabled deve ser um booleano.");
+    }
+    next.waiterEnabled = input.waiterEnabled;
+  }
+  if (Object.hasOwn(input, "autoEscalateOnError")) {
+    if (typeof input.autoEscalateOnError !== "boolean") {
+      throw new Error("autoEscalateOnError deve ser um booleano.");
+    }
+    next.autoEscalateOnError = input.autoEscalateOnError;
+  }
+  if (Object.hasOwn(input, "extremeContextChars")) {
+    next.extremeContextChars = clampInt(input.extremeContextChars, "Limite de contexto extremo (chars)", 1_000, 2_000_000);
+  }
+  if (Object.hasOwn(input, "waiterRouting")) {
+    if (!input.waiterRouting || typeof input.waiterRouting !== "object" || Array.isArray(input.waiterRouting)) {
+      throw new Error("waiterRouting deve ser um objeto com tiers planning, coding e extreme.");
+    }
+    const routingInput = input.waiterRouting as Record<string, unknown>;
+    for (const tier of WAITER_TASKS) {
+      if (Object.hasOwn(routingInput, tier)) {
+        next.waiterRouting[tier] = validateModelList(routingInput[tier], `waiterRouting.${tier}`);
+      }
+    }
+  }
   return next;
+}
+
+function getHeaderCaseInsensitive(
+  headers: Headers | Record<string, string | undefined> | undefined,
+  name: string,
+): string | undefined {
+  if (!headers) return undefined;
+  if (headers instanceof Headers) return headers.get(name) ?? undefined;
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target && typeof value === "string") return value;
+  }
+  return undefined;
+}
+
+function extractMessageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const part of content) {
+    if (typeof part === "string") {
+      parts.push(part);
+    } else if (part && typeof part === "object") {
+      const record = part as Record<string, unknown>;
+      if (typeof record.text === "string") parts.push(record.text);
+      else if (typeof record.content === "string") parts.push(record.content);
+    }
+  }
+  return parts.join("\n");
+}
+
+function detectImages(messages: unknown[]): boolean {
+  if (hasImagesInMessages(messages)) return true;
+  for (const item of messages) {
+    if (!item || typeof item !== "object") continue;
+    const content = (item as Record<string, unknown>).content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      if (!part || typeof part !== "object") continue;
+      const type = String((part as Record<string, unknown>).type ?? "").toLowerCase();
+      if (type === "image" || type === "input_image" || type === "image_url") return true;
+    }
+  }
+  return false;
+}
+
+function extractToolNames(msg: Record<string, unknown>): string[] {
+  const names: string[] = [];
+  if (typeof msg.name === "string" && msg.name.trim()) names.push(msg.name.trim().toLowerCase());
+  if (Array.isArray(msg.tool_calls)) {
+    for (const call of msg.tool_calls) {
+      if (!call || typeof call !== "object") continue;
+      const record = call as Record<string, unknown>;
+      const fn = record.function && typeof record.function === "object"
+        ? (record.function as Record<string, unknown>).name
+        : undefined;
+      const name = typeof fn === "string" ? fn : typeof record.name === "string" ? record.name : "";
+      if (name.trim()) names.push(name.trim().toLowerCase());
+    }
+  }
+  if (Array.isArray(msg.content)) {
+    for (const part of msg.content) {
+      if (!part || typeof part !== "object") continue;
+      const block = part as Record<string, unknown>;
+      if (block.type === "tool_use" && typeof block.name === "string" && block.name.trim()) {
+        names.push(block.name.trim().toLowerCase());
+      }
+    }
+  }
+  return names;
+}
+
+function messageHasToolError(msg: Record<string, unknown>): boolean {
+  if (msg.is_error === true) return true;
+  if (Array.isArray(msg.content)) {
+    for (const part of msg.content) {
+      if (!part || typeof part !== "object") continue;
+      const block = part as Record<string, unknown>;
+      if (block.type === "tool_result") {
+        if (block.is_error === true) return true;
+        if (ERROR_PATTERN.test(extractMessageText(block.content))) return true;
+      }
+    }
+  }
+  const role = String(msg.role ?? "").toLowerCase();
+  if (role === "tool" || role === "assistant") {
+    return ERROR_PATTERN.test(extractMessageText(msg.content));
+  }
+  return false;
+}
+
+export function classifyRequestTask(
+  body: unknown,
+  headers?: Headers | Record<string, string | undefined>,
+  options: { extremeContextChars?: number; autoEscalateOnError?: boolean } = {},
+): RequestTaskClassification {
+  const extremeContextChars = options.extremeContextChars ?? 48_000;
+  const autoEscalateOnError = options.autoEscalateOnError ?? true;
+  const bodyObj = body && typeof body === "object" && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : {};
+  const messages = Array.isArray(bodyObj.messages) ? bodyObj.messages : [];
+  const hasImages = detectImages(messages);
+
+  const headerTask = getHeaderCaseInsensitive(headers, "x-novidia-task-kind")?.trim().toLowerCase();
+  if (headerTask && WAITER_TASKS.includes(headerTask as WaiterTaskKind)) {
+    return {
+      task: headerTask as WaiterTaskKind,
+      reason: "header:x-novidia-task-kind",
+      hasImages,
+    };
+  }
+
+  const serializedChars = JSON.stringify(messages).length
+    + (typeof bodyObj.system === "string"
+      ? bodyObj.system.length
+      : bodyObj.system ? JSON.stringify(bodyObj.system).length : 0);
+  if (serializedChars >= extremeContextChars) {
+    return { task: "extreme", reason: "context_chars", hasImages };
+  }
+
+  if (messages.length >= 16) {
+    return { task: "extreme", reason: "conversation_depth", hasImages };
+  }
+
+  const recentTail = messages.slice(-8);
+  if (autoEscalateOnError) {
+    let errorTurns = 0;
+    let toolOrAssistantTurns = 0;
+    let hasHardToolFailure = false;
+    for (const item of recentTail) {
+      if (!item || typeof item !== "object") continue;
+      const msg = item as Record<string, unknown>;
+      const role = String(msg.role ?? "").toLowerCase();
+      if (role === "tool" || role === "assistant") toolOrAssistantTurns++;
+      if (messageHasToolError(msg)) {
+        errorTurns++;
+        const text = extractMessageText(msg.content);
+        if (msg.is_error === true || /\b(traceback|panic|rust_backtrace|exit code [1-9]\d*|compilation failed)\b/i.test(text)) {
+          hasHardToolFailure = true;
+        }
+      }
+    }
+    if (errorTurns >= 2 || (hasHardToolFailure && toolOrAssistantTurns >= 2)) {
+      return { task: "extreme", reason: "error_retry_loop", hasImages };
+    }
+  }
+
+  const userMessages = messages
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object" && (item as Record<string, unknown>).role === "user"));
+  const latestUserText = userMessages.length
+    ? extractMessageText(userMessages[userMessages.length - 1].content).trim()
+    : "";
+  const recentUserText = userMessages.slice(-2).map(m => extractMessageText(m.content)).join("\n");
+
+  if (EXTREME_MARKER_PATTERN.test(recentUserText)) {
+    return { task: "extreme", reason: "extreme_complexity", hasImages };
+  }
+
+  for (const item of messages.slice(-10)) {
+    if (!item || typeof item !== "object") continue;
+    const names = extractToolNames(item as Record<string, unknown>);
+    if (names.some(name => CODING_TOOLS.has(name))) {
+      return { task: "coding", reason: "recent_coding_tool", hasImages };
+    }
+  }
+
+  if (/^\/plan\b/i.test(latestUserText)) {
+    return { task: "planning", reason: "slash_plan", hasImages };
+  }
+
+  const hasCodeOrDiff = CODE_BLOCK_PATTERN.test(latestUserText)
+    || DIFF_HUNK_PATTERN.test(latestUserText)
+    || FILE_PATH_PATTERN.test(latestUserText);
+  if (hasCodeOrDiff) {
+    return { task: "coding", reason: "code_or_file_context", hasImages };
+  }
+
+  const hasActiveCodingVerb = CODING_VERB_PATTERN.test(latestUserText);
+  const hasPlanningIntent = PLANNING_INTENT_PATTERN.test(latestUserText);
+  if (hasPlanningIntent && !hasActiveCodingVerb) {
+    return { task: "planning", reason: "planning_intent", hasImages };
+  }
+
+  if (CODING_KEYWORD_PATTERN.test(latestUserText)) {
+    return { task: "coding", reason: "coding_intent", hasImages };
+  }
+
+  return { task: "planning", reason: "default_planning", hasImages };
 }
 
 type WindowSample = {
@@ -369,6 +662,7 @@ export function createOrchestrator(options: {
       transport: row.transport,
       source: row.source,
       decision_reason: row.decision_reason,
+      task_kind: row.task_kind ?? null,
       ok: row.ok === 1,
       timed_out: row.timed_out === 1,
       failure_kind: row.failure_kind,
@@ -474,11 +768,28 @@ export function createOrchestrator(options: {
     return map;
   }
 
+  type PlanOptions = OrchestratorPlanContext & {
+    availableModels: readonly Model[];
+    hasSlot?: (model: Model) => boolean;
+    now?: number;
+  };
+
   function plan(
-    availableModels: readonly Model[],
-    hasSlot: (model: Model) => boolean = () => true,
-    now = nowFn(),
+    availableModelsOrOpts: readonly Model[] | PlanOptions,
+    hasSlotArg: (model: Model) => boolean = () => true,
+    nowArg = nowFn(),
+    contextArg?: OrchestratorPlanContext,
   ): OrchestratorPlan {
+    const isOptionsObj = !Array.isArray(availableModelsOrOpts);
+    const availableModels = isOptionsObj
+      ? (availableModelsOrOpts as PlanOptions).availableModels
+      : (availableModelsOrOpts as readonly Model[]);
+    const hasSlot = isOptionsObj ? ((availableModelsOrOpts as PlanOptions).hasSlot ?? (() => true)) : hasSlotArg;
+    const now = isOptionsObj ? ((availableModelsOrOpts as PlanOptions).now ?? nowFn()) : nowArg;
+    const context: OrchestratorPlanContext | undefined = isOptionsObj
+      ? (availableModelsOrOpts as PlanOptions)
+      : contextArg;
+
     const eligible = config.models.filter(model => availableModels.includes(model));
     if (!eligible.length) {
       throw new Error("Nenhum modelo habilitado para o orquestrador está disponível nas conexões ativas.");
@@ -496,6 +807,136 @@ export function createOrchestrator(options: {
     const sortByScore = (list: Model[]) => [...list].sort((a, b) => rankScore(b) - rankScore(a));
     const sortOpenByCooldown = (list: Model[]) => [...list].sort((a, b) =>
       statsFor(a).cooldownUntil - statsFor(b).cooldownUntil || metrics.get(b)!.score - metrics.get(a)!.score);
+
+    const hasTaskContext = Boolean(context && (context.task !== undefined || context.body !== undefined));
+    if (config.waiterEnabled && hasTaskContext && context) {
+      const classification: RequestTaskClassification = context.task
+        ? {
+            task: context.task,
+            reason: context.reason ?? "explicit",
+            hasImages: Boolean(context.hasImages),
+          }
+        : classifyRequestTask(context.body, context.headers, {
+            extremeContextChars: config.extremeContextChars,
+            autoEscalateOnError: config.autoEscalateOnError,
+          });
+
+      const tierConfigured = [...config.waiterRouting[classification.task]];
+      const visionPreferredModel: Model = "minimaxai/minimax-m3.1-flash";
+      const preferVisionModel = classification.task === "planning"
+        && classification.hasImages
+        && eligible.includes(visionPreferredModel);
+      if (preferVisionModel) {
+        const idx = tierConfigured.indexOf(visionPreferredModel);
+        if (idx > 0) {
+          tierConfigured.splice(idx, 1);
+          tierConfigured.unshift(visionPreferredModel);
+        } else if (idx === -1) {
+          tierConfigured.unshift(visionPreferredModel);
+        }
+      }
+
+      const tierEligible: Model[] = [];
+      for (const model of tierConfigured) {
+        if (eligible.includes(model) && !tierEligible.includes(model)) tierEligible.push(model);
+      }
+
+      const fallbackBasis: Model[] = [];
+      for (const model of [
+        ...config.waiterRouting.planning,
+        ...config.waiterRouting.coding,
+        ...config.waiterRouting.extreme,
+        ...eligible,
+      ]) {
+        if (eligible.includes(model) && !tierEligible.includes(model) && !fallbackBasis.includes(model)) {
+          fallbackBasis.push(model);
+        }
+      }
+
+      const tierActive = tierEligible.filter(model => metrics.get(model)!.circuit !== "open");
+      const tierOpen = tierEligible.filter(model => metrics.get(model)!.circuit === "open");
+      const otherActive = fallbackBasis.filter(model => metrics.get(model)!.circuit !== "open");
+      const otherOpen = fallbackBasis.filter(model => metrics.get(model)!.circuit === "open");
+
+      const rankTierActive = (list: Model[]): Model[] => {
+        if (preferVisionModel && list.includes(visionPreferredModel)) {
+          const rest = sortByScore(list.filter(model => model !== visionPreferredModel));
+          return [visionPreferredModel, ...rest];
+        }
+        return sortByScore(list);
+      };
+
+      const rankedTierActive = rankTierActive(tierActive);
+      const rankedOtherActive = sortByScore(otherActive);
+      const rankedTierOpen = sortOpenByCooldown(tierOpen);
+      const rankedOtherOpen = sortOpenByCooldown(otherOpen);
+
+      let primary: Model;
+      let primaryReason: OrchestratorDecisionReason;
+      if (rankedTierActive.length) {
+        const probeCandidates = rankedTierActive
+          .map(model => ({ model, info: benchInfo(model, now) }))
+          .filter(item => item.info.needsBench && (item.info.reason === "recovery" || rankedTierActive.length > 1));
+        if (config.exploreEvery > 0 && requestsSinceLastProbe >= config.exploreEvery && probeCandidates.length) {
+          probeCandidates.sort((a, b) => {
+            const rankReason = (r: string | null) => r === "recovery" ? 0 : r === "cold" ? 1 : 2;
+            return rankReason(a.info.reason) - rankReason(b.info.reason)
+              || (hasSlot(b.model) ? 1 : 0) - (hasSlot(a.model) ? 1 : 0)
+              || (statsFor(a.model).lastMeasuredAt ?? 0) - (statsFor(b.model).lastMeasuredAt ?? 0);
+          });
+          primary = probeCandidates[0].model;
+          primaryReason = probeCandidates[0].info.reason === "recovery" ? "recovery" : "benchmark";
+          requestsSinceLastProbe = 0;
+        } else {
+          primary = rankedTierActive[0];
+          primaryReason = "waiter";
+          requestsSinceLastProbe++;
+        }
+      } else if (rankedOtherActive.length) {
+        primary = rankedOtherActive[0];
+        primaryReason = tierEligible.length ? "failover" : "waiter";
+        requestsSinceLastProbe++;
+      } else {
+        const allOpen = [...rankedTierOpen, ...rankedOtherOpen];
+        primary = allOpen[0];
+        primaryReason = "fallback_open";
+      }
+
+      const restTierActive = rankedTierActive.filter(model => model !== primary);
+      const restOtherActive = rankedOtherActive.filter(model => model !== primary);
+      const restTierOpen = rankedTierOpen.filter(model => model !== primary);
+      const restOtherOpen = rankedOtherOpen.filter(model => model !== primary);
+
+      const ordered: OrchestratorCandidate[] = [
+        {
+          model: primary,
+          reason: primaryReason,
+          score: metrics.get(primary)!.score,
+          circuit: metrics.get(primary)!.circuit,
+        },
+        ...[...restTierActive, ...restOtherActive].map(model => ({
+          model,
+          reason: "failover" as const,
+          score: metrics.get(model)!.score,
+          circuit: metrics.get(model)!.circuit,
+        })),
+        ...[...restTierOpen, ...restOtherOpen].map(model => ({
+          model,
+          reason: "fallback_open" as const,
+          score: metrics.get(model)!.score,
+          circuit: metrics.get(model)!.circuit,
+        })),
+      ].slice(0, config.maxFailovers);
+
+      return {
+        primary,
+        reason: primaryReason,
+        candidates: ordered,
+        task: classification.task,
+        taskReason: classification.reason,
+        hasImages: classification.hasImages,
+      };
+    }
 
     let primary: Model;
     let primaryReason: OrchestratorDecisionReason;
@@ -588,6 +1029,7 @@ export function createOrchestrator(options: {
       transport: input.transport ?? null,
       source: input.source,
       decision_reason: input.decision_reason ?? null,
+      task_kind: input.task_kind ?? null,
       ok: input.ok,
       timed_out: timedOut,
       failure_kind: input.failure_kind ?? null,
@@ -732,7 +1174,7 @@ export function createOrchestrator(options: {
     }));
 
     return {
-      config: { ...config, models: [...config.models] },
+      config: { ...config, models: [...config.models], waiterRouting: cloneWaiterRouting(config.waiterRouting) },
       benchmark_running: benchmarkRunning,
       summary: {
         leader,
@@ -754,7 +1196,7 @@ export function createOrchestrator(options: {
   }
 
   return {
-    getConfig: () => ({ ...config, models: [...config.models] }),
+    getConfig: () => ({ ...config, models: [...config.models], waiterRouting: cloneWaiterRouting(config.waiterRouting) }),
     configure,
     plan,
     recordOutcome,

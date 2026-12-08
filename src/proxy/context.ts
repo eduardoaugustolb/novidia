@@ -133,6 +133,65 @@ function hasImagePart(part: unknown): boolean {
  * 3. Ainda acima do `hardBudgetTokens`: poda resultados gigantes recentes e,
  *    se necessário, aplica janela deslizante preservando pares `tool_calls`/`tool`.
  */
+function toolResultAsUserMessage(message: Json): Json {
+  const content = message.content;
+  if (Array.isArray(content)) {
+    const parts: Json[] = [{ type: "text", text: "[Resultado de ferramenta]" }];
+    for (const part of content) {
+      if (!part || typeof part !== "object") continue;
+      const block = part as Json;
+      if (typeof block.text === "string") parts.push({ type: "text", text: block.text });
+      else if (block.type === "image_url" || block.type === "image" || block.image_url) parts.push(block);
+    }
+    return parts.length > 1
+      ? { role: "user", content: parts }
+      : { role: "user", content: "[Resultado de ferramenta vazio]" };
+  }
+  const text = typeof content === "string" ? content : "";
+  return { role: "user", content: text ? `[Resultado de ferramenta]\n${text}` : "[Resultado de ferramenta vazio]" };
+}
+
+function canonicalCallId(value: unknown, fallback: string): string {
+  if (typeof value === "string" && value.length > 0) return value;
+  if (typeof value === "number" || typeof value === "bigint") return String(value);
+  return fallback;
+}
+
+/**
+ * O serviço de inferência da NVIDIA recusa (`400`) uma mensagem `tool` sem
+ * `tool_call_id` de texto ou sem um `assistant` com `tool_calls` antes dela.
+ * Históricos compactados produzem esse formato facilmente. Ids numéricos são
+ * convertidos para texto e a mensagem órfã vira texto de usuário, preservando
+ * a observação sem quebrar o turno.
+ */
+export function sanitizeToolMessages(messages: Json[]): Json[] {
+  let sawToolCalls = false;
+  const sanitized: Json[] = [];
+  for (const message of messages) {
+    if (message?.role === "assistant" && Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+      sawToolCalls = true;
+      const toolCalls = (message.tool_calls as unknown[]).map((call, index) => {
+        if (!call || typeof call !== "object") return call;
+        const id = canonicalCallId((call as Json).id, `call_${sanitized.length}_${index}`);
+        return { ...(call as Json), id };
+      });
+      sanitized.push({ ...message, tool_calls: toolCalls });
+      continue;
+    }
+    if (message?.role === "tool") {
+      const id = canonicalCallId((message as Json).tool_call_id, "");
+      if (sawToolCalls && id) {
+        sanitized.push({ ...message, tool_call_id: id });
+        continue;
+      }
+      sanitized.push(toolResultAsUserMessage(message as Json));
+      continue;
+    }
+    sanitized.push(message);
+  }
+  return sanitized;
+}
+
 export function optimizeContextMessages(
   messages: Json[],
   options?: {

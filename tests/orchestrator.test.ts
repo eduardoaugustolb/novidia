@@ -3,7 +3,7 @@ import type { BrowserContext } from "playwright";
 import { openDashboardState } from "../src/dashboard-state";
 import { createHandler, type Dashboard, type Step } from "../src/http";
 import { allModels, type Model } from "../src/models";
-import { createOrchestrator, defaultOrchestratorConfig } from "../src/proxy/orchestrator";
+import { createOrchestrator, classifyRequestTask, defaultOrchestratorConfig } from "../src/proxy/orchestrator";
 
 function makeDashboard(): { dashboard: Dashboard; state: ReturnType<typeof openDashboardState> } {
   const state = openDashboardState(":memory:");
@@ -86,6 +86,7 @@ test("trata estouro da janela de resposta como falha e faz failover transparente
       responseTimeoutMs: 200,
       stallTimeoutMs: 250,
       exploreEvery: 0,
+      waiterEnabled: false,
     },
   }, dashboard);
 
@@ -421,4 +422,208 @@ test("expõe orchestrator em /v1/models e /api.json com context_length conservad
 test("usa janelas padrão de resposta e entre chunks de 60 s", () => {
   expect(defaultOrchestratorConfig().responseTimeoutMs).toBe(120_000);
   expect(defaultOrchestratorConfig().stallTimeoutMs).toBe(120_000);
+});
+
+test("Garçom Inteligente classifica tarefas (planning, coding, extreme e multimodal)", () => {
+  expect(classifyRequestTask({
+    messages: [{ role: "user", content: "/plan desenhe a arquitetura de cache" }],
+  })).toEqual({ task: "planning", reason: "slash_plan", hasImages: false });
+
+  expect(classifyRequestTask({
+    messages: [{ role: "user", content: "Explain how Rust ownership works" }],
+  })).toEqual({ task: "planning", reason: "planning_intent", hasImages: false });
+
+  expect(classifyRequestTask({
+    messages: [{ role: "user", content: "Implementar endpoint POST /api/projects em src/http.ts" }],
+  })).toMatchObject({ task: "coding", hasImages: false });
+
+  expect(classifyRequestTask({
+    messages: [
+      { role: "assistant", content: null, tool_calls: [{ id: "t1", function: { name: "edit_file", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "t1", content: "ok" },
+      { role: "user", content: "Continue" },
+    ],
+  })).toEqual({ task: "coding", reason: "recent_coding_tool", hasImages: false });
+
+  expect(classifyRequestTask({
+    messages: [
+      { role: "assistant", content: null, tool_calls: [{ id: "t1", function: { name: "run_command", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "t1", content: "Error: cargo compilation failed with exit code 1" },
+      { role: "assistant", content: "Failed again with TypeError in parser" },
+      { role: "user", content: "try again" },
+    ],
+  })).toEqual({ task: "extreme", reason: "error_retry_loop", hasImages: false });
+
+  expect(classifyRequestTask({
+    messages: [{ role: "user", content: "Run a security audit and deep debugging on deadlock race condition" }],
+  })).toEqual({ task: "extreme", reason: "extreme_complexity", hasImages: false });
+
+  expect(classifyRequestTask({
+    messages: Array.from({ length: 16 }, (_, idx) => ({ role: idx % 2 === 0 ? "user" : "assistant", content: "turn " + idx })),
+  })).toEqual({ task: "extreme", reason: "conversation_depth", hasImages: false });
+
+  expect(classifyRequestTask({
+    messages: [{ role: "user", content: "x".repeat(49_000) }],
+  })).toEqual({ task: "extreme", reason: "context_chars", hasImages: false });
+
+  expect(classifyRequestTask({
+    messages: [{
+      role: "user",
+      content: [
+        { type: "text", text: "Descreva a arquitetura desta tela" },
+        { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+      ],
+    }],
+  })).toEqual({ task: "planning", reason: "planning_intent", hasImages: true });
+
+  expect(classifyRequestTask(
+    { messages: [{ role: "user", content: "oi" }] },
+    { "X-Novidia-Task-Kind": "extreme" },
+  )).toEqual({ task: "extreme", reason: "header:x-novidia-task-kind", hasImages: false });
+});
+
+test("Garçom Inteligente roteia por tier, prefere MiniMax com imagem e faz fallback gracioso", () => {
+  let now = 8_000_000;
+  const orch = createOrchestrator({
+    now: () => now,
+    initialConfig: { exploreEvery: 0, circuitBreakerFailures: 2 },
+  });
+
+  const planPlanning = orch.plan(allModels, () => true, now, {
+    body: { messages: [{ role: "user", content: "Planeje a próxima sprint" }] },
+  });
+  expect(planPlanning.task).toBe("planning");
+  expect(planPlanning.primary).toBe("z-ai/glm-5.3-flash");
+
+  const planVision = orch.plan(allModels, () => true, now, {
+    body: {
+      messages: [{
+        role: "user",
+        content: [
+          { type: "text", text: "Analise o diagrama" },
+          { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+        ],
+      }],
+    },
+  });
+  expect(planVision.task).toBe("planning");
+  expect(planVision.hasImages).toBe(true);
+  expect(planVision.primary).toBe("minimaxai/minimax-m3.1-flash");
+
+  const planCoding = orch.plan(allModels, () => true, now, {
+    body: { messages: [{ role: "user", content: "Corrigir bug em src/http.ts" }] },
+  });
+  expect(planCoding.task).toBe("coding");
+  expect(planCoding.primary).toBe("thinkingmachines/inkling-2-small");
+  expect(planCoding.candidates.slice(1, 4).map(c => c.model)).toEqual([
+    "z-ai/glm-5.3-flash",
+    "minimaxai/minimax-m3.1-flash",
+    "moonshotai/kimi-k3.1-pro",
+  ]);
+
+  const planExtreme = orch.plan(allModels, () => true, now, {
+    body: { messages: [{ role: "user", content: "Security audit for multi-file architecture refactor" }] },
+  });
+  expect(planExtreme.task).toBe("extreme");
+  expect(planExtreme.primary).toBe("moonshotai/kimi-k3.1-pro");
+
+  // Abre circuito do inkling -> coding cai graciosamente para glm -> minimax -> kimi.
+  orch.recordOutcome({ model: "thinkingmachines/inkling-2-small", source: "orchestrator", ok: false, duration_ms: 400 }, now);
+  orch.recordOutcome({ model: "thinkingmachines/inkling-2-small", source: "orchestrator", ok: false, duration_ms: 400 }, now);
+  const planCodingFallback = orch.plan(allModels, () => true, now, {
+    body: { messages: [{ role: "user", content: "Implementar função foo()" }] },
+  });
+  expect(planCodingFallback.task).toBe("coding");
+  expect(planCodingFallback.primary).toBe("z-ai/glm-5.3-flash");
+  expect(planCodingFallback.candidates[1].model).toBe("minimaxai/minimax-m3.1-flash");
+  expect(planCodingFallback.candidates[2].model).toBe("moonshotai/kimi-k3.1-pro");
+
+  // Desabilitar waiterEnabled restaura líder puro de benchmark.
+  for (const model of allModels) {
+    orch.recordOutcome({
+      model,
+      source: "benchmark",
+      ok: true,
+      ttft_ms: model === "minimaxai/minimax-m3.1-flash" ? 90 : 800,
+      duration_ms: model === "minimaxai/minimax-m3.1-flash" ? 200 : 1500,
+    }, now);
+  }
+  orch.configure({ waiterEnabled: false });
+  const planDisabled = orch.plan(allModels, () => true, now, {
+    body: { messages: [{ role: "user", content: "Implementar função foo()" }] },
+  });
+  expect(planDisabled.task).toBeUndefined();
+  expect(planDisabled.primary).toBe("minimaxai/minimax-m3.1-flash");
+});
+
+test("HTTP emite x-orchestrator-task, comentário SSE, persiste task_kind e valida configuração do Garçom", async () => {
+  const { dashboard, state } = makeDashboard();
+  const handler = createHandler({} as BrowserContext, async function* (_ctx, model) {
+    if (model === "thinkingmachines/inkling-2-small") {
+      yield { kind: "meta", status: 503, headers: {} };
+      yield { kind: "event", event: { detail: "Indisponível" } };
+      return;
+    }
+    for (const step of okSteps("resp-" + model)) yield step;
+  }, undefined, dashboard);
+
+  try {
+    // Planning JSON -> glm
+    const planRes = await handler(chatReq({
+      messages: [{ role: "user", content: "/plan organizar módulos" }],
+    }));
+    expect(planRes.status).toBe(200);
+    expect(planRes.headers.get("x-orchestrator-task")).toBe("planning");
+    expect(planRes.headers.get("x-orchestrator-model")).toBe("z-ai/glm-5.3-flash");
+
+    // Coding SSE -> inkling falha pré-commit e faz failover transparente para glm com task=coding no comentário SSE
+    const codingSse = await handler(chatReq({
+      stream: true,
+      messages: [{ role: "user", content: "Corrigir bug em src/proxy/orchestrator.ts" }],
+    }));
+    expect(codingSse.status).toBe(200);
+    expect(codingSse.headers.get("x-orchestrator-task")).toBe("coding");
+    const wire = await codingSse.text();
+    expect(wire).toContain(": orchestrator model=thinkingmachines/inkling-2-small task=coding reason=waiter");
+    expect(wire).toContain(": orchestrator model=z-ai/glm-5.3-flash task=coding reason=failover");
+    expect(wire).toContain("resp-z-ai/glm-5.3-flash");
+
+    // Configura campos do Garçom via POST /dashboard/orchestrator e valida reidratação de task_kind
+    const badWaiter = await handler(new Request(origin + "/dashboard/orchestrator", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ action: "configure", config: { extremeContextChars: 10 } }),
+    }));
+    expect(badWaiter.status).toBe(400);
+
+    const cfgRes = await handler(new Request(origin + "/dashboard/orchestrator", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "configure",
+        config: {
+          waiterEnabled: true,
+          extremeContextChars: 64_000,
+          autoEscalateOnError: false,
+          waiterRouting: {
+            coding: ["z-ai/glm-5.3-flash"],
+          },
+        },
+      }),
+    }));
+    expect(cfgRes.status).toBe(200);
+    const snap = await cfgRes.json();
+    expect(snap.orchestrator.config.extremeContextChars).toBe(64_000);
+    expect(snap.orchestrator.config.autoEscalateOnError).toBe(false);
+    expect(snap.orchestrator.config.waiterRouting.coding).toEqual(["z-ai/glm-5.3-flash"]);
+    expect(snap.orchestrator.recent.some((entry: any) => entry.task_kind === "planning")).toBe(true);
+    expect(snap.orchestrator.recent.some((entry: any) => entry.task_kind === "coding")).toBe(true);
+
+    const rehydrated = createOrchestrator({ state });
+    const snap2 = rehydrated.snapshot(allModels);
+    expect(snap2.config.extremeContextChars).toBe(64_000);
+    expect(snap2.recent.some(entry => entry.task_kind === "coding")).toBe(true);
+  } finally {
+    state.close();
+  }
 });

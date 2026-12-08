@@ -814,3 +814,21 @@ test("erro de limite de imagens em SSE 200 é classificado como cliente e não a
   expect(body.error.message).toContain("At most 8 image(s) may be provided in one prompt");
   expect(attempts).toEqual(["dinomar"]);
 });
+
+test("converte tool órfã em resultado de usuário antes de enviar ao modelo", async () => {
+  const { predict, calls } = stub([sse([{ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] }])]);
+  const handler = createHandler({} as BrowserContext, predict);
+
+  const response = await post(handler, "chat/completions", {
+    messages: [
+      { role: "user", content: "leia o arquivo" },
+      { role: "tool", tool_call_id: "compactada", content: "conteúdo do arquivo" },
+    ],
+  });
+
+  expect(response.status).toBe(200);
+  expect(calls[0].payload.messages).toEqual([
+    { role: "user", content: "leia o arquivo" },
+    { role: "user", content: "[Resultado de ferramenta]\nconteúdo do arquivo" },
+  ]);
+});

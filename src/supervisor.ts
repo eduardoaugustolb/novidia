@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { Server, ServerWebSocket } from "bun";
 import { streamFailure } from "./proxy/protocol";
 
 export type CoreProcess = {
@@ -532,16 +533,106 @@ export function createSupervisor(options: SupervisorOptions) {
     });
   }
 
-  async function handler(request: Request): Promise<Response> {
-    const { pathname, hostname, origin } = new URL(request.url);
+  type SupervisorWsData = {
+    upstreamUrl: string;
+    upstreamHeaders: Record<string, string>;
+    upstream?: WebSocket;
+    pending: Array<string | Buffer>;
+    closed: boolean;
+  };
+
+  const websocket = {
+    open(ws: ServerWebSocket<SupervisorWsData>) {
+      const upstream = new WebSocket(ws.data.upstreamUrl, {
+        headers: ws.data.upstreamHeaders,
+      } as unknown as string[]);
+      ws.data.upstream = upstream;
+      upstream.addEventListener("open", () => {
+        if (ws.data.closed) {
+          try { upstream.close(); } catch {}
+          return;
+        }
+        for (const msg of ws.data.pending) {
+          try { upstream.send(msg); } catch {}
+        }
+        ws.data.pending.length = 0;
+      });
+      upstream.addEventListener("message", event => {
+        if (ws.data.closed) return;
+        try {
+          if (typeof event.data === "string" || event.data instanceof ArrayBuffer || ArrayBuffer.isView(event.data)) {
+            ws.send(event.data as string | ArrayBuffer);
+          }
+        } catch {
+          // Cliente desconectado.
+        }
+      });
+      upstream.addEventListener("close", () => {
+        if (!ws.data.closed) {
+          ws.data.closed = true;
+          try { ws.close(); } catch {}
+        }
+      });
+      upstream.addEventListener("error", () => {
+        if (!ws.data.closed) {
+          ws.data.closed = true;
+          try { ws.close(); } catch {}
+        }
+      });
+    },
+    message(ws: ServerWebSocket<SupervisorWsData>, message: string | Buffer) {
+      const upstream = ws.data.upstream;
+      if (upstream && upstream.readyState === WebSocket.OPEN) {
+        try { upstream.send(message); } catch {}
+      } else {
+        ws.data.pending.push(message);
+      }
+    },
+    close(ws: ServerWebSocket<SupervisorWsData>) {
+      ws.data.closed = true;
+      try { ws.data.upstream?.close(); } catch {}
+    },
+  };
+
+  async function handleFetch(request: Request, server?: Server<SupervisorWsData>): Promise<Response | undefined> {
+    const { pathname: rawPathname, hostname, origin } = new URL(request.url);
+    const isBackendAlias = rawPathname.startsWith("/api/backend/") && rawPathname !== "/api/backend/info";
+    const pathname = isBackendAlias ? "/dashboard/" + rawPathname.slice("/api/backend/".length) : rawPathname;
     const claude = pathname === "/v1/messages";
     const dashboardAsset = request.method === "GET" && (pathname === "/" || /^\/assets\/[\w.-]+$/.test(pathname));
     const dashboardRequest = dashboardAsset || pathname.startsWith("/dashboard/");
+    const apiRequest = rawPathname === "/api" || rawPathname.startsWith("/api/");
 
     if (!["127.0.0.1", "localhost"].includes(hostname)
-      || (request.headers.has("origin") && !(dashboardRequest && request.headers.get("origin") === origin))
+      || (request.headers.has("origin") && !((dashboardRequest || apiRequest) && request.headers.get("origin") === origin))
       || request.headers.get("sec-fetch-site") === "cross-site") {
       return jsonError(claude, 403, "Use um cliente local.");
+    }
+
+    if (rawPathname === "/api/ws") {
+      if (!server) {
+        return jsonError(false, 426, "Upgrade WebSocket disponível apenas no servidor ativo.");
+      }
+      const target = active ?? draining;
+      if (!target) {
+        return jsonError(false, 503, "Núcleo do proxy indisponível.");
+      }
+      const upstreamUrl = target.core.url.replace(/^http/, "ws") + "/api/ws";
+      const upgraded = server.upgrade(request, {
+        data: {
+          upstreamUrl,
+          upstreamHeaders: {
+            "x-playground-supervisor-token": token,
+            "x-playground-public-origin": origin,
+          },
+          pending: [],
+          closed: false,
+        },
+      });
+      if (!upgraded) {
+        return jsonError(false, 400, "Falha ao atualizar conexão WebSocket.");
+      }
+      return undefined;
     }
 
     if (dashboardAsset) {
@@ -557,7 +648,8 @@ export function createSupervisor(options: SupervisorOptions) {
     }
 
     if (request.method === "POST" && pathname === "/dashboard/restart") {
-      if (request.headers.get("origin") !== origin || request.headers.get("content-type") !== "application/json") {
+      const reqOrigin = request.headers.get("origin");
+      if ((reqOrigin !== null && reqOrigin !== origin) || request.headers.get("content-type") !== "application/json") {
         return jsonError(false, 403, "Use o dashboard local.");
       }
       let payload: Record<string, unknown>;
@@ -621,7 +713,7 @@ export function createSupervisor(options: SupervisorOptions) {
       return jsonError(false, 409, "Reinício do proxy em andamento. Tente novamente em instantes.");
     }
 
-    if (request.method === "GET" && (pathname === "/dashboard/logs" || pathname === "/dashboard/telemetry" || pathname === "/dashboard/resources" || pathname === "/dashboard/orchestrator" || pathname === "/dashboard/benchmarks" || pathname === "/dashboard/vision" || pathname === "/dashboard/vision/stream" || pathname.startsWith("/dashboard/chats/"))) {
+    if (request.method === "GET" && (apiRequest || pathname === "/dashboard/logs" || pathname === "/dashboard/telemetry" || pathname === "/dashboard/resources" || pathname === "/dashboard/orchestrator" || pathname === "/dashboard/benchmarks" || pathname === "/dashboard/vision" || pathname === "/dashboard/vision/stream" || pathname.startsWith("/dashboard/chats/"))) {
       const immediate = active ?? draining;
       if (immediate) {
         try {
@@ -669,6 +761,10 @@ export function createSupervisor(options: SupervisorOptions) {
     }
   }
 
+  async function handler(request: Request): Promise<Response> {
+    return (await handleFetch(request)) ?? jsonError(false, 426, "Upgrade WebSocket requerido.");
+  }
+
   async function close() {
     closing = true;
     wakeDrain();
@@ -682,6 +778,8 @@ export function createSupervisor(options: SupervisorOptions) {
   return {
     start,
     handler,
+    handleFetch,
+    websocket,
     restartAll,
     restartDashboard,
     status,

@@ -118,7 +118,9 @@ function chatText(input: Json): string {
  * O Playground devolve `{detail}` em 4xx e `{error:{message}}` em falhas do stream.
  */
 function problemText(raw: string) {
-  const text = raw.trim();
+  let text = raw.trim();
+  // O serviço de inferência embrulha o problema em SSE (`data:{...}`).
+  if (text.startsWith("data:")) text = text.slice(5).trim();
   if (!text) return "";
   try {
     const body = JSON.parse(text);

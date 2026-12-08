@@ -1,10 +1,12 @@
 import type { BrowserContext } from "playwright";
+import type { Server } from "bun";
 import {
   adapters, allModels, defaultModel, isOrchestratorModel, isVisionModelId, orchestratorModel, resolveSupportsVision, selectRequestedModel,
   type AnyModel, type Model, type RequestedModel, type VisionModelId,
 } from "./models";
 import { createModelMetadataLookup, type ModelMetadata } from "./model-metadata";
 import type { openDashboardState } from "./dashboard-state";
+import { createBackendHub, type BackendHub, type BackendHubOptions, type BackendWsData } from "./backend-hub";
 import { estimateTokens, type ItemKind, type TelemetryRun } from "./telemetry";
 import { createResourceMonitor, type RuntimeAccountSnapshot, type RuntimePoolSnapshot } from "./resources";
 import { buildBenchmarkSnapshot, type BenchmarkFilter } from "./proxy/benchmarks";
@@ -14,12 +16,12 @@ import {
 } from "./proxy/config";
 import { BusyError, classify, ModelCircuitError, OrchestratorTimeoutError, UpstreamError, defaults, type Failure } from "./proxy/failures";
 import { createFlights } from "./proxy/flights";
-import { optimizeContextMessages } from "./proxy/context";
+import { optimizeContextMessages, sanitizeToolMessages } from "./proxy/context";
 import { createRunner, type PendingToolCall, type RunMetrics, type RunOptions } from "./proxy/generation";
 import { Gate } from "./proxy/gate";
 import { loadKeyInventory, planKeySync, type KeyInventory } from "./proxy/keys";
 import { createLiveChatStore, type LiveChatStreamEvent } from "./proxy/live-chats";
-import { createOrchestrator, type OrchestratorConfig, type OrchestratorDecisionReason } from "./proxy/orchestrator";
+import { createOrchestrator, type OrchestratorConfig, type OrchestratorDecisionReason, type WaiterTaskKind } from "./proxy/orchestrator";
 import { countImagesInMessages, createVisionManager, extractImageUrl, hasImagesInMessages, moveToolImagesToUser, type VisionConfig, type VisionSnapshot } from "./proxy/vision";
 import { ClaudeStream, claudeMessage, claudeRequest, errorFrame, errorResponse, failureHeaders, object, openAIRequest, streamFailure, streamHeaders } from "./proxy/protocol";
 import {
@@ -53,11 +55,17 @@ export type HandlerOptions = {
   orchestrator?: Partial<OrchestratorConfig>;
   /** Configuração inicial do sistema de visão (usada em testes e integrações). */
   vision?: Partial<VisionConfig>;
+  /** Opções ou instância do hub local unificado e barramento realtime. */
+  backendHub?: BackendHubOptions | BackendHub;
 };
 
 const encoder = new TextEncoder();
 export function createHandler(source: ContextSource | ContextSource[], predict: Predict = generate, options: HandlerOptions = {}, dashboard?: Dashboard) {
   return buildProxy(Array.isArray(source) ? source : [source], predict, options, dashboard).handler;
+}
+
+export function createProxy(source: ContextSource | ContextSource[], predict: Predict = generate, options: HandlerOptions = {}, dashboard?: Dashboard) {
+  return buildProxy(Array.isArray(source) ? source : [source], predict, options, dashboard);
 }
 
 export type Dashboard = {
@@ -156,6 +164,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
   };
   applySettings(saved);
   const settings = () => fields.map(field => ({ ...field, value: values[field.id] }));
+  let notifySnapshots: (() => void) | undefined;
   const saveSettings = (input: unknown) => {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return errorResponse(false, 400, "Configuração inválida.");
@@ -169,6 +178,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     Object.assign(saved, changes);
     applySettings(changes);
     const reconnect = entries.some(([id]) => ["deviceMask"].includes(id));
+    notifySnapshots?.();
     return Response.json({ settings: settings(), reconnect }, { headers: { "cache-control": "no-store" } });
   };
   /* Chamadas de ferramenta pendentes: ligam o pedido do modelo ao resultado que volta. */
@@ -178,6 +188,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     if (!dashboard) return;
     logs.push({ id: ++logSequence, at: Date.now(), level, message, account, model });
     if (logs.length > 150) logs.shift();
+    notifySnapshots?.();
   };
   const accountId = (index: number) => (sources[index] as BrowserSource).account ?? (index === 0 ? "default" : String(index + 1));
   /**
@@ -454,6 +465,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           model,
         );
       }
+      payload.messages = sanitizeToolMessages(payload.messages);
     }
     if (model === "minimaxai/minimax-m3.1-flash") {
       if (Array.isArray(payload.messages)) payload.messages = moveToolImagesToUser(payload.messages);
@@ -499,6 +511,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       maxAccountSwitches?: number;
       source: "orchestrator" | "benchmark";
       decisionReason: OrchestratorDecisionReason;
+      taskKind?: WaiterTaskKind;
       failoverFrom?: Model;
     },
     sink: ((event: Json) => boolean) | null,
@@ -553,6 +566,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
         transport,
         source: meta.source,
         decision_reason: meta.decisionReason,
+        task_kind: meta.taskKind ?? null,
         ok: true,
         ttft_ms: metrics.ttftMs,
         duration_ms: metrics.durationMs,
@@ -571,6 +585,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
         tokens_per_sec: metrics.tokensPerSec,
         timing: metrics.timing,
       });
+      notifySnapshots?.();
       return { completion, metrics };
     } catch (error) {
       if (outerSignal.aborted) throw new UpstreamError(499, "O cliente cancelou a requisição.");
@@ -586,6 +601,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
           transport,
           source: meta.source,
           decision_reason: meta.decisionReason,
+          task_kind: meta.taskKind ?? null,
           ok: false,
           timed_out: actualError instanceof OrchestratorTimeoutError || failure === "stall",
           failure_kind: failure,
@@ -604,6 +620,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
             timing: failureTiming,
           });
         }
+        notifySnapshots?.();
       }
       throw actualError;
     } finally {
@@ -936,23 +953,74 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
 
   const resources = dashboard ? createResourceMonitor({ runtime: runtimeSnapshot }) : undefined;
   const supervisorToken = process.env.PLAYGROUND_SUPERVISOR_TOKEN?.trim() || "";
+  const stateSnapshot = async () => {
+    const pool = poolStatus();
+    const accounts = pool.accounts.map(account => ({
+      ...account,
+      ...(liveChats ? liveChats.accountActivity(account.id) : {}),
+    }));
+    return {
+      ...pool, accounts, configuration: configuration(pool.accounts), settings: settings(),
+      browserEngine: dashboard?.browserSettings ? "chromium" : undefined,
+      profiles: dashboard ? await dashboard.list() : [],
+      usage: dashboard?.state.usage() ?? [],
+      mascots: dashboard?.state.mascots() ?? [],
+    };
+  };
+  const getSnapshots = async () => ({
+    state: await stateSnapshot(),
+    resources: resources ? await resources.snapshot() : undefined,
+    telemetry: telemetryStore?.telemetry?.() ?? { totals: {}, models: [], daily: [], items: [], runs: [], events: [] },
+    orchestrator: orchestrator.snapshot(availableModelsList(), model => gate.hasAvailableSlot(model), benchmarkRunning),
+    logs: { logs },
+  });
+  const isBackendHubInstance = (value: unknown): value is BackendHub =>
+    Boolean(value && typeof value === "object" && "handleRequest" in value && "start" in value);
+  const backendHub: BackendHub = isBackendHubInstance(options.backendHub)
+    ? options.backendHub
+    : createBackendHub({
+        state: dashboard?.state,
+        autoSpawnHost: false,
+        getSnapshots,
+        ...(options.backendHub ?? {}),
+      });
+  notifySnapshots = () => backendHub.scheduleSnapshotPush();
 
-  const handler = async function handler(request: Request): Promise<Response> {
-    const { pathname, hostname, origin } = new URL(request.url);
-    const claude = pathname === "/v1/messages";
+  const handleHttpRequest = async function handler(request: Request, server?: Server<BackendWsData>): Promise<Response | undefined> {
+    const parsedUrl = new URL(request.url);
+    const { pathname: rawPathname, hostname, origin } = parsedUrl;
+    const claude = rawPathname === "/v1/messages";
     if (supervisorToken && request.headers.get("x-playground-supervisor-token") !== supervisorToken) {
       return errorResponse(claude, 403, "Acesso interno restrito ao supervisor.");
     }
-    if (supervisorToken && request.method === "GET" && pathname === "/_internal/ready") {
+    if (supervisorToken && request.method === "GET" && rawPathname === "/_internal/ready") {
       return Response.json({ ok: true, pid: process.pid }, { headers: { "cache-control": "no-store" } });
     }
     const publicOrigin = (supervisorToken && request.headers.get("x-playground-public-origin")?.trim()) || origin;
+    const isBackendAlias = rawPathname.startsWith("/api/backend/") && rawPathname !== "/api/backend/info";
+    const pathname = isBackendAlias ? "/dashboard/" + rawPathname.slice("/api/backend/".length) : rawPathname;
     const dashboardAsset = dashboard && request.method === "GET" && (pathname === "/" || /^\/assets\/[\w.-]+$/.test(pathname));
     const dashboardRequest = dashboardAsset || pathname.startsWith("/dashboard/");
+    const apiRequest = rawPathname === "/api" || rawPathname.startsWith("/api/");
+    const originAllowed = ((Boolean(dashboard) && dashboardRequest) || apiRequest) && request.headers.get("origin") === publicOrigin;
     if (!["127.0.0.1", "localhost"].includes(hostname)
-      || (request.headers.has("origin") && !(dashboard && dashboardRequest && request.headers.get("origin") === publicOrigin))
+      || (request.headers.has("origin") && !originAllowed)
       || request.headers.get("sec-fetch-site") === "cross-site") {
       return errorResponse(claude, 403, "Use um cliente local.");
+    }
+    if (rawPathname === "/api/ws") {
+      if (!server) {
+        return errorResponse(false, 426, "Upgrade WebSocket disponível apenas no servidor ativo.");
+      }
+      if (!backendHub.upgradeWs(request, server)) {
+        return errorResponse(false, 400, "Falha ao atualizar conexão WebSocket.");
+      }
+      return undefined;
+    }
+    if (apiRequest && !isBackendAlias) {
+      const apiResponse = await backendHub.handleRequest(request);
+      if (apiResponse) return apiResponse;
+      return errorResponse(false, 404, "Endpoint desconhecido.");
     }
     if (dashboard && dashboardAsset) {
       const file = Bun.file(dashboard.directory + (pathname === "/" ? "/index.html" : pathname));
@@ -963,16 +1031,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       } });
     }
     if (dashboard && request.method === "GET" && pathname === "/dashboard/state") {
-      const pool = poolStatus();
-      const accounts = pool.accounts.map(account => ({
-        ...account,
-        ...(liveChats ? liveChats.accountActivity(account.id) : {}),
-      }));
-      return Response.json({
-        ...pool, accounts, configuration: configuration(pool.accounts), settings: settings(),
-        browserEngine: dashboard.browserSettings ? "chromium" : undefined, profiles: await dashboard.list(),
-        usage: dashboard.state.usage(), mascots: dashboard.state.mascots(),
-      }, { headers: { "cache-control": "no-store" } });
+      return Response.json(await stateSnapshot(), { headers: { "cache-control": "no-store" } });
     }
     const chatStreamMatch = dashboard && request.method === "GET"
       ? pathname.match(/^\/dashboard\/chats\/([a-zA-Z0-9_-]+)\/stream$/)
@@ -1035,8 +1094,12 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       if (!chat) return errorResponse(false, 404, "Conversa não encontrada ou expirada.");
       return Response.json(chat, { headers: { "cache-control": "no-store" } });
     }
+    const hasValidPostOrigin = () => {
+      const reqOrigin = request.headers.get("origin");
+      return reqOrigin === null || reqOrigin === publicOrigin;
+    };
     if (dashboard && request.method === "POST" && pathname === "/dashboard/settings") {
-      if (request.headers.get("origin") !== publicOrigin || request.headers.get("content-type") !== "application/json") {
+      if (!hasValidPostOrigin() || request.headers.get("content-type") !== "application/json") {
         return errorResponse(false, 403, "Use o dashboard local.");
       }
       let input: Json;
@@ -1064,7 +1127,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       return Response.json(readBenchmarks(filter, limit), { headers: { "cache-control": "no-store" } });
     }
     if (dashboard && request.method === "POST" && pathname === "/dashboard/benchmarks") {
-      if (request.headers.get("origin") !== publicOrigin || request.headers.get("content-type") !== "application/json") {
+      if (!hasValidPostOrigin() || request.headers.get("content-type") !== "application/json") {
         return errorResponse(false, 403, "Use o dashboard local.");
       }
       let input: Json;
@@ -1079,7 +1142,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       );
     }
     if (dashboard && request.method === "POST" && pathname === "/dashboard/orchestrator") {
-      if (request.headers.get("origin") !== publicOrigin || request.headers.get("content-type") !== "application/json") {
+      if (!hasValidPostOrigin() || request.headers.get("content-type") !== "application/json") {
         return errorResponse(false, 403, "Use o dashboard local.");
       }
       let input: Json;
@@ -1133,7 +1196,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       return new Response(body, { headers: streamHeaders });
     }
     if (dashboard && request.method === "POST" && pathname === "/dashboard/vision") {
-      if (request.headers.get("origin") !== publicOrigin || request.headers.get("content-type") !== "application/json") {
+      if (!hasValidPostOrigin() || request.headers.get("content-type") !== "application/json") {
         return errorResponse(false, 403, "Use o dashboard local.");
       }
       let input: Json;
@@ -1142,7 +1205,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       return handleVisionAction(input);
     }
     if (dashboard && request.method === "POST" && pathname === "/dashboard/resources") {
-      if (request.headers.get("origin") !== publicOrigin || request.headers.get("content-type") !== "application/json") {
+      if (!hasValidPostOrigin() || request.headers.get("content-type") !== "application/json") {
         return errorResponse(false, 403, "Use o dashboard local.");
       }
       let input: Json;
@@ -1150,6 +1213,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       catch { return errorResponse(false, 400, "Ação inválida."); }
       if (input.action !== "reset_peaks") return errorResponse(false, 400, "Ação inválida.");
       resources!.resetPeaks();
+      notifySnapshots?.();
       return Response.json({ ok: true, ...(await resources!.snapshot()) }, { headers: { "cache-control": "no-store" } });
     }
     if (dashboard && request.method === "GET" && pathname === "/dashboard/telemetry") {
@@ -1183,10 +1247,11 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
         try { telemetryStore?.recordRun?.(run); accepted.push(run); }
         catch (error) { console.error("Falha ao registrar telemetria do cliente:", error); }
       }
+      notifySnapshots?.();
       return Response.json({ ok: true, accepted: accepted.length });
     }
     if (dashboard && request.method === "POST" && pathname === "/dashboard/accounts") {
-      if (request.headers.get("origin") !== publicOrigin || request.headers.get("content-type") !== "application/json") {
+      if (!hasValidPostOrigin() || request.headers.get("content-type") !== "application/json") {
         return errorResponse(false, 403, "Use o dashboard local.");
       }
       let input: Json;
@@ -1429,7 +1494,10 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       }
       let plan: ReturnType<typeof orchestrator.plan>;
       try {
-        plan = orchestrator.plan(dispatchable, candidate => gate.hasAvailableSlot(candidate));
+        plan = orchestrator.plan(dispatchable, candidate => gate.hasAvailableSlot(candidate), undefined, {
+          body: input,
+          headers: request.headers,
+        });
       } catch (error) {
         return generationError(503, (error as Error).message);
       }
@@ -1458,6 +1526,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
               maxAccountSwitches: hasFallback ? 2 : 6,
               source: "orchestrator" as const,
               decisionReason: failoverFrom ? ("failover" as const) : candidate.reason,
+              taskKind: plan.task,
               failoverFrom,
             };
             const result = await runOrchestratedAttempt(
@@ -1470,11 +1539,13 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
             );
             const { completion } = result;
             orchestrator.recordRequestResolution(true, Boolean(failoverFrom));
-            const headers = {
+            notifySnapshots?.();
+            const headers: Record<string, string> = {
               "x-orchestrator-model": candidate.model,
               "x-orchestrator-reason": failoverFrom ? "failover" : candidate.reason,
               "x-orchestrator-attempts": String(i + 1),
             };
+            if (plan.task) headers["x-orchestrator-task"] = plan.task;
             return Response.json(
               claude ? claudeMessage(completion.result(), candidate.model) : completion.result(),
               { headers },
@@ -1538,7 +1609,13 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
                 const { candidate, payload } = preparedCandidates[i];
                 const hasFallback = i < preparedCandidates.length - 1;
                 const reason = failoverFrom ? "failover" : candidate.reason;
-                if (!claude) write(": orchestrator model=" + candidate.model + " reason=" + reason + "\n\n");
+                if (!claude) {
+                  write(
+                    ": orchestrator model=" + candidate.model
+                      + (plan.task ? " task=" + plan.task : "")
+                      + " reason=" + reason + "\n\n",
+                  );
+                }
                 let preCommitBuffer: Json[] = [];
                 const claudeStream = claude ? new ClaudeStream(candidate.model, (type, data) => {
                   committed = true;
@@ -1551,6 +1628,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
                     maxAccountSwitches: hasFallback ? 2 : 6,
                     source: "orchestrator" as const,
                     decisionReason: reason,
+                    taskKind: plan.task,
                     failoverFrom,
                   };
                   const streamSink = (event: Json) => {
@@ -1594,6 +1672,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
                     write("data: [DONE]\n\n");
                   }
                   orchestrator.recordRequestResolution(true, Boolean(failoverFrom));
+                  notifySnapshots?.();
                   lastError = undefined;
                   break;
                 } catch (error) {
@@ -1627,7 +1706,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
         },
       });
       return new Response(body, {
-        headers: streamHeaders,
+        headers: plan.task ? { ...streamHeaders, "x-orchestrator-task": plan.task } : streamHeaders,
       });
     }
 
@@ -1759,8 +1838,14 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     });
   };
 
+  const handler = async (request: Request): Promise<Response> =>
+    (await handleHttpRequest(request)) ?? errorResponse(false, 426, "Upgrade WebSocket requerido.");
+
   return {
     handler,
+    handleFetch: handleHttpRequest,
+    websocket: backendHub.websocket,
+    backendHub,
     configuration,
     warmMetadata: () => Promise.all(allModels.map(model => lookupModelMetadata(model))),
     /* Aquece só até o teto global no boot: mantém a resposta rápida sem abrir todas as contas. */
@@ -1780,6 +1865,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
       adminLifecycle.abort();
       flights.close();
       resources?.close();
+      await backendHub.close({ keepBackendFile: Boolean(supervisorToken) });
       await Promise.all(browsers.map(browser => browser?.close()));
       await options.onClose?.();
     },
@@ -1787,15 +1873,34 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
 }
 
 export async function serveProxy(source: BrowserSource | (BrowserSource | NvidiaApiSource)[], dashboard?: Dashboard, options: HandlerOptions = {}) {
-  const proxy = buildProxy(Array.isArray(source) ? source : [source], generate, options, dashboard);
-  const server = Bun.serve({
+  const supervisorOrigin = process.env.PLAYGROUND_SUPERVISOR_PUBLIC_ORIGIN?.trim();
+  const supervisorPid = Number(process.env.PLAYGROUND_SUPERVISOR_PID);
+  const hubDefaults: BackendHubOptions = options.backendHub && !("handleRequest" in options.backendHub)
+    ? { autoSpawnHost: true, ...options.backendHub }
+    : options.backendHub
+      ? {}
+      : { autoSpawnHost: true };
+  const proxy = buildProxy(
+    Array.isArray(source) ? source : [source],
+    generate,
+    options.backendHub && "handleRequest" in options.backendHub
+      ? options
+      : { ...options, backendHub: hubDefaults },
+    dashboard,
+  );
+  const server = Bun.serve<BackendWsData>({
     hostname: "127.0.0.1",
     port: options.port ?? Number(process.env.PLAYGROUND_PORT ?? 8788),
     maxRequestBodySize: 16 * 1024 * 1024,
     fetch(request, server) {
       server.timeout(request, 0);
-      return proxy.handler(request);
+      return proxy.handleFetch(request, server);
     },
+    websocket: proxy.websocket,
+  });
+  await proxy.backendHub.start({
+    url: supervisorOrigin || server.url.origin,
+    pid: Number.isSafeInteger(supervisorPid) && supervisorPid > 0 ? supervisorPid : process.pid,
   });
   printConfiguration("serve", proxy.configuration());
   if (options.onListening) {
