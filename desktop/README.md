@@ -27,6 +27,14 @@ Para gerar um AppImage portátil localmente em `dist/novidia-app-x86_64.AppImage
 ./build-appimage.sh
 ```
 
+Para instalar o AppImage publicado no GitHub Releases (com ícone e atalho `.desktop` em `~/.local/share/applications/novidia.desktop`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-desktop.sh | bash
+```
+
+Ou a partir do repositório local (`./install-desktop.sh --from-file dist/novidia-app-x86_64.AppImage`). Use `--uninstall` para remover.
+
 ## Rodar
 
 O executável `novidia-app` é um binário único multi-modo pronto para distribuição portátil (AppImage, `.tar.xz`, `.exe`): ao abrir a janela, ele detecta se já existe um host local saudável no perfil (`$NOVIDIA_HOME/host.json`) e, se não houver, inicia automaticamente um processo filho isolado via `--internal-host`, encerrando-o com segurança ao fechar a janela (com watchdog anti-órfão).
@@ -53,10 +61,11 @@ NOVIDIA_HOME=/tmp/novidia-home \
   --model moonshotai/kimi-k3.1-pro --base-url http://127.0.0.1:8788
 ```
 
-O binário `novidia` também atende comandos de terminal:
+O binário `novidia` também atende comandos de terminal e integração IDE via ACP:
 
 ```bash
 novidia ask "explique este repositório" --model moonshotai/kimi-k3.1-pro
+novidia acp
 novidia profiles
 novidia plugins list
 novidia market list

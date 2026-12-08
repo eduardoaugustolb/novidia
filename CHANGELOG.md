@@ -12,6 +12,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Rebrand do projeto para **Novidia** (`eduardoaugustolb/novidia`), com logotipo em `brand/engraving.png`, novos metadados do repositório e documentação modularizada em `docs/` (`architecture.md`, `installation.md`, `orchestrator.md`, `configuration.md`, `api-and-telemetry.md`, `cli-and-desktop.md` e `deepseek-harness-gap.md`).
+- Instaladores separados para cada cliente (`install-cli.sh` e `install-desktop.sh`) que verificam automaticamente se o backend compartilhado (`~/.local/share/novidia/backend`) já está instalado e só o baixam quando necessário.
+- Backend local unificado em `http://127.0.0.1:8788` (`bun run backend` / `bun run novidia`), descoberta atômica em `~/.novidia/backend.json`, barramento em tempo real via SSE (`GET /api/events` com `Last-Event-ID`) e WebSocket (`WS /api/ws`), além de gerenciamento de pastas de projeto (`/api/projects`).
+- Orquestrador **Garçom Inteligente** (`"model": "orchestrator"`): classifica requisições em `planning` (`z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash`), `coding` (`thinkingmachines/inkling-2-small`) e `extreme` (`moonshotai/kimi-k3.1-pro`) por contexto, ferramentas recentes, palavras-chave e escalonamento automático em loops de erro, além de suporte ao modelo `mistralai/mistral-large-4-1t-a52b`.
+- CLI interativa TUI em TypeScript (`bun run cli`, inspirada no `MoonshotAI/kimi-code`) com editor multi-linha, seletor interativo de modelo (`Ctrl+M`), alternância de modo de aprovação (`Shift+Tab`), execução one-shot (`--prompt`), retomada (`--resume`) e comandos `/new`, `/sessions`, `/model`, `/mode`, `/btw`, `/plan`, `/compact`, `/diff`, `/backend`, `/help` e `/quit`.
+- Rebuild do app desktop nativo gpUI (`desktop/app`) e do harness Rust: barra lateral de pastas de projeto (`~/.novidia/projects.json` + `/api/projects`), aprovações com resumos em linguagem natural (`format_tool_natural_summary`), modos de aprovação sincronizados (`Normal`, `Accept Edits`, `YOLO`), terminal PTY integrado corrigido com streaming via WebSocket/host, heatmap de atividade no estilo GitHub (`53×7` com alternância Gerações/Tokens), `spill` de saídas > 16 KB, `DiffRecorder`, hooks (`pre_tool`, `post_tool`, `on_stop`), `/btw` e suporte ACP (`novidia acp`).
 - Proxy local compatível com OpenAI Chat Completions e Anthropic Messages.
 - Adapter do Z.ai GLM-5.3-Flash (`z-ai/glm-5.3-flash`) pelo mesmo fluxo dos demais modelos.
 - Streaming de respostas e conversão de ferramentas.
@@ -53,6 +59,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Históricos compactados com mensagem `tool` órfã ou com `tool_call_id` numérico eram recusados com `400` pelo serviço de inferência da NVIDIA. O proxy normaliza os ids para texto e converte essas mensagens em resultados de usuário antes de encaminhar o pedido, e exibe o `detail` do erro mesmo quando o Playground o embrulha em SSE.
 - O transporte do Playground captura o corpo de erros HTTP antes de devolver a resposta à página, preservando o diagnóstico quando o site cancela a requisição.
 - Imagens de resultados de ferramentas chegam ao MiniMax M3.1 Flash em uma mensagem de usuário após o lote de resultados. Erros de validação estruturados do Playground informam o campo e a mensagem ao cliente.
 - Modelos com visão nativa recebem as imagens diretamente, inclusive quando há política de ponte configurada. O proxy envia ao MiniMax M3.1 Flash as oito imagens mais recentes e marca as anteriores como omitidas no pedido encaminhado.

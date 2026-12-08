@@ -1,6 +1,6 @@
 # Guia de contribuição
 
-Obrigado por contribuir com o NVIDIA Playground Proxy. Antes de começar, leia o [Código de conduta](CODE_OF_CONDUCT.md).
+Obrigado por contribuir com o **Novidia**. Antes de começar, leia o [Código de conduta](CODE_OF_CONDUCT.md).
 
 ## Como contribuir
 
@@ -13,14 +13,15 @@ Não envie cookies, tokens, perfis do Chromium, capturas com dados pessoais ou c
 Requisitos:
 
 - Bun 1.4.2, a mesma versão usada no CI.
+- Rust 1.85+ (edition 2024) para compilar e testar o workspace em `desktop/`.
 - Chromium instalado no sistema ou pelo Playwright.
-- Acesso autorizado ao NVIDIA Playground para testes de integração.
+- Acesso autorizado ao [NVIDIA Playground](https://build.nvidia.com/) para testes de integração.
 
 Instalação:
 
 ```sh
-git clone https://github.com/eduardoaugustolb/nvidia-playground.git
-cd nvidia-playground
+git clone https://github.com/eduardoaugustolb/novidia.git
+cd novidia
 bun install --frozen-lockfile
 bunx --bun playwright install chromium
 ```
@@ -46,16 +47,18 @@ Testes que exigem uma sessão real devem ser identificados no pull request. Não
 
 Em mudanças só de documentação, rode `bun run quality:docs`. O gate confere destinos de links locais para arquivos, nomes de scripts Bun e metadados das skills. Confira manualmente opções de CLI, destinos externos, âncoras, padrões e alegações de privacidade. Liste no PR os exemplos executados e os que dependem de login ou de outro ambiente.
 
-Use o README para instalação, uso e configuração, o changelog para mudanças perceptíveis e o AGENTS.md para regras aplicáveis ao trabalho no repositório. Mantenha os passos especializados nas skills e cite a regra compartilhada em seu arquivo de origem.
+Use o [README.md](README.md) para visão geral e os guias em [docs/](docs/architecture.md) para detalhes técnicos, o [CHANGELOG.md](CHANGELOG.md) para mudanças perceptíveis e o `AGENTS.md` para regras aplicáveis ao trabalho no repositório. Mantenha os passos especializados nas skills e cite a regra compartilhada em seu arquivo de origem.
 
-Para mudanças no desktop, siga também `desktop/AGENTS.md` e informe no PR os checks Rust dos crates afetados. O workflow Bun cobre a CLI, o proxy e o dashboard.
+Para mudanças no desktop, siga também `desktop/AGENTS.md` e informe no PR os checks Rust dos crates afetados. O workflow Bun cobre a CLI, o proxy/backend unificado e o dashboard.
 
 ## Organização do código
 
-- `src/cli.ts` interpreta comandos e monta o proxy. `src/playground/session.ts` gerencia perfis, login e o worker. A interação com a página fica em `src/playground/page.ts`.
-- `src/http.ts` registra rotas e conecta os módulos. `src/models.ts` define os modelos aceitos pela CLI e pelos transportes.
-- `src/proxy/protocol.ts` traduz as requisições e respostas OpenAI e Anthropic. `src/proxy/generation.ts` executa gerações e retentativas, `src/proxy/gate.ts` controla a fila por conta e `src/proxy/flights.ts` compartilha gerações entre pedidos idênticos.
+- `src/cli.ts` interpreta comandos e monta o backend/proxy (`bun run backend`, `bun run novidia`, `bun run playground`). `src/playground/session.ts` gerencia perfis, login e o worker. A interação com a página fica em `src/playground/page.ts`.
+- `src/http.ts` registra rotas HTTP/dashboard e integra `src/backend-hub.ts` (hub local unificado, SSE `/api/events`, WebSocket `/api/ws` e ponte com o host Rust). `src/models.ts` define os modelos aceitos pela CLI, pelos transportes e pelo sistema de visão.
+- `src/proxy/protocol.ts` traduz as requisições e respostas OpenAI e Anthropic. `src/proxy/orchestrator.ts` implementa o **Garçom Inteligente** e failover por EWMA/circuit-breaker. `src/proxy/generation.ts` executa gerações e retentativas, `src/proxy/gate.ts` controla a fila por conta e `src/proxy/flights.ts` compartilha gerações entre pedidos idênticos.
 - `src/proxy/transports/` contém os clientes do Playground e da API NVIDIA. Ambos entregam eventos incrementais definidos em `src/proxy/types.ts`. O sincronismo de chaves fica em `src/proxy/keys.ts`.
+- `cli/src/` contém a CLI interativa TUI em TypeScript (`bun run cli`), com cliente de backend, comandos `/slash` e atalhos de teclado.
+- `desktop/` contém o workspace Rust (harness `crates/*` + aplicativo nativo gpUI em `desktop/app`).
 
 Para testar o fluxo HTTP, injete um gerador em `createHandler` ou forneça uma fonte NVIDIA de teste, como em `tests/account-pool.test.ts`. Os testes de interação com a página usam Chromium com respostas simuladas, como em `tests/streaming.test.ts`.
 
