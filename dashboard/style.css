@@ -40,7 +40,8 @@ input, textarea { caret-color: var(--accent); }
   padding: 8px 24px; background: #171715e8; backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--line);
 }
-.wordmark { display: flex; align-items: center; gap: 10px; font-weight: 680; white-space: nowrap; }
+.wordmark { display: flex; align-items: center; gap: 8px; font-size: .94rem; font-weight: 680; white-space: nowrap; }
+.brand-logo { display: block; height: 20px; width: auto; flex: none; object-fit: contain; }
 .mark { display: grid; grid-auto-flow: column; align-items: end; justify-content: center; gap: 2px; width: 32px; height: 32px; padding-bottom: 8px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); }
 .mark i { width: 3px; height: 6px; background: currentColor; border-radius: 1px; }
 .mark i:nth-child(2) { height: 11px; }
@@ -265,6 +266,31 @@ input { min-height: 38px; padding: 7px 10px; }
 .orch-params-grid label { display: grid; gap: 5px; font-size: .78rem; color: var(--muted); align-content: start; }
 .orch-params-grid input { min-width: 0; width: 100%; color: var(--ink); font-variant-numeric: tabular-nums; }
 .orch-params-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.waiter-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.orch-waiter-form { display: grid; gap: 13px; }
+.orch-waiter-form.is-disabled .waiter-tiers-grid,
+.orch-waiter-form.is-disabled .waiter-settings-row { opacity: .66; }
+.waiter-tiers-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.waiter-tier-card { display: grid; gap: 8px; align-content: start; padding: 12px 13px; border: 1px solid var(--line); border-radius: 10px; background: #1b1a17; }
+.waiter-tier-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.waiter-tier-count { color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums; }
+.waiter-tier-desc { color: var(--muted); font-size: .75rem; line-height: 1.4; }
+.waiter-tier-models { display: flex; flex-wrap: wrap; gap: 6px; }
+.waiter-model-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--control); color: var(--muted); font-size: .75rem; font-weight: 560; text-align: left; overflow-wrap: anywhere; transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out); }
+.waiter-model-chip:hover { border-color: #8f6841; color: #f2eee6; }
+.waiter-model-chip:active { transform: scale(.98); }
+.waiter-model-chip[aria-pressed="true"] { border-color: rgba(245, 188, 129, .48); background: #34281d; color: var(--accent); font-weight: 620; }
+.waiter-model-chip.is-unavailable { opacity: .72; }
+.waiter-chip-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; opacity: .45; }
+.waiter-model-chip[aria-pressed="true"] .waiter-chip-dot { opacity: 1; }
+.waiter-settings-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.waiter-threshold-field { display: grid; gap: 5px; font-size: .78rem; color: var(--muted); min-width: min(260px, 100%); }
+.waiter-threshold-field input { min-width: 0; width: 100%; color: #f2eee6; font-variant-numeric: tabular-nums; }
+.task-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; border: 1px solid rgba(176, 168, 155, .24); background: rgba(176, 168, 155, .1); color: var(--muted); font-size: .7rem; font-weight: 620; letter-spacing: .01em; line-height: 1.5; white-space: nowrap; }
+.task-badge[data-task="planning"] { color: #9ec1ff; border-color: rgba(158, 193, 255, .32); background: rgba(158, 193, 255, .12); }
+.task-badge[data-task="coding"] { color: var(--ready); border-color: rgba(172, 212, 182, .32); background: rgba(172, 212, 182, .12); }
+.task-badge[data-task="extreme"] { color: var(--accent); border-color: rgba(245, 188, 129, .38); background: rgba(245, 188, 129, .14); }
+.orch-reason-cell { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap; }
 .orchestrator-grid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 13px; }
 .orchestrator-tables { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 13px; min-height: 0; }
 .orchestrator-tables .table-wrap { max-height: 300px; }
@@ -611,7 +637,7 @@ dialog[open] { animation: materialize 180ms var(--ease-out) both; }
   main { flex: 1; padding: 14px 16px 16px; }
 }
 @media (max-width: 900px) {
-  .overview, .telemetry-grid, .telemetry-tables, .orchestrator-config-grid, .orchestrator-grid, .orchestrator-tables, .benchmark-grid, .benchmark-breakdowns, .vision-config-grid, .vision-grid { grid-template-columns: minmax(0, 1fr); }
+  .overview, .telemetry-grid, .telemetry-tables, .orchestrator-config-grid, .orchestrator-grid, .orchestrator-tables, .waiter-tiers-grid, .benchmark-grid, .benchmark-breakdowns, .vision-config-grid, .vision-grid { grid-template-columns: minmax(0, 1fr); }
   .index-grid { grid-template-columns: minmax(0, 1fr); }
   #panel-visao, #panel-telemetria, #panel-recursos, #panel-ferramentas, #panel-orquestrador, #panel-vision, #panel-benchmarks { overflow: auto; }
   .chart { max-height: 260px; }
@@ -638,7 +664,7 @@ dialog[open] { animation: materialize 180ms var(--ease-out) both; }
   .tabpanel.is-entering { animation: none; }
   dialog[open] { animation: none; }
   .loading::before, .profile.is-active::before, .status-dot.is-live::after, .connection[data-online="restarting"]::before { animation: none; }
-  .button, .icon-button, .picker-trigger, .pool-row, .pool-chat-btn, .tab, .chart-bar, .share-bar, .rank-bar, .segmented-piece, .core-meter-fill, .mode-switch button, .chart-tooltip, .legend-toggle, .rank-row, .profile, .orch-switch, .orch-switch-track, .orch-switch-thumb, .orch-model-row { transition: none; }
+  .button, .icon-button, .picker-trigger, .pool-row, .pool-chat-btn, .tab, .chart-bar, .share-bar, .rank-bar, .segmented-piece, .core-meter-fill, .mode-switch button, .chart-tooltip, .legend-toggle, .rank-row, .profile, .orch-switch, .orch-switch-track, .orch-switch-thumb, .orch-model-row, .waiter-model-chip { transition: none; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .mast { background: #171715; backdrop-filter: none; }

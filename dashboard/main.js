@@ -57,6 +57,19 @@ let orchEditingParams = false;
 let orchSaving = false;
 let orchBenchmarking = false;
 let orchLoadedConfigRev = "";
+let waiterEditing = false;
+let waiterLoadedConfigRev = "";
+let waiterDraft = {
+  autoEscalateOnError: true,
+  extremeContextChars: 48_000,
+  routing: { planning: [], coding: [], extreme: [] },
+};
+let backendEventSource = null;
+let backendSseConnected = false;
+let backendReconnectTimer;
+let fallbackFastTimer;
+let fallbackSlowTimer;
+let auxTabPollTimer;
 let visionRankMode = "duration";
 let visionEditingParams = false;
 let visionSaving = false;
@@ -642,16 +655,16 @@ const tabs = [...document.querySelectorAll(".tab")];
 const panels = new Map(tabs.map(tab => [tab.dataset.panel, $(tab.getAttribute("aria-controls"))]));
 
 const tabNotes = {
-  visao: "Uso, conexões e rodízio do proxy NVIDIA.",
+  visao: "Uso, conexões e rodízio do Novidia Backend.",
   telemetria: "Tokens, categorias e tempos de execução por modelo.",
-  recursos: "Uso detalhado de CPU e RAM do proxy, Chromium e máquina.",
+  recursos: "Uso detalhado de CPU e RAM do Novidia Backend, Chromium e máquina.",
   ferramentas: "Índices de uso de tools, MCPs e skills.",
   perfis: "Perfis locais, sessões e validação.",
   modelos: "Catálogo, janela de contexto e uso por modelo.",
-  orquestrador: "Roteamento automático por acertividade e velocidade, benchmark e failover.",
+  orquestrador: "Roteamento automático por acertividade, Garçom inteligente, benchmark e failover.",
   vision: "Sistema de visão de baixa latência, detecção via NVIDIA details e rodízio em tempo real.",
   benchmarks: "Tempos por fase de geração: fila, preparo, submit, Send → POST, upstream e streaming.",
-  logs: "Operações recentes do proxy.",
+  logs: "Operações recentes do Novidia Backend.",
   config: "Navegador em uso, prioridade, fila e limites de geração.",
 };
 
@@ -673,9 +686,9 @@ function selectTab(name, focus = false) {
   }
   $("topbar-note").textContent = tabNotes[target];
   if (location.hash.slice(1) !== target) history.replaceState(null, "", "#" + target);
-  if (target === "recursos" && !resourcesPaused) void refreshResources();
-  if (target === "orquestrador") void refreshOrchestrator();
-  if (target === "vision") void refreshVision();
+  if (target === "recursos" && !resourcesPaused && (!backendSseConnected || !current.resources)) void refreshResources();
+  if (target === "orquestrador" && (!backendSseConnected || !current.orchestrator)) void refreshOrchestrator();
+  if (target === "vision" && (visionStreamState !== "open" || !current.vision)) void refreshVision();
   if (target === "benchmarks") void refreshBenchmarks();
 }
 
@@ -940,7 +953,9 @@ function renderResources() {
   const { summary, host, components, processes, pool, peaks, history } = data;
   updateResourceFilters(components);
 
-  $("res-status").textContent = resourcesPaused ? "Coleta pausada" : "Atualiza a cada 2 s";
+  $("res-status").textContent = resourcesPaused
+    ? "Coleta pausada"
+    : backendSseConnected ? "Tempo real (SSE)" : "Atualiza a cada 2 s";
 
   $("res-proxy-ram").textContent = formatBytes(summary.pss_bytes);
   $("res-proxy-cpu").textContent = formatPct(summary.cpu_pct);
@@ -1167,14 +1182,80 @@ function renderResources() {
   }) : [emptyRow(3, "Nenhum processo para este filtro.")]));
 }
 
+function applyResourcesPayload(data) {
+  if (resourcesPaused || !data || typeof data !== "object") return;
+  current.resources = data;
+  renderResources();
+}
+
+function applyLogsPayload(data) {
+  if (logsPaused) return;
+  const logs = Array.isArray(data?.logs) ? data.logs : Array.isArray(data) ? data : null;
+  if (!logs) return;
+  $("log-state").textContent = (backendSseConnected ? "Tempo real (SSE)" : "Atualiza a cada 2 s") + " · Últimos 150 eventos";
+  const revision = JSON.stringify(logs);
+  if (revision === logRevision) return;
+  logRevision = revision;
+  const entries = logs.slice().reverse().map(entry => {
+    const row = node("li", undefined, "log-row");
+    const time = node("time", clock.format(entry.at));
+    time.dateTime = new Date(entry.at).toISOString();
+    const level = node("span", { info: "Info", warn: "Aviso", error: "Erro" }[entry.level] ?? "Info", "log-level");
+    level.dataset.level = entry.level;
+    const detail = node("div");
+    detail.append(node("strong", entry.message));
+    const source = [entry.account, entry.model].filter(Boolean).join(" · ");
+    if (source) detail.append(node("small", source));
+    row.append(time, level, detail);
+    return row;
+  });
+  $("log-list").replaceChildren(...(entries.length ? entries : [node("li", "Nenhum evento registrado.", "empty")]));
+}
+
+function applyStatePayload(newState) {
+  if (!newState || typeof newState !== "object") return;
+  const serialized = JSON.stringify(newState);
+  const restarting = applyRestartState(newState.system?.restart);
+  if (!restarting) {
+    $("connection").textContent = backendSseConnected ? "Novidia Backend · Tempo real" : "Novidia Backend online";
+    $("connection").dataset.online = "true";
+  }
+  if (serialized !== last) {
+    last = serialized;
+    current = { ...current, ...newState };
+    render();
+  }
+}
+
+function applyTelemetryPayload(telemetry) {
+  if (!telemetry || typeof telemetry !== "object") return;
+  current.telemetry = telemetry;
+  updateTelemetryOptions();
+  renderTelemetry();
+  renderTools();
+  renderModels();
+}
+
+function applyOrchestratorPayload(data) {
+  if (!data || typeof data !== "object") return;
+  current.orchestrator = data;
+  renderOrchestrator();
+}
+
+function applyProjectChangedPayload(payload) {
+  if (!payload || typeof payload !== "object") return;
+  if (Array.isArray(payload.projects)) {
+    current.projects = payload.projects;
+  }
+}
+
 async function refreshResources() {
   if (resourcesPaused || resourcesLoading || document.hidden) return;
   resourcesLoading = true;
   try {
     const response = await fetch("/dashboard/resources", { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw Error();
-    current.resources = await response.json();
-    renderResources();
+    applyResourcesPayload(await response.json());
   } catch {
     if (!resourcesPaused && !current.resources) {
       $("res-status").textContent = "Métricas de recursos indisponíveis. Tentando reconectar…";
@@ -1190,26 +1271,7 @@ async function refreshLogs() {
   try {
     const response = await fetch("/dashboard/logs", { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw Error();
-    const { logs } = await response.json();
-    if (logsPaused) return;
-    $("log-state").textContent = "Atualiza a cada 2 s · Últimos 150 eventos";
-    const revision = JSON.stringify(logs);
-    if (revision === logRevision) return;
-    logRevision = revision;
-    const entries = logs.slice().reverse().map(entry => {
-      const row = node("li", undefined, "log-row");
-      const time = node("time", clock.format(entry.at));
-      time.dateTime = new Date(entry.at).toISOString();
-      const level = node("span", { info: "Info", warn: "Aviso", error: "Erro" }[entry.level], "log-level");
-      level.dataset.level = entry.level;
-      const detail = node("div");
-      detail.append(node("strong", entry.message));
-      const source = [entry.account, entry.model].filter(Boolean).join(" · ");
-      if (source) detail.append(node("small", source));
-      row.append(time, level, detail);
-      return row;
-    });
-    $("log-list").replaceChildren(...(entries.length ? entries : [node("li", "Nenhum evento registrado.", "empty")]));
+    applyLogsPayload(await response.json());
   } catch {
     if (!logsPaused) $("log-state").textContent = "Logs indisponíveis. Tentando reconectar…";
   } finally {
@@ -1254,7 +1316,7 @@ function applyRestartState(restart) {
           + number.format(restart.held_requests) + " aguardando na fila."
         : "Subindo novo núcleo do proxy · " + number.format(restart.held_requests) + " aguardando.";
     notice.pending("restart", copy);
-    if (!restartWatchTimer) {
+    if (!restartWatchTimer && !backendSseConnected) {
       restartWatchTimer = setInterval(() => { void refresh(); }, 700);
     }
     return true;
@@ -1268,7 +1330,7 @@ function applyRestartState(restart) {
 
   if (restart.generation > knownGeneration && restart.dashboard_version === knownDashboardVersion) {
     knownGeneration = restart.generation;
-    inform("Proxy reiniciado (geração #" + number.format(restart.generation) + ") sem interromper os agentes.");
+    inform("Novidia Backend reiniciado (geração #" + number.format(restart.generation) + ") sem interromper os agentes.");
   }
   if (restart.dashboard_version && restart.dashboard_version !== knownDashboardVersion) {
     const restartedGen = restart.generation > knownGeneration ? restart.generation : null;
@@ -1289,21 +1351,10 @@ async function refresh() {
   try {
     const response = await fetch("/dashboard/state", { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw Error();
-    const newState = await response.json();
-    const serialized = JSON.stringify(newState);
-    const restarting = applyRestartState(newState.system?.restart);
-    if (!restarting) {
-      $("connection").textContent = "Proxy online";
-      $("connection").dataset.online = "true";
-    }
-    if (serialized !== last) {
-      last = serialized;
-      current = { ...current, ...newState };
-      render();
-    }
+    applyStatePayload(await response.json());
   } catch {
     notice.clear("restart");
-    $("connection").textContent = "Proxy indisponível";
+    $("connection").textContent = "Novidia Backend indisponível";
     $("connection").dataset.online = "false";
     if (!last) $("pool-list").replaceChildren(node("p", "Conexões indisponíveis. Tentando reconectar…", "pool-empty"));
   }
@@ -1314,11 +1365,7 @@ async function refreshTelemetry() {
   try {
     const response = await fetch("/dashboard/telemetry", { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw Error();
-    current.telemetry = await response.json();
-    updateTelemetryOptions();
-    renderTelemetry();
-    renderTools();
-    renderModels();
+    applyTelemetryPayload(await response.json());
   } catch (error) {
     // A telemetria é acessória: a falta dela não tira o painel do ar.
     console.warn("Telemetria indisponível:", error);
@@ -1659,32 +1706,150 @@ try {
     sessionStorage.removeItem("playground_reloaded");
     inform(reloaded === "dashboard"
       ? "Dashboard atualizado sem interromper os agentes."
-      : "Proxy reiniciado (geração #" + reloaded + ") sem interromper os agentes.");
+      : "Novidia Backend reiniciado (geração #" + reloaded + ") sem interromper os agentes.");
   }
 } catch {}
 
+function unwrapSseData(event) {
+  const parsed = JSON.parse(event.data);
+  if (parsed && typeof parsed === "object" && "data" in parsed && "type" in parsed) {
+    return parsed.data;
+  }
+  return parsed;
+}
+
+function startFallbackPolling() {
+  if (!fallbackFastTimer) {
+    fallbackFastTimer = setInterval(() => {
+      void refreshLogs();
+      if (activeTab === "recursos") void refreshResources();
+    }, 2000);
+  }
+  if (!fallbackSlowTimer) {
+    fallbackSlowTimer = setInterval(() => {
+      void refresh();
+      if (activeTab === "orquestrador") void refreshOrchestrator();
+    }, 3000);
+  }
+}
+
+function stopFallbackPolling() {
+  if (fallbackFastTimer) {
+    clearInterval(fallbackFastTimer);
+    fallbackFastTimer = undefined;
+  }
+  if (fallbackSlowTimer) {
+    clearInterval(fallbackSlowTimer);
+    fallbackSlowTimer = undefined;
+  }
+}
+
+function markBackendSseConnected() {
+  if (backendReconnectTimer) {
+    clearTimeout(backendReconnectTimer);
+    backendReconnectTimer = undefined;
+  }
+  if (backendSseConnected) return;
+  backendSseConnected = true;
+  stopFallbackPolling();
+  if ($("connection").dataset.online !== "restarting") {
+    $("connection").textContent = "Novidia Backend · Tempo real";
+    $("connection").dataset.online = "true";
+  }
+  if (current.resources && !resourcesPaused) {
+    $("res-status").textContent = "Tempo real (SSE)";
+  }
+  if (!logsPaused && logRevision) {
+    $("log-state").textContent = "Tempo real (SSE) · Últimos 150 eventos";
+  }
+}
+
+function connectBackendEvents() {
+  if (typeof EventSource !== "function") {
+    backendSseConnected = false;
+    startFallbackPolling();
+    return;
+  }
+  if (backendEventSource) {
+    backendEventSource.close();
+    backendEventSource = null;
+  }
+  if (backendReconnectTimer) {
+    clearTimeout(backendReconnectTimer);
+    backendReconnectTimer = undefined;
+  }
+
+  const source = new EventSource("/api/events");
+  backendEventSource = source;
+  const connectGuard = setTimeout(() => {
+    if (!backendSseConnected && backendEventSource === source) {
+      startFallbackPolling();
+    }
+  }, 4000);
+
+  const handleEvent = (apply) => (event) => {
+    clearTimeout(connectGuard);
+    markBackendSseConnected();
+    try {
+      apply(unwrapSseData(event));
+    } catch {
+      // Ignora payload malformado sem derrubar o stream.
+    }
+  };
+
+  source.addEventListener("open", () => {
+    clearTimeout(connectGuard);
+    markBackendSseConnected();
+  });
+  source.addEventListener("backend.state", handleEvent(applyStatePayload));
+  source.addEventListener("backend.resources", handleEvent(applyResourcesPayload));
+  source.addEventListener("backend.telemetry", handleEvent(applyTelemetryPayload));
+  source.addEventListener("backend.orchestrator", handleEvent(applyOrchestratorPayload));
+  source.addEventListener("backend.logs", handleEvent(applyLogsPayload));
+  source.addEventListener("project.changed", handleEvent(applyProjectChangedPayload));
+
+  source.addEventListener("error", () => {
+    clearTimeout(connectGuard);
+    const wasConnected = backendSseConnected;
+    backendSseConnected = false;
+    if (wasConnected && current.resources && !resourcesPaused) {
+      $("res-status").textContent = "Atualiza a cada 2 s";
+    }
+    if (wasConnected && !logsPaused && logRevision) {
+      $("log-state").textContent = "Atualiza a cada 2 s · Últimos 150 eventos";
+    }
+    startFallbackPolling();
+    if (source.readyState === EventSource.CLOSED && backendEventSource === source) {
+      source.close();
+      backendEventSource = null;
+      if (!backendReconnectTimer) {
+        backendReconnectTimer = setTimeout(connectBackendEvents, 3000);
+      }
+    }
+  });
+}
+
 refresh();
-setInterval(refresh, 3000);
 refreshLogs();
-setInterval(refreshLogs, 2000);
 refreshResources();
-setInterval(() => {
-  if (activeTab === "recursos") void refreshResources();
-}, 2000);
 refreshOrchestrator();
+connectBackendEvents();
 refreshVision();
 connectVisionStream();
 refreshBenchmarks();
-setInterval(() => {
-  if (activeTab === "orquestrador") void refreshOrchestrator();
+auxTabPollTimer = setInterval(() => {
   if (activeTab === "vision" && visionStreamState !== "open") void refreshVision();
   if (activeTab === "benchmarks") void refreshBenchmarks();
 }, 3000);
 document.addEventListener("visibilitychange", () => {
-  refreshLogs();
-  if (activeTab === "recursos") void refreshResources();
-  if (activeTab === "orquestrador") void refreshOrchestrator();
-  if (activeTab === "vision") void refreshVision();
+  if (document.hidden) return;
+  if (!backendSseConnected) {
+    void refresh();
+    void refreshLogs();
+    if (activeTab === "recursos") void refreshResources();
+    if (activeTab === "orquestrador") void refreshOrchestrator();
+  }
+  if (activeTab === "vision" && visionStreamState !== "open") void refreshVision();
   if (activeTab === "benchmarks") void refreshBenchmarks();
 });
 function handleHashRoute() {
@@ -2013,11 +2178,246 @@ const orchReasonLabels = {
   balanced: "Equilibrado",
   fastest: "Mais rápido",
   reliable: "Acertividade",
+  waiter: "Garçom",
   benchmark: "Sonda de bench",
   recovery: "Recuperação",
   failover: "Failover",
   fallback_open: "Reserva (circuito)",
 };
+
+const waiterTaskLabels = {
+  planning: "Planning",
+  coding: "Coding",
+  extreme: "Extreme",
+};
+
+const waiterTierMeta = [
+  { key: "planning", label: "Planning", desc: "Planejamento, perguntas, arquitetura e análise." },
+  { key: "coding", label: "Coding", desc: "Edição de código, diffs, ferramentas e debug." },
+  { key: "extreme", label: "Extreme", desc: "Contexto longo, loop de erros ou alta complexidade." },
+];
+
+function waiterTaskBadge(taskKind) {
+  const normalized = String(taskKind || "").toLowerCase();
+  const label = waiterTaskLabels[normalized] ?? taskKind;
+  const badge = node("span", label, "task-badge");
+  if (normalized === "planning" || normalized === "coding" || normalized === "extreme") {
+    badge.dataset.task = normalized;
+  }
+  return badge;
+}
+
+function createSwitchControl(id, labelText, ariaLabel) {
+  const btn = node("button", undefined, "orch-switch");
+  btn.type = "button";
+  if (id) btn.id = id;
+  btn.setAttribute("role", "switch");
+  btn.setAttribute("aria-checked", "false");
+  btn.setAttribute("aria-label", ariaLabel);
+  const track = node("span", undefined, "orch-switch-track");
+  track.append(node("span", undefined, "orch-switch-thumb"));
+  btn.append(track, node("span", labelText, "orch-switch-label"));
+  return btn;
+}
+
+function ensureWaiterPanel() {
+  if ($("orch-waiter-panel")) return;
+  const hostPanel = $("panel-orquestrador");
+  const anchor = hostPanel?.querySelector(".orchestrator-grid");
+  if (!hostPanel || !anchor) return;
+
+  const section = node("section", undefined, "panel");
+  section.id = "orch-waiter-panel";
+  section.setAttribute("aria-labelledby", "orch-waiter-title");
+
+  const head = node("div", undefined, "section-head");
+  const titleWrap = node("div");
+  const title = node("h2", "Garçom inteligente");
+  title.id = "orch-waiter-title";
+  titleWrap.append(title, node("p", "Classifica cada pedido em Planning, Coding ou Extreme e roteia para os modelos do tier."));
+
+  const headActions = node("div", undefined, "waiter-head-actions");
+  const waiterSwitch = createSwitchControl("orch-waiter-switch", "Garçom ativo", "Ativar ou desativar Garçom inteligente");
+  waiterSwitch.addEventListener("click", () => {
+    const next = !(current.orchestrator?.config?.waiterEnabled !== false);
+    void postWaiter({ waiterEnabled: next }, next ? "Garçom inteligente ativado." : "Garçom inteligente desativado.", false);
+  });
+  headActions.append(waiterSwitch);
+  head.append(titleWrap, headActions);
+
+  const form = node("form", undefined, "orch-waiter-form");
+  form.id = "orch-waiter-form";
+
+  const tiersGrid = node("div", undefined, "waiter-tiers-grid");
+  tiersGrid.id = "orch-waiter-tiers";
+
+  const settingsRow = node("div", undefined, "waiter-settings-row");
+  const thresholdLabel = node("label", "Limite de contexto Extreme (chars)", "waiter-threshold-field");
+  const thresholdInput = node("input");
+  thresholdInput.type = "number";
+  thresholdInput.name = "extremeContextChars";
+  thresholdInput.min = "1000";
+  thresholdInput.max = "2000000";
+  thresholdInput.step = "1000";
+  thresholdInput.required = true;
+  thresholdLabel.append(thresholdInput);
+
+  const escalateSwitch = createSwitchControl(
+    "orch-waiter-escalate-switch",
+    "Escalar em erro repetido",
+    "Escalar automaticamente para Extreme após erros repetidos",
+  );
+  escalateSwitch.addEventListener("click", () => {
+    const next = !waiterDraft.autoEscalateOnError;
+    waiterDraft.autoEscalateOnError = next;
+    updateSwitch(escalateSwitch, next, next ? "Escalar em erro repetido" : "Sem escalonamento em erro");
+    void postWaiter(
+      { autoEscalateOnError: next },
+      next ? "Escalonamento automático em erro ativado." : "Escalonamento automático em erro desativado.",
+      false,
+    );
+  });
+  settingsRow.append(thresholdLabel, escalateSwitch);
+
+  const actions = node("div", undefined, "orch-params-actions");
+  const submitBtn = node("button", "Salvar Garçom", "button primary");
+  submitBtn.type = "submit";
+  submitBtn.id = "orch-save-waiter";
+  const statusEl = node("span", "", "panel-note");
+  statusEl.id = "orch-waiter-status";
+  statusEl.setAttribute("role", "status");
+  actions.append(submitBtn, statusEl);
+
+  form.addEventListener("input", () => {
+    waiterEditing = true;
+    statusEl.textContent = "Alterações pendentes.";
+  });
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const extremeChars = Number(form.elements.extremeContextChars.value);
+    if (!Number.isSafeInteger(extremeChars) || extremeChars < 1000 || extremeChars > 2_000_000) {
+      statusEl.textContent = "Limite de contexto Extreme deve ficar entre 1.000 e 2.000.000 chars.";
+      return;
+    }
+    for (const tier of waiterTierMeta) {
+      if (!waiterDraft.routing[tier.key]?.length) {
+        statusEl.textContent = "Selecione pelo menos 1 modelo em " + tier.label + ".";
+        return;
+      }
+    }
+    await postWaiter({
+      waiterEnabled: current.orchestrator?.config?.waiterEnabled !== false,
+      autoEscalateOnError: Boolean(waiterDraft.autoEscalateOnError),
+      extremeContextChars: extremeChars,
+      waiterRouting: {
+        planning: [...waiterDraft.routing.planning],
+        coding: [...waiterDraft.routing.coding],
+        extreme: [...waiterDraft.routing.extreme],
+      },
+    }, "Configuração do Garçom inteligente salva.", true);
+  });
+
+  form.append(tiersGrid, settingsRow, actions);
+  section.append(head, form);
+  hostPanel.insertBefore(section, anchor);
+}
+
+function renderWaiterTiers(models) {
+  const tiersEl = $("orch-waiter-tiers");
+  if (!tiersEl) return;
+  const focusedChip = tiersEl.contains(document.activeElement)
+    ? document.activeElement?.dataset?.waiterChip : undefined;
+  const knownModels = (models ?? []).map(item => ({ model: item.model, available: item.available }));
+
+  const cards = waiterTierMeta.map(tier => {
+    const selected = waiterDraft.routing[tier.key] ?? [];
+    const card = node("div", undefined, "waiter-tier-card");
+    const head = node("div", undefined, "waiter-tier-head");
+    head.append(
+      waiterTaskBadge(tier.key),
+      node("span", number.format(selected.length) + (selected.length === 1 ? " modelo" : " modelos"), "waiter-tier-count"),
+    );
+    const chipsWrap = node("div", undefined, "waiter-tier-models");
+    const extraModels = selected
+      .filter(name => !knownModels.some(item => item.model === name))
+      .map(name => ({ model: name, available: true }));
+    for (const item of [...knownModels, ...extraModels]) {
+      const isSelected = selected.includes(item.model);
+      const chip = node("button", undefined, "waiter-model-chip" + (!item.available ? " is-unavailable" : ""));
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(isSelected));
+      chip.setAttribute("aria-label", tier.label + ": " + item.model);
+      chip.dataset.waiterChip = tier.key + ":" + item.model;
+      const dot = node("span", undefined, "waiter-chip-dot");
+      dot.setAttribute("aria-hidden", "true");
+      chip.append(dot, node("span", item.model));
+      chip.addEventListener("click", () => {
+        const list = waiterDraft.routing[tier.key] ?? [];
+        if (list.includes(item.model)) {
+          if (list.length <= 1) {
+            const msg = "Mantenha pelo menos 1 modelo em " + tier.label + ".";
+            $("orch-waiter-status").textContent = msg;
+            inform(msg);
+            return;
+          }
+          waiterDraft.routing[tier.key] = list.filter(name => name !== item.model);
+        } else {
+          waiterDraft.routing[tier.key] = [...list, item.model];
+        }
+        waiterEditing = true;
+        $("orch-waiter-status").textContent = "Alterações pendentes.";
+        renderWaiterTiers(models);
+      });
+      chipsWrap.append(chip);
+    }
+    card.append(head, node("p", tier.desc, "waiter-tier-desc"), chipsWrap);
+    return card;
+  });
+
+  tiersEl.replaceChildren(...cards);
+  if (focusedChip) {
+    [...tiersEl.querySelectorAll("[data-waiter-chip]")]
+      .find(btn => btn.dataset.waiterChip === focusedChip)
+      ?.focus({ preventScroll: true });
+  }
+}
+
+function renderWaiterPanel(config, models) {
+  ensureWaiterPanel();
+  const form = $("orch-waiter-form");
+  if (!form) return;
+
+  const waiterEnabled = config.waiterEnabled !== false;
+  updateSwitch($("orch-waiter-switch"), waiterEnabled, waiterEnabled ? "Garçom ativo" : "Garçom desativado");
+  form.classList.toggle("is-disabled", !waiterEnabled);
+
+  const waiterRev = JSON.stringify([
+    config.waiterRouting ?? null,
+    config.extremeContextChars ?? 48_000,
+    config.autoEscalateOnError ?? true,
+  ]);
+  if (!waiterEditing && !orchSaving && waiterRev !== waiterLoadedConfigRev) {
+    waiterLoadedConfigRev = waiterRev;
+    const routing = config.waiterRouting ?? {};
+    waiterDraft = {
+      autoEscalateOnError: config.autoEscalateOnError !== false,
+      extremeContextChars: Number(config.extremeContextChars ?? 48_000),
+      routing: {
+        planning: Array.isArray(routing.planning) ? [...routing.planning] : [],
+        coding: Array.isArray(routing.coding) ? [...routing.coding] : [],
+        extreme: Array.isArray(routing.extreme) ? [...routing.extreme] : [],
+      },
+    };
+    form.elements.extremeContextChars.value = String(waiterDraft.extremeContextChars);
+    updateSwitch(
+      $("orch-waiter-escalate-switch"),
+      waiterDraft.autoEscalateOnError,
+      waiterDraft.autoEscalateOnError ? "Escalar em erro repetido" : "Sem escalonamento em erro",
+    );
+  }
+  renderWaiterTiers(models);
+}
 
 const orchFailureLabels = {
   captcha: "Captcha",
@@ -2143,6 +2543,8 @@ function renderOrchestrator() {
     [...modelsContainer.querySelectorAll("button")].find(btn => btn.dataset.orchFocusKey === focusedModel)?.focus({ preventScroll: true });
   }
 
+  renderWaiterPanel(config, models);
+
   const rankRows = models
     .map(item => {
       let value = item.score;
@@ -2230,10 +2632,18 @@ function renderOrchestrator() {
     tr.append(timeTd);
     tr.append(node("td", { orchestrator: "Orquestrador", benchmark: "Benchmark", direct: "Direta" }[entry.source] ?? entry.source));
     tr.append(node("th", entry.model, "cell-name"));
+    const reasonTd = node("td");
     const reasonText = entry.failover_from
       ? "Failover de " + entry.failover_from
       : orchReasonLabels[entry.decision_reason] ?? entry.decision_reason ?? "—";
-    tr.append(node("td", reasonText));
+    if (entry.task_kind) {
+      const wrap = node("span", undefined, "orch-reason-cell");
+      wrap.append(waiterTaskBadge(entry.task_kind), node("span", reasonText));
+      reasonTd.append(wrap);
+    } else {
+      reasonTd.textContent = reasonText;
+    }
+    tr.append(reasonTd);
     const statusTd = node("td");
     statusTd.append(entry.ok
       ? statusBadge("OK", "ready")
@@ -2251,8 +2661,7 @@ async function refreshOrchestrator() {
   try {
     const response = await fetch("/dashboard/orchestrator", { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw Error();
-    current.orchestrator = await response.json();
-    renderOrchestrator();
+    applyOrchestratorPayload(await response.json());
   } catch {
     // Mantém o último snapshot em tela se a consulta falhar momentaneamente.
   }
@@ -2275,30 +2684,46 @@ async function sendOrchestratorAction(payload, signal) {
   if (!response.ok) {
     const msg = result.error?.message || "Falha ao atualizar o orquestrador.";
     if (response.status === 400 && msg === "Informe uma conta válida.") {
-      throw Error("O núcleo do proxy está desatualizado. Use Reiniciar → Reiniciar proxy + dashboard.");
+      throw Error("O núcleo do Novidia Backend está desatualizado. Use Reiniciar → Reiniciar proxy + dashboard.");
     }
     throw Error(msg);
   }
   return result;
 }
 
-async function postOrchestrator(payload, successMessage) {
+async function saveOrchestratorAction(payload, statusEl, successMessage, onApplied) {
   orchSaving = true;
-  $("orch-params-status").textContent = "Aplicando…";
+  if (statusEl) statusEl.textContent = "Aplicando…";
   try {
     const result = await sendOrchestratorAction(payload, AbortSignal.timeout(5000));
     current.orchestrator = result.orchestrator;
-    orchEditingParams = false;
+    onApplied?.();
     orchSaving = false;
     renderOrchestrator();
-    $("orch-params-status").textContent = successMessage || "Salvo.";
+    if (statusEl) statusEl.textContent = successMessage || "Salvo.";
     if (successMessage) inform(successMessage);
   } catch (error) {
-    $("orch-params-status").textContent = error.message || "Falha ao atualizar o orquestrador.";
-    inform(error.message || "Falha ao atualizar o orquestrador.");
+    const msg = error.message || "Falha ao atualizar o orquestrador.";
+    if (statusEl) statusEl.textContent = msg;
+    inform(msg);
   } finally {
     orchSaving = false;
   }
+}
+
+async function postOrchestrator(payload, successMessage) {
+  await saveOrchestratorAction(payload, $("orch-params-status"), successMessage, () => {
+    orchEditingParams = false;
+  });
+}
+
+async function postWaiter(configPatch, successMessage, clearEditing) {
+  await saveOrchestratorAction({ action: "configure", config: configPatch }, $("orch-waiter-status"), successMessage, () => {
+    if (clearEditing) {
+      waiterEditing = false;
+      waiterLoadedConfigRev = "";
+    }
+  });
 }
 
 $("orch-params-form").addEventListener("input", () => {
