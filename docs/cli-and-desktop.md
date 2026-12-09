@@ -48,6 +48,7 @@ bun run cli --prompt "Explique src/backend-hub.ts" --model orchestrator
 | `/compact` | — | Compacta o histórico de conversa da sessão |
 | `/diff` | — | Mostra os diffs de arquivos gravados na sessão atual |
 | `/backend` | `/status` | Inspeciona o estado do backend compartilhado e do orquestrador |
+| `/update [apply]` | — | Verifica ou aplica atualização da CLI/backend via GitHub Releases |
 | `/help` | `/h`, `/?` | Lista comandos `/slash` e atalhos |
 | `/quit` | `/exit`, `/q` | Encerra a CLI |
 
