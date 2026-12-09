@@ -98,6 +98,8 @@ pub struct HostState {
     pub(crate) deps: HostDependencies,
     /// Workspace de arquivos confinado à raiz configurada.
     pub(crate) workspace: Workspace,
+    /// Raízes registradas explicitamente via `POST /workspaces`.
+    pub(crate) extra_roots: RwLock<Vec<PathBuf>>,
     /// Registro de terminais em memória.
     pub(crate) terminals: TerminalRegistry,
     /// Settings do host (`<home>/settings.json`).
@@ -293,6 +295,7 @@ impl Host {
             config,
             deps,
             workspace,
+            extra_roots: RwLock::new(Vec::new()),
             terminals,
             settings,
             capabilities: RwLock::new(HostCapabilities::default()),
@@ -527,6 +530,7 @@ impl Host {
             )
             .route("/questions", get(list_questions))
             .route("/questions/{id}/answer", post(answer_question))
+            .route("/workspaces", post(register_workspace).get(list_workspaces))
             .route("/workspace/files", get(workspace_files))
             .route("/workspace/file", get(workspace_file))
             .route("/workspace/search", get(workspace_search))
@@ -1104,6 +1108,8 @@ fn last_event_id(headers: &HeaderMap, query: Option<&str>) -> Option<u64> {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceFilesQuery {
+    /// Raiz absoluta de um workspace registrado (padrão: raiz do host).
+    pub root: Option<String>,
     /// Diretório listado, relativo à raiz do workspace.
     pub path: Option<String>,
     /// Profundidade da listagem; `1` (padrão) lista apenas as entradas diretas.
@@ -1114,6 +1120,8 @@ pub struct WorkspaceFilesQuery {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceFileQuery {
+    /// Raiz absoluta de um workspace registrado (padrão: raiz do host).
+    pub root: Option<String>,
     /// Arquivo lido, relativo à raiz do workspace.
     pub path: Option<String>,
 }
@@ -1122,6 +1130,8 @@ pub struct WorkspaceFileQuery {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSearchQuery {
+    /// Raiz absoluta de um workspace registrado (padrão: raiz do host).
+    pub root: Option<String>,
     /// Texto procurado.
     pub q: Option<String>,
     /// Diretório onde a busca começa, relativo à raiz do workspace.
@@ -1222,8 +1232,8 @@ async fn workspace_files(
     State(state): State<Arc<HostState>>,
     Query(query): Query<WorkspaceFilesQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let listing = state
-        .workspace
+    let workspace = state.workspace_for(query.root.as_deref()).await?;
+    let listing = workspace
         .list(query.path.as_deref(), query.depth)
         .await?;
     Ok(Json(listing))
@@ -1233,7 +1243,10 @@ async fn workspace_file(
     State(state): State<Arc<HostState>>,
     Query(query): Query<WorkspaceFileQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let file = state.workspace.read_file(query.path.as_deref()).await?;
+    let file = state
+        .workspace_for(query.root.as_deref())
+        .await?
+        .read_file(query.path.as_deref()).await?;
     Ok(Json(file))
 }
 
@@ -1242,8 +1255,8 @@ async fn workspace_search(
     Query(query): Query<WorkspaceSearchQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let text = query.q.unwrap_or_default();
-    let search = state
-        .workspace
+    let workspace = state.workspace_for(query.root.as_deref()).await?;
+    let search = workspace
         .search(&text, query.path.as_deref(), query.limit)
         .await?;
     Ok(Json(search))
@@ -1253,7 +1266,10 @@ async fn create_terminal(
     State(state): State<Arc<HostState>>,
     Json(payload): Json<CreateTerminalRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let cwd = state.workspace.resolve(payload.cwd.as_deref())?;
+    let cwd = state
+        .workspace_for(payload.root.as_deref())
+        .await?
+        .resolve(payload.cwd.as_deref())?;
     let entry = state.terminals.create(payload, cwd).await?;
     state.publish_global_event(
         None,
@@ -1408,4 +1424,111 @@ fn to_remote_sse_event(event: &RemoteEvent) -> Event {
         frame = frame.id(id);
     }
     frame
+}
+
+/// Corpo de `POST /workspaces`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct RegisterWorkspaceRequest {
+    /// Diretório absoluto a registrar.
+    pub path: String,
+}
+
+impl HostState {
+    /// Resolve `root` para um `Workspace`; só aceita raízes conhecidas
+    /// (host, sessões ou registradas) que sejam diretórios existentes.
+    pub(crate) async fn workspace_for(&self, root: Option<&str>) -> Result<Workspace, HostError> {
+        let Some(root) = root.map(str::trim).filter(|r| !r.is_empty()) else {
+            return Ok(self.workspace.clone());
+        };
+        let requested = PathBuf::from(root);
+        if !requested.is_absolute() {
+            return Err(HostError::Invalid("root deve ser um caminho absoluto".into()));
+        }
+        let canonical = requested.canonicalize().map_err(|error| {
+            HostError::Invalid(format!("root inválido `{root}`: {error}"))
+        })?;
+        if !canonical.is_dir() {
+            return Err(HostError::Invalid(format!("root `{root}` não é um diretório")));
+        }
+        if canonical.parent().is_none() {
+            return Err(HostError::Forbidden("root `/` não é permitido".into()));
+        }
+        if !self.is_known_root(&canonical).await {
+            return Err(HostError::Forbidden(format!(
+                "root `{root}` não está registrado; use POST /workspaces"
+            )));
+        }
+        Workspace::new(canonical)
+    }
+
+    async fn is_known_root(&self, canonical: &std::path::Path) -> bool {
+        if canonical == self.workspace.root() {
+            return true;
+        }
+        if self
+            .extra_roots
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .any(|r| r == canonical)
+        {
+            return true;
+        }
+        let Ok(sessions) = self.deps.sessions.list().await else {
+            return false;
+        };
+        sessions.iter().any(|s| {
+            s.workspace
+                .as_deref()
+                .and_then(|w| PathBuf::from(w).canonicalize().ok())
+                .is_some_and(|w| w == canonical)
+        })
+    }
+}
+
+async fn register_workspace(
+    State(state): State<Arc<HostState>>,
+    Json(payload): Json<RegisterWorkspaceRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let requested = PathBuf::from(payload.path.trim());
+    if !requested.is_absolute() {
+        return Err(HostError::Invalid("path deve ser absoluto".into()).into());
+    }
+    let workspace = Workspace::new(requested)?;
+    let root = workspace.root().to_path_buf();
+    if root.parent().is_none() {
+        return Err(HostError::Forbidden("root `/` não é permitido".into()).into());
+    }
+    {
+        let mut roots = state.extra_roots.write().unwrap_or_else(|p| p.into_inner());
+        if !roots.contains(&root) {
+            roots.push(root.clone());
+        }
+    }
+    Ok(Json(json!({ "path": root.to_string_lossy() })))
+}
+
+async fn list_workspaces(
+    State(state): State<Arc<HostState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let mut roots = vec![state.workspace.root().to_string_lossy().into_owned()];
+    roots.extend(
+        state
+            .extra_roots
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .map(|r| r.to_string_lossy().into_owned()),
+    );
+    if let Ok(sessions) = state.deps.sessions.list().await {
+        for w in sessions.iter().filter_map(|s| s.workspace.as_deref()) {
+            if let Ok(c) = PathBuf::from(w).canonicalize() {
+                let c = c.to_string_lossy().into_owned();
+                if !roots.contains(&c) {
+                    roots.push(c);
+                }
+            }
+        }
+    }
+    Ok(Json(json!({ "workspaces": roots })))
 }
