@@ -1,6 +1,18 @@
 import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { promisify } from "node:util";
+import {
+  CombinedAutocompleteProvider,
+  Container,
+  Editor,
+  Key,
+  Loader,
+  matchesKey,
+  ProcessTerminal,
+  Text,
+  TuiMainScreen,
+  type TUI,
+} from "./pi-tui/index.ts";
 import { fetchBackendUpdateStatus } from "./update";
 import {
   DEFAULT_MODELS,
@@ -649,7 +661,7 @@ export class NovidiaTui {
     });
 
     const terminal = new ProcessTerminal();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     this.piTui = tui;
 
     const welcome = new Text(
