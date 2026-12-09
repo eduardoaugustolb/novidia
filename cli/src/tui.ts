@@ -565,6 +565,9 @@ export class NovidiaTui {
   private sseStatus: SseConnectionStatus = "connecting";
   private subscription: EventSubscription | null = null;
   private running = false;
+  private turnStartedAt = 0;
+  private spinnerIndex = 0;
+  private spinnerTimer: ReturnType<typeof setInterval> | null = null;
   private streamingReasoning = false;
   private streamingAssistantText = "";
   private turnDiffs: FileDiffEntry[] = [];
@@ -683,9 +686,42 @@ export class NovidiaTui {
     process.stdin.pause();
   }
 
+  private startSpinner(): void {
+    this.turnStartedAt = Date.now();
+    this.spinnerIndex = 0;
+    if (this.spinnerTimer) return;
+    this.spinnerTimer = setInterval(() => {
+      if (!this.running || this.closed) {
+        this.stopSpinner();
+        return;
+      }
+      this.spinnerIndex = (this.spinnerIndex + 1) % 10;
+      this.redrawPrompt();
+    }, 120);
+  }
+
+  private stopSpinner(): void {
+    if (this.spinnerTimer) {
+      clearInterval(this.spinnerTimer);
+      this.spinnerTimer = null;
+    }
+  }
+
+  private currentStatusLabel(): string | undefined {
+    if (!this.running) return undefined;
+    const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    const frame = frames[this.spinnerIndex % frames.length]!;
+    const elapsed = this.turnStartedAt > 0
+      ? ` ${((Date.now() - this.turnStartedAt) / 1000).toFixed(1)}s`
+      : "";
+    if (this.streamingReasoning) return `${frame} Thinking...${elapsed}`;
+    return `${frame} Requesting...${elapsed}`;
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.stopSpinner();
     this.clearPromptRegion();
     this.subscription?.close();
     this.leaveRawTerminal();
@@ -733,6 +769,7 @@ export class NovidiaTui {
       approvalMode: this.approvalMode,
       sseStatus: this.sseStatus,
       running: this.running,
+      statusLabel: this.currentStatusLabel(),
       planMode: this.planMode,
       color: this.color,
       width,
@@ -977,6 +1014,15 @@ export class NovidiaTui {
         const sessionObj = event.data.session as Partial<SessionDetail> | undefined;
         if (sessionObj?.id === this.session.id) {
           this.session = { ...this.session, ...sessionObj };
+          if (
+            this.running &&
+            sessionObj.state &&
+            ["idle", "completed", "failed", "cancelled"].includes(sessionObj.state)
+          ) {
+            this.finishTurnStreamIfAny();
+            this.running = false;
+            this.stopSpinner();
+          }
           this.redrawPrompt();
         }
         break;
@@ -993,6 +1039,7 @@ export class NovidiaTui {
       case "agent.finished": {
         this.finishTurnStreamIfAny();
         this.running = false;
+        this.stopSpinner();
         if (this.turnDiffs.length > 0) {
           const summary = formatTurnDiffSummary(this.turnDiffs, { color: this.color });
           this.turnDiffs = [];
@@ -1006,6 +1053,7 @@ export class NovidiaTui {
       case "agent.error": {
         this.finishTurnStreamIfAny();
         this.running = false;
+        this.stopSpinner();
         const msg =
           typeof event.data.message === "string"
             ? event.data.message
