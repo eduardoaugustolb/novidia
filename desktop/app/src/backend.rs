@@ -174,8 +174,8 @@ impl BackendManager {
         *guard = origin;
     }
 
-    /// Atualiza o `workdir` do backend. No modo unificado mantém o backend compartilhado;
-    /// no modo `--internal-host` gerenciado reinicia o host para servir o novo projeto.
+    /// Atualiza o `workdir` do backend sem reiniciar o host.
+    /// Registra o novo workspace via `POST /workspaces` no host em execução.
     pub fn switch_workspace(
         &self,
         new_workspace: PathBuf,
@@ -185,14 +185,44 @@ impl BackendManager {
                 .workspace
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *guard = new_workspace;
+            *guard = new_workspace.clone();
         }
-        if self.unified_origin().is_some()
-            && let Some(connected) = self.try_attach_unified_backend()
-        {
-            return Ok(connected);
+        let connected = if self.unified_origin().is_some() {
+            if let Some(unified) = self.try_attach_unified_backend() {
+                unified
+            } else {
+                self.ensure_connected()?
+            }
+        } else if let Some((endpoint, identity)) = self.reuse_managed_if_alive() {
+            (endpoint, BackendOwnership::Managed, identity)
+        } else {
+            self.ensure_connected()?
+        };
+        self.register_workspace_on_endpoint(&connected.0, &new_workspace)?;
+        Ok(connected)
+    }
+
+    fn register_workspace_on_endpoint(
+        &self,
+        endpoint: &Endpoint,
+        path: &Path,
+    ) -> Result<(), String> {
+        let url = format!("{}/workspaces", endpoint.base.trim_end_matches('/'));
+        let mut req = self.http.post(&url).json(&serde_json::json!({
+            "path": path.to_string_lossy(),
+        }));
+        if let Some(token) = endpoint.token.as_deref() {
+            req = req.bearer_auth(token);
         }
-        self.restart()
+        let resp = req
+            .send()
+            .map_err(|err| format!("falha ao registrar workspace: {err}"))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().unwrap_or_default();
+            return Err(format!("POST /workspaces falhou ({status}): {body}"));
+        }
+        Ok(())
     }
 
     pub fn from_env() -> Self {

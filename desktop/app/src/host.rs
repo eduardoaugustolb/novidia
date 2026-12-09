@@ -765,11 +765,25 @@ impl HostClient {
             .collect())
     }
 
+    /// Registra um novo workspace no host em execução (`POST /workspaces`).
+    pub fn register_workspace(&self, path: &std::path::Path) -> Result<String, String> {
+        let body = serde_json::json!({
+            "path": path.to_string_lossy(),
+        });
+        let payload = self.request(reqwest::Method::POST, "/workspaces", Some(body))?;
+        Ok(payload
+            .get("root")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| path.to_string_lossy().to_string()))
+    }
+
     /// Lista arquivos e diretórios do workspace do host (`GET /workspace/files`).
     pub fn workspace_files(
         &self,
         path: Option<&str>,
         depth: Option<usize>,
+        root: Option<&str>,
     ) -> Result<WorkspaceListing, String> {
         let mut params = Vec::new();
         if let Some(path) = path.map(str::trim).filter(|value| !value.is_empty()) {
@@ -777,6 +791,9 @@ impl HostClient {
         }
         if let Some(depth) = depth {
             params.push(format!("depth={}", depth));
+        }
+        if let Some(root) = root.map(str::trim).filter(|value| !value.is_empty()) {
+            params.push(format!("root={}", encode_query_component(root)));
         }
         let endpoint = if params.is_empty() {
             "/workspace/files".to_string()
@@ -788,8 +805,16 @@ impl HostClient {
     }
 
     /// Lê o conteúdo textual de um arquivo do workspace (`GET /workspace/file`).
-    pub fn workspace_file(&self, path: &str) -> Result<WorkspaceFile, String> {
-        let endpoint = format!("/workspace/file?path={}", encode_query_component(path));
+    pub fn workspace_file(
+        &self,
+        path: &str,
+        root: Option<&str>,
+    ) -> Result<WorkspaceFile, String> {
+        let mut params = vec![format!("path={}", encode_query_component(path))];
+        if let Some(root) = root.map(str::trim).filter(|value| !value.is_empty()) {
+            params.push(format!("root={}", encode_query_component(root)));
+        }
+        let endpoint = format!("/workspace/file?{}", params.join("&"));
         let payload = self.request(reqwest::Method::GET, &endpoint, None)?;
         serde_json::from_value(payload).map_err(|error| error.to_string())
     }
@@ -800,6 +825,7 @@ impl HostClient {
         query: &str,
         path: Option<&str>,
         limit: Option<usize>,
+        root: Option<&str>,
     ) -> Result<Vec<WorkspaceMatch>, String> {
         let mut params = vec![format!("q={}", encode_query_component(query))];
         if let Some(path) = path.map(str::trim).filter(|value| !value.is_empty()) {
@@ -807,6 +833,9 @@ impl HostClient {
         }
         if let Some(limit) = limit {
             params.push(format!("limit={}", limit));
+        }
+        if let Some(root) = root.map(str::trim).filter(|value| !value.is_empty()) {
+            params.push(format!("root={}", encode_query_component(root)));
         }
         let endpoint = format!("/workspace/search?{}", params.join("&"));
         let payload = self.request(reqwest::Method::GET, &endpoint, None)?;

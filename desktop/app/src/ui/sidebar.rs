@@ -1185,6 +1185,47 @@ fn search_cursor() -> impl IntoElement {
         )
 }
 
+/// Situação de uma conversa para o indicador da sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionAttention {
+    /// Sem atividade em andamento.
+    Idle,
+    /// O agente está trabalhando.
+    Running,
+    /// O agente aguarda o usuário (permissão ou pergunta).
+    Waiting,
+}
+
+/// Classifica a conversa: aguardando o usuário tem prioridade sobre execução.
+pub(crate) fn session_attention(app: &Playground, session: &HostSession) -> SessionAttention {
+    let id = session.id.as_str();
+    let is_active = app.active_session.as_deref() == Some(id);
+    let has_approval = (is_active && app.pending_approval.is_some())
+        || app
+            .approvals
+            .as_ref()
+            .is_some_and(|list| list.iter().any(|a| a.session_id.as_deref() == Some(id)));
+    let has_question = app
+        .questions
+        .as_ref()
+        .is_some_and(|list| list.iter().any(|q| q.session_id == id));
+    classify_attention(
+        &session.status,
+        has_approval || has_question,
+        is_active && app.sending,
+    )
+}
+
+fn classify_attention(status: &str, waiting_on_user: bool, sending_now: bool) -> SessionAttention {
+    if waiting_on_user || status == "waiting_approval" {
+        SessionAttention::Waiting
+    } else if status == "running" || status == "busy" || sending_now {
+        SessionAttention::Running
+    } else {
+        SessionAttention::Idle
+    }
+}
+
 /// Row de uma sessão dentro de sua pasta de projeto.
 fn session_item(
     app: &Playground,
@@ -1194,7 +1235,7 @@ fn session_item(
 ) -> Stateful<Div> {
     let active = app.active_session.as_deref() == Some(session.id.as_str())
         && app.section == Section::Conversation;
-    let running = session.status == "running" || session.status == "busy";
+    let attention = session_attention(app, session);
     let pinned = session.pinned || app.layout.is_session_pinned(&session.id);
     let archived = session.archived || app.layout.is_session_archived(&session.id);
     let is_renaming = app.renaming_session_id.as_deref() == Some(session.id.as_str());
@@ -1327,13 +1368,27 @@ fn session_item(
             .justify_center()
             .w(px(10.))
             .flex_none()
-            .when(running || active, |this| {
-                this.child(
-                    div()
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(p.session_active_dot),
-                )
+            .when(attention != SessionAttention::Idle || active, |this| {
+                let (color, pulse) = match attention {
+                    SessionAttention::Waiting => (p.state_warn, true),
+                    SessionAttention::Running => (p.state_business_primary, true),
+                    SessionAttention::Idle => (p.session_active_dot, false),
+                };
+                let dot = div().size(px(6.)).rounded_full().bg(color);
+                if pulse {
+                    this.child(dot.with_animation(
+                        SharedString::from(format!("sidebar-attention-{}", session.id)),
+                        Animation::new(DURATION_CURSOR)
+                            .repeat()
+                            .with_easing(ease_out_apple),
+                        move |element, delta| {
+                            let breath = (delta * std::f32::consts::PI * 2.0).cos() * 0.5 + 0.5;
+                            element.opacity(0.35 + 0.65 * breath)
+                        },
+                    ))
+                } else {
+                    this.child(dot)
+                }
             }),
     );
 
@@ -1609,6 +1664,18 @@ mod tests {
             updated_at: updated_at.to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn attention_prioritizes_waiting_over_running() {
+        assert_eq!(classify_attention("idle", false, false), SessionAttention::Idle);
+        assert_eq!(classify_attention("running", false, false), SessionAttention::Running);
+        assert_eq!(classify_attention("idle", false, true), SessionAttention::Running);
+        assert_eq!(
+            classify_attention("waiting_approval", false, false),
+            SessionAttention::Waiting
+        );
+        assert_eq!(classify_attention("running", true, true), SessionAttention::Waiting);
     }
 
     #[test]

@@ -877,7 +877,11 @@ fn transcript(
     let session_diffs = app.turn_diffs.get(&session);
 
     let max_offset = app.chat_scroll.max_offset().height;
-    let show_jump_to_bottom = !app.chat_following && max_offset > px(40.);
+    // O botão também aparece quando o transcript está longe do fim mesmo com o
+    // acompanhamento ativo (ex.: rolagem por barra ou trackpad inercial).
+    let distance_from_bottom = (app.chat_scroll.offset().y + max_offset).abs();
+    let show_jump_to_bottom =
+        max_offset > px(40.) && (!app.chat_following || distance_from_bottom > px(160.));
 
     let mut content = div().flex().flex_col().items_start().w_full();
     let mut previous_role: Option<&str> = None;
