@@ -33,6 +33,7 @@ import {
 import {
   executeSlashCommand,
   matchSlashCommands,
+  SLASH_COMMANDS,
   type SlashCommandContext,
 } from "./commands";
 import {
