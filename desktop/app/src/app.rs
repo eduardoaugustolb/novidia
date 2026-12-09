@@ -688,11 +688,10 @@ impl Playground {
                 if is_connected {
                     let backend_check = Arc::clone(&backend);
                     let host_check = host_client.clone();
+                    let _ = &backend_check;
                     let alive = cx
                         .background_executor()
-                        .spawn(async move {
-                            backend_check.check_managed_alive() && host_check.health().is_ok()
-                        })
+                        .spawn(async move { host_check.health().is_ok() })
                         .await;
                     if alive {
                         Timer::after(Duration::from_secs(5)).await;
