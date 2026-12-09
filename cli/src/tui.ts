@@ -648,13 +648,115 @@ export class NovidiaTui {
       },
     });
 
-    this.enterRawTerminal();
+    const terminal = new ProcessTerminal();
+    const tui = new TUI(terminal);
+    this.piTui = tui;
+
+    const welcome = new Text(
+      renderWelcomeBox({
+        cwd: this.cwd,
+        gitBranch: this.gitBranch,
+        sessionId: this.session.id,
+        model: this.model,
+        approvalMode: this.approvalMode,
+        backendUrl: this.client.baseUrl,
+        color: this.color,
+        width: terminal.columns || this.termWidth(),
+      }),
+      0,
+      1,
+    );
+    const transcript = new Container();
+    const statusSlot = new Container();
+    const statusBar = new Text("", 0, 0);
+    const editor = new Editor(tui, {
+      borderColor: (t) => (this.color ? `\x1b[36m${t}\x1b[39m` : t),
+      selectList: {
+        selectedPrefix: (t) => (this.color ? `\x1b[36m${t}\x1b[39m` : t),
+        selectedText: (t) => (this.color ? `\x1b[1m${t}\x1b[22m` : t),
+        description: (t) => (this.color ? `\x1b[2m${t}\x1b[22m` : t),
+        scrollInfo: (t) => (this.color ? `\x1b[2m${t}\x1b[22m` : t),
+        noMatch: (t) => (this.color ? `\x1b[2m${t}\x1b[22m` : t),
+      },
+    });
+    editor.setAutocompleteProvider(
+      new CombinedAutocompleteProvider(
+        SLASH_COMMANDS.map((cmd) => ({ name: cmd.name, description: cmd.description })),
+        this.cwd,
+      ),
+    );
+    editor.onSubmit = async (rawValue: string) => {
+      const value = rawValue.trim();
+      if (!value) return;
+      if (value.startsWith("/")) {
+        await this.executeSlash(value);
+      } else {
+        this.writeLogLine(this.color ? `\x1b[1;36m❯\x1b[22;39m ${value}` : `❯ ${value}`);
+        await this.submitPrompt(value);
+      }
+    };
+
+    this.piTranscript = transcript;
+    this.piStatusSlot = statusSlot;
+    this.piStatusBar = statusBar;
+    this.piEditor = editor;
+
+    tui.addChild(welcome);
+    tui.addChild(transcript);
+    tui.addChild(statusSlot);
+    tui.addChild(statusBar);
+    tui.addChild(editor);
+    tui.setFocus(editor);
+
+    tui.addInputListener((data: string) => {
+      if (this.pendingApproval) {
+        const lower = data.toLowerCase();
+        if (lower === "y") {
+          void this.resolvePendingApproval("approve");
+          return { consume: true };
+        }
+        if (lower === "a") {
+          void this.resolvePendingApproval("allow_session");
+          return { consume: true };
+        }
+        if (lower === "n") {
+          void this.resolvePendingApproval("deny");
+          return { consume: true };
+        }
+      }
+      if (matchesKey(data, Key.shift("tab"))) {
+        void this.cycleApprovalMode();
+        return { consume: true };
+      }
+      if (matchesKey(data, Key.ctrl("m"))) {
+        this.modelPickerOpen = !this.modelPickerOpen;
+        if (this.modelPickerOpen) {
+          this.writeLogLine(
+            renderModelPicker(this.models, this.modelPickerIndex, this.model, this.color),
+          );
+        }
+        return { consume: true };
+      }
+      if (matchesKey(data, Key.ctrl("c"))) {
+        if (this.running) {
+          void this.client.cancelSession(this.session.id).catch(() => {});
+          this.running = false;
+          this.stopSpinner();
+          this.writeLogLine("Generation cancelled.");
+        } else {
+          this.close();
+        }
+        return { consume: true };
+      }
+      return undefined;
+    });
+
+    this.syncPiStatus();
+    tui.start();
     void this.checkUpdateNotice();
-    this.renderWelcome();
     if (this.pendingApproval) {
       this.writeLogLine(formatApprovalPrompt(this.pendingApproval, { color: this.color, width: this.termWidth() }));
     }
-    this.drawPrompt();
 
     return new Promise<void>((resolve) => {
       this.resolveClosed = resolve;
@@ -722,10 +824,14 @@ export class NovidiaTui {
     if (this.closed) return;
     this.closed = true;
     this.stopSpinner();
-    this.clearPromptRegion();
+    this.piLoader?.stop();
+    this.piTui?.stop();
+    if (!this.piTui) {
+      this.clearPromptRegion();
+      this.leaveRawTerminal();
+      process.stdout.write("\n");
+    }
     this.subscription?.close();
-    this.leaveRawTerminal();
-    process.stdout.write("\n");
     this.resolveClosed?.();
   }
 
@@ -880,7 +986,18 @@ export class NovidiaTui {
           process.stdout.write("\n");
         }
         this.streamingAssistantText += text;
-        process.stdout.write(text);
+        if (this.piTui && this.piTranscript) {
+          if (!this.piAssistantText) {
+            this.piAssistantText = new Text(this.streamingAssistantText, 0, 0);
+            this.piTranscript.addChild(this.piAssistantText);
+          } else {
+            this.piAssistantText.setText(this.streamingAssistantText);
+          }
+          this.syncPiStatus();
+          this.piTui.requestRender();
+        } else {
+          process.stdout.write(text);
+        }
         break;
       }
 
