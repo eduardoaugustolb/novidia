@@ -581,6 +581,13 @@ export class NovidiaTui {
   private turnStartedAt = 0;
   private spinnerIndex = 0;
   private spinnerTimer: ReturnType<typeof setInterval> | null = null;
+  private piTui: TUI | null = null;
+  private piTranscript: Container | null = null;
+  private piStatusSlot: Container | null = null;
+  private piLoader: Loader | null = null;
+  private piStatusBar: Text | null = null;
+  private piEditor: Editor | null = null;
+  private piAssistantText: Text | null = null;
   private streamingReasoning = false;
   private streamingAssistantText = "";
   private turnDiffs: FileDiffEntry[] = [];
@@ -859,9 +866,49 @@ export class NovidiaTui {
   }
 
   private writeLogLine(text: string): void {
+    if (this.piTui && this.piTranscript) {
+      this.piTranscript.addChild(new Text(text.replace(/\n+$/, ""), 0, 0));
+      this.syncPiStatus();
+      this.piTui.requestRender();
+      return;
+    }
     this.clearPromptRegion();
     process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
     this.drawPrompt();
+  }
+
+  private syncPiStatus(): void {
+    if (!this.piTui || !this.piStatusBar || !this.piStatusSlot) return;
+    this.piStatusBar.setText(
+      renderStatusHeader({
+        projectName: basename(this.cwd) || this.cwd,
+        gitBranch: this.gitBranch,
+        model: this.model,
+        approvalMode: this.approvalMode,
+        sseStatus: this.sseStatus,
+        running: this.running,
+        statusLabel: this.currentStatusLabel(),
+        planMode: this.planMode,
+        color: this.color,
+        width: this.piTui.terminal.columns || this.termWidth(),
+      }),
+    );
+    if (this.running && !this.piLoader) {
+      this.piLoader = new Loader(
+        this.piTui,
+        (t) => (this.color ? `\x1b[33m${t}\x1b[39m` : t),
+        (t) => (this.color ? `\x1b[2m${t}\x1b[22m` : t),
+        "Requesting...",
+      );
+      this.piStatusSlot.clear();
+      this.piStatusSlot.addChild(this.piLoader);
+    } else if (!this.running && this.piLoader) {
+      this.piLoader.stop();
+      this.piLoader = null;
+      this.piStatusSlot.clear();
+    } else if (this.piLoader) {
+      this.piLoader.setMessage(this.streamingReasoning ? "Thinking..." : "Requesting...");
+    }
   }
 
   private renderWelcome(): void {
