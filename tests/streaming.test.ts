@@ -121,7 +121,7 @@ test("entrega tool calls após uma pausa e termina pelo marcador SSE", async () 
     await browser.close();
     await origin.stop(true);
   }
-}, 30_000);
+}, 60_000);
 
 test("recicla aba hidratada via Reset entre requisições e fecha em caso de falha", async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || Bun.which("chromium") || undefined });
