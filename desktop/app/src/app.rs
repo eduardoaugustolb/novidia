@@ -1314,9 +1314,9 @@ impl Playground {
                         },
                     )
                 } else {
-                    // Fallback: tenta `/events` diretamente no host local ou `/api/events` no proxy.
+                    // Fallback: tenta `/events` diretamente no host local (anexado ou gerenciado) ou `/api/events` no proxy.
                     let host_base = harness_api.base();
-                    if !host_base.is_empty() && backend.check_managed_alive() {
+                    if !host_base.is_empty() {
                         harness_api.stream_events_with_open(
                             "/events",
                             after_id.as_deref(),
@@ -1351,7 +1351,7 @@ impl Playground {
                 if res.is_ok() {
                     backoff_ms = 300;
                 } else {
-                    backoff_ms = (backoff_ms * 2).min(5_000);
+                    backoff_ms = (backoff_ms * 2).min(15_000);
                 }
 
                 // Dorme em fatias curtas para reagir rápido se o backend trocar de geração.
