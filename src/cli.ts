@@ -15,6 +15,8 @@ export { acceptConsent, ask, playgroundSignedIn, predictionPattern, submitPrompt
 
 const repoRoot = resolve(import.meta.dir, "..");
 
+import { applyBackendUpdate, checkForUpdate } from "./updater";
+
 const commandHelp = {
   login: "login [--account NOME] [--model ID]\n  Abre o Chromium para autenticar ou renovar uma conta. Sem --account, usa default.",
   logout: "logout --account NOME\n  Apaga o perfil local do Chromium, incluindo cookies e dados de login. Use --account default para sair da conta principal.",
@@ -24,6 +26,7 @@ const commandHelp = {
   models: "models\n  Lista os IDs aceitos por --model. Consulte /v1/models no proxy para os limites.",
   ask: 'ask [--account NOME] [--model ID] [--headed] [--tools] "pergunta"\n  Envia uma pergunta pelo perfil escolhido. --headed mostra o navegador; --tools ativa as ferramentas da página.',
   worker: "worker [--model ID] [--headed]\n  Inicia o worker de destilação. --headed mostra o navegador.",
+  update: "update [--check] [--tag vX.Y.Z] [--force]\n  Verifica ou aplica atualizações do backend a partir das releases do GitHub.\n  --check apenas verifica sem aplicar. --tag força uma tag específica. --force ignora o cache.",
 };
 
 function showHelp(command?: string) {
@@ -76,6 +79,61 @@ async function main() {
   if (!Object.hasOwn(commandHelp, command)) throw new Error("Comando desconhecido: " + command + "\n" + helpHint);
   if (["--help", "-h"].includes(args[0])) {
     showHelp(command);
+    return;
+  }
+  if (command === "update") {
+    let checkOnly = false;
+    let force = false;
+    let requestedTag: string | undefined;
+    for (let i = 0; i < args.length; i++) {
+      const flag = args[i];
+      if (flag === "--check") checkOnly = true;
+      else if (flag === "--force") force = true;
+      else if (flag === "--tag") {
+        const next = args[++i];
+        if (!next) throw new Error("Informe a tag após --tag.\n" + helpHint);
+        requestedTag = next;
+      } else if (flag.startsWith("--tag=")) {
+        requestedTag = flag.slice("--tag=".length);
+      } else {
+        throw new Error(`Opção desconhecida para update: ${flag}\n${helpHint}`);
+      }
+    }
+
+    const status = await checkForUpdate({ force });
+    if (status.error && !requestedTag) {
+      console.error(`Falha ao verificar atualizações: ${status.error}`);
+      process.exitCode = 1;
+      return;
+    }
+
+    if (checkOnly) {
+      if (status.updateAvailable && status.tag) {
+        console.log(`Nova versão disponível: ${status.tag} (atual: v${status.current}).`);
+        if (status.url) console.log(`Release: ${status.url}`);
+      } else {
+        console.log(`Novidia backend já está atualizado (v${status.current}).`);
+      }
+      return;
+    }
+
+    const targetTag = requestedTag ?? status.tag;
+    if (!targetTag || (!requestedTag && !status.updateAvailable)) {
+      console.log(`Novidia backend já está atualizado (v${status.current}).`);
+      return;
+    }
+
+    console.log(`Aplicando atualização do backend para ${targetTag}...`);
+    const result = await applyBackendUpdate({ tag: targetTag });
+    if (!result.ok) {
+      console.error(`Falha ao atualizar: ${result.error ?? "erro desconhecido"}`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Atualizado de v${result.from} para v${result.to}.`);
+    if (result.restartRequired) {
+      console.log("Reinicie o proxy para carregar a nova versão (ex.: bun run novidia restart).");
+    }
     return;
   }
   let headed = command === "login";

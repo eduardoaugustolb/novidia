@@ -754,6 +754,11 @@ export function createSupervisor(options: SupervisorOptions) {
         if (result.reconnect) void restartAll(false);
         return Response.json(result, { headers: { "cache-control": "no-store" } });
       }
+      if (pathname === "/api/update/apply" && request.method === "POST" && response.ok) {
+        const result = await response.json();
+        if (result.ok && result.restartRequired) void restartAll(false);
+        return Response.json(result, { headers: { "cache-control": "no-store" } });
+      }
       return response;
     } catch (error) {
       if (request.signal.aborted) return jsonError(claude, 499, "O cliente cancelou a requisição.");

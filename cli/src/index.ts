@@ -15,10 +15,14 @@ import {
   formatTurnDiffSummary,
 } from "./format";
 import { NovidiaTui } from "./tui";
+import { applyBackendUpdateViaApi, applyCliUpdate, checkCliUpdate } from "./update";
 
 export interface CliArgs {
   help: boolean;
   version: boolean;
+  update?: boolean;
+  updateCheck?: boolean;
+  updateBackend?: boolean;
   prompt?: string;
   model?: string;
   mode?: ApprovalMode;
@@ -45,6 +49,14 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     }
     if (arg === "--version" || arg === "-v") {
       parsed.version = true;
+      continue;
+    }
+    if (arg === "--update") {
+      parsed.update = true;
+      continue;
+    }
+    if (arg === "--check") {
+      parsed.updateCheck = true;
       continue;
     }
     if (arg === "--resume" || arg === "-r") {
@@ -104,8 +116,12 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       continue;
     }
     if (arg === "--backend") {
-      const next = argv[++i];
-      if (!next) throw new Error(`Missing value after ${arg}`);
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        parsed.updateBackend = true;
+        continue;
+      }
+      i += 1;
       parsed.backendUrl = next;
       continue;
     }
@@ -120,7 +136,11 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
   }
 
   if (parsed.prompt === undefined && positional.length > 0) {
-    parsed.prompt = positional.join(" ");
+    if (positional[0] === "update" && positional.length === 1) {
+      parsed.update = true;
+    } else {
+      parsed.prompt = positional.join(" ");
+    }
   }
 
   return parsed;
@@ -135,6 +155,16 @@ export async function readCliVersion(): Promise<string> {
   } catch {
     // Fallback below.
   }
+  try {
+    const ver = await Bun.file(resolve(import.meta.dir, "../version.json")).json();
+    if (typeof ver?.version === "string" && ver.version.trim()) {
+      return ver.version.trim();
+    }
+  } catch {
+    // Fallback below.
+  }
+  const envVer = process.env.NOVIDIA_VERSION?.trim();
+  if (envVer) return envVer;
   return "0.1.0";
 }
 
@@ -357,6 +387,50 @@ async function main(): Promise<void> {
 
   if (args.version) {
     console.log(await readCliVersion());
+    return;
+  }
+
+  if (args.update) {
+    const currentVersion = await readCliVersion();
+    const status = await checkCliUpdate({ currentVersion });
+    if (status.error) {
+      console.error(`Failed to check for updates: ${status.error}`);
+      process.exit(1);
+    }
+    if (args.updateCheck) {
+      if (status.updateAvailable && status.tag) {
+        console.log(`Update available: ${status.tag} (current: v${status.current})`);
+        if (status.url) console.log(`Release: ${status.url}`);
+      } else {
+        console.log(`Novidia CLI is up to date (v${status.current}).`);
+      }
+      return;
+    }
+    if (!status.updateAvailable || !status.tag) {
+      console.log(`Novidia CLI is up to date (v${status.current}).`);
+      return;
+    }
+    const cliResult = await applyCliUpdate({ tag: status.tag, currentVersion });
+    if (!cliResult.ok) {
+      console.error(`Failed to update CLI: ${cliResult.error ?? "unknown error"}`);
+      process.exit(1);
+    }
+    console.log(`CLI updated: v${cliResult.from} -> v${cliResult.to}`);
+    if (args.updateBackend) {
+      const { client } = await NovidiaBackendClient.connect({
+        backendUrl: args.backendUrl,
+        autoSpawn: false,
+      });
+      const backendRes = await applyBackendUpdateViaApi({
+        backendUrl: client.baseUrl,
+        tag: status.tag,
+      });
+      if (!backendRes.ok) {
+        console.error(`Failed to update backend: ${backendRes.error ?? "unknown error"}`);
+        process.exit(1);
+      }
+      console.log(`Backend updated: v${backendRes.from ?? "?"} -> v${backendRes.to ?? status.latest}`);
+    }
     return;
   }
 
