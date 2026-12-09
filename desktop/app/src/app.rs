@@ -217,6 +217,9 @@ pub struct Playground {
     pub origin: String,
     pub backend: Arc<BackendManager>,
     pub backend_state: BackendState,
+    pub desktop_update: Option<crate::updater::UpdateStatus>,
+    pub desktop_update_applying: bool,
+    pub desktop_update_message: Option<String>,
     pub section: Section,
     pub state: Option<State>,
     pub telemetry: Option<Telemetry>,
@@ -628,6 +631,9 @@ impl Playground {
             approval_mode: ApprovalMode::Normal,
             mode_picker_open: false,
             popover_guard: None,
+            desktop_update: None,
+            desktop_update_applying: false,
+            desktop_update_message: None,
             composer_scroll: ScrollHandle::new(),
             chat_scroll: ScrollHandle::new(),
             chat_following: true,
@@ -657,6 +663,7 @@ impl Playground {
             playground.layout.theme_mode,
         ));
         playground.start_backend_supervisor(cx);
+        playground.check_for_updates(cx);
         playground.start_global_sse(cx);
         playground.start_fallback_refresh(cx);
         playground.refresh_project_branches(cx);
@@ -1094,6 +1101,63 @@ impl Playground {
         .detach();
     }
 
+    /// Verifica em background se há nova release do app desktop no GitHub.
+    pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::updater::check_desktop_update(crate::updater::DEFAULT_GITHUB_REPO)
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if let Ok(status) = result {
+                    app.desktop_update = Some(status);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Baixa, valida SHA-256 e substitui o AppImage atual em background.
+    pub fn apply_desktop_update(&mut self, cx: &mut Context<Self>) {
+        let Some(status) = self.desktop_update.clone() else {
+            self.notify_toast("Nenhuma atualização carregada.".to_string(), cx);
+            return;
+        };
+        if self.desktop_update_applying {
+            return;
+        }
+        self.desktop_update_applying = true;
+        self.desktop_update_message = Some(format!("Baixando v{}...", status.latest));
+        cx.notify();
+
+        let target_version = status.latest.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::updater::apply_desktop_update(&status) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.desktop_update_applying = false;
+                match result {
+                    Ok(()) => {
+                        let msg = format!("Atualizado para v{target_version} — reinicie o app");
+                        app.desktop_update_message = Some(msg.clone());
+                        app.notify_toast(msg, cx);
+                    }
+                    Err(err) => {
+                        app.desktop_update_message = Some(err.clone());
+                        app.notify_toast(err, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Seleciona/cadastra um projeto, persiste em `projects.json` e atualiza o backend/terminal no novo `workdir`.
     pub fn switch_project(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let entry = match self.projects.select_or_add(&path) {
@@ -1126,12 +1190,6 @@ impl Playground {
         self.workspace_search.clear();
         self.workspace_search_results = None;
 
-        // Reinicia/limpa o terminal no novo workspace se havia um shell aberto.
-        if self.terminal.is_some() {
-            self.restart_terminal(cx);
-        } else {
-            self.terminal_lines.clear();
-        }
         self.refresh_project_branches(cx);
 
         if self.backend.unified_origin().is_some() {
@@ -1145,8 +1203,8 @@ impl Playground {
                 .detach();
         }
 
-        let is_unified = self.backend.unified_origin().is_some();
-        if !is_unified {
+        let already_connected = matches!(self.backend_state, BackendState::Connected { .. });
+        if !already_connected && self.backend.unified_origin().is_none() {
             self.backend_state = BackendState::Starting;
         }
         cx.notify();
@@ -1157,6 +1215,28 @@ impl Playground {
         let new_ws = entry.path.clone();
         let proj_name = entry.name.clone();
         cx.spawn(async move |this, cx| {
+            if already_connected {
+                let reg_host = host_client.clone();
+                let reg_ws = new_ws.clone();
+                let reg_result = cx
+                    .background_executor()
+                    .spawn(async move { reg_host.register_workspace(&reg_ws) })
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    match reg_result {
+                        Ok(_) => {
+                            app.load_workspace_dir(None, cx);
+                            app.notify_toast(format!("Projeto ativo: {proj_name}"), cx);
+                        }
+                        Err(error) => {
+                            app.notify_toast(format!("Falha ao registrar projeto: {error}"), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+                return;
+            }
+
             let result = cx
                 .background_executor()
                 .spawn(async move { backend.switch_workspace(new_ws) })
@@ -2901,7 +2981,10 @@ impl Playground {
             self.chat_following = true;
         }
         let streaming = self.sending || !self.live_text.is_empty();
-        if self.chat_following && streaming {
+        // Ao abrir uma conversa (e enquanto o usuário não rolou para cima) o
+        // transcript acompanha o fim, não só durante o streaming.
+        let _ = streaming;
+        if self.chat_following {
             self.chat_scroll.scroll_to_bottom();
         }
     }
@@ -4075,11 +4158,14 @@ impl Playground {
             self.workspace_files_error = None;
         }
         let client = self.host.clone();
+        let root = self.backend.workspace().to_string_lossy().to_string();
         cx.spawn(async move |this, cx| {
             let dir_for_req = dir.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { client.workspace_files(dir_for_req.as_deref(), Some(1)) })
+                .spawn(async move {
+                    client.workspace_files(dir_for_req.as_deref(), Some(1), Some(&root))
+                })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 match result {
@@ -4124,11 +4210,12 @@ impl Playground {
     pub fn open_workspace_file(&mut self, path: String, cx: &mut Context<Self>) {
         self.workspace_preview_error = None;
         let client = self.host.clone();
+        let root = self.backend.workspace().to_string_lossy().to_string();
         cx.spawn(async move |this, cx| {
             let target = path.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { client.workspace_file(&target) })
+                .spawn(async move { client.workspace_file(&target, Some(&root)) })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 match result {
@@ -4163,10 +4250,11 @@ impl Playground {
             return;
         }
         let client = self.host.clone();
+        let root = self.backend.workspace().to_string_lossy().to_string();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { client.workspace_search(&query, None, Some(60)) })
+                .spawn(async move { client.workspace_search(&query, None, Some(60), Some(&root)) })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 match result {

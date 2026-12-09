@@ -873,3 +873,79 @@ describe("CLI argument parsing & one-shot prompt mode", () => {
     }
   });
 });
+
+describe("countTerminalRows", () => {
+  test("conta quebras automáticas e \\n embutidos como linhas físicas", async () => {
+    const { countTerminalRows } = await import("../cli/src/tui");
+    expect(countTerminalRows(["abc"], 80)).toBe(1);
+    expect(countTerminalRows(["x".repeat(81)], 80)).toBe(2);
+    expect(countTerminalRows(["\x1b[36m/new\x1b[39m a\n  /model b"], 80)).toBe(2);
+    expect(countTerminalRows(["a", "b"], 80)).toBe(2);
+    expect(countTerminalRows([""], 80)).toBe(1);
+  });
+});
+
+describe("/update and TUI update notice", () => {
+  test("executes /update and /update apply against backend endpoints", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/api/update/status") {
+          return Response.json({
+            current: "0.1.0",
+            latest: "0.2.0",
+            updateAvailable: true,
+            tag: "v0.2.0",
+          });
+        }
+        if (url.pathname === "/api/update/apply" && req.method === "POST") {
+          return Response.json({
+            ok: true,
+            from: "0.1.0",
+            to: "0.2.0",
+            restartRequired: true,
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    try {
+      const baseUrl = `http://127.0.0.1:${server.port}`;
+      const outputs: string[] = [];
+      const errors: string[] = [];
+      const client = new NovidiaBackendClient({ baseUrl });
+
+      const ctx: SlashCommandContext = {
+        client,
+        cwd: "/tmp/proj",
+        sessionId: "sess-1",
+        model: "orchestrator",
+        approvalMode: "normal",
+        planMode: false,
+        color: false,
+        setSession: () => {},
+        setModel: () => {},
+        setApprovalMode: () => {},
+        setPlanMode: () => {},
+        setShowTools: () => {},
+        print: (msg) => outputs.push(msg),
+        printError: (msg) => errors.push(msg),
+        clearScreen: () => {},
+        quit: () => {},
+      };
+
+      const checkRes = await executeSlashCommand(ctx, "/update");
+      expect(checkRes.handled).toBe(true);
+      expect(outputs.at(-1)).toContain("Update available: v0.2.0");
+
+      const applyRes = await executeSlashCommand(ctx, "/update apply");
+      expect(applyRes.handled).toBe(true);
+      expect(outputs.at(-1)).toContain("Backend updated: v0.1.0 -> v0.2.0");
+      expect(errors).toEqual([]);
+    } finally {
+      server.stop(true);
+    }
+  });
+});

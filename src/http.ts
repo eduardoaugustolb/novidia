@@ -982,6 +982,7 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
         state: dashboard?.state,
         autoSpawnHost: false,
         getSnapshots,
+        hasInFlightGenerations: () => flights.size > 0,
         ...(options.backendHub ?? {}),
       });
   notifySnapshots = () => backendHub.scheduleSnapshotPush();

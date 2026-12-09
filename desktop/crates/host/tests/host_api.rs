@@ -469,3 +469,149 @@ async fn approval_mode_global_events_session_patch_delete_btw_diffs_e_terminal_o
     let _ = std::fs::remove_dir_all(&workspace);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test]
+async fn multi_workspace_endpoints_enforce_registered_roots_and_serve_concurrently() {
+    let workspace_a = temp_dir("multi-ws-a");
+    let workspace_b = temp_dir("multi-ws-b");
+    let unregistered = temp_dir("multi-ws-unreg");
+    let home = temp_dir("multi-ws-home");
+
+    std::fs::write(workspace_a.join("a.txt"), "alpha-content\n").expect("write a");
+    std::fs::create_dir_all(workspace_b.join("sub")).expect("mkdir sub");
+    std::fs::write(workspace_b.join("b.txt"), "beta-content\n").expect("write b");
+    std::fs::write(workspace_b.join("sub/nested.txt"), "nested-beta\n").expect("write nested");
+
+    let host = TestHost::start(&workspace_a, &home).await;
+
+    // 1. Unregistered root is rejected with 403.
+    let unreg_res = host
+        .request(
+            reqwest::Method::GET,
+            &format!("/workspace/files?root={}", unregistered.display()),
+        )
+        .send()
+        .await
+        .expect("unregistered root");
+    assert_eq!(unreg_res.status(), 403);
+
+    // 2. Registering `/` is forbidden (403) and relative path is invalid (400).
+    let root_slash = host
+        .request(reqwest::Method::POST, "/workspaces")
+        .json(&serde_json::json!({ "path": "/" }))
+        .send()
+        .await
+        .expect("post /");
+    assert_eq!(root_slash.status(), 403);
+
+    let rel_path = host
+        .request(reqwest::Method::POST, "/workspaces")
+        .json(&serde_json::json!({ "path": "relative/dir" }))
+        .send()
+        .await
+        .expect("post relative");
+    assert_eq!(rel_path.status(), 400);
+
+    // 3. Register workspace_b and verify GET /workspaces lists both.
+    let reg = host
+        .request(reqwest::Method::POST, "/workspaces")
+        .json(&serde_json::json!({ "path": workspace_b.to_string_lossy() }))
+        .send()
+        .await
+        .expect("register workspace_b");
+    assert_eq!(reg.status(), 200);
+
+    let list_ws = host
+        .request(reqwest::Method::GET, "/workspaces")
+        .send()
+        .await
+        .expect("list workspaces");
+    assert_eq!(list_ws.status(), 200);
+    let list_body: Value = list_ws.json().await.expect("json");
+    let workspaces = list_body["workspaces"].as_array().expect("workspaces array");
+    assert!(workspaces.len() >= 2);
+
+    // 4. Serve both roots concurrently.
+    let (res_a, res_b, res_file_b, res_search_b) = tokio::join!(
+        host.request(reqwest::Method::GET, "/workspace/files").send(),
+        host.request(
+            reqwest::Method::GET,
+            &format!("/workspace/files?root={}", workspace_b.display()),
+        )
+        .send(),
+        host.request(
+            reqwest::Method::GET,
+            &format!("/workspace/file?root={}&path=b.txt", workspace_b.display()),
+        )
+        .send(),
+        host.request(
+            reqwest::Method::GET,
+            &format!("/workspace/search?root={}&q=beta-content", workspace_b.display()),
+        )
+        .send(),
+    );
+
+    let res_a = res_a.expect("res_a");
+    assert_eq!(res_a.status(), 200);
+    let body_a: Value = res_a.json().await.expect("json a");
+    assert!(body_a["entries"]
+        .as_array()
+        .expect("entries a")
+        .iter()
+        .any(|e| e["name"] == "a.txt"));
+
+    let res_b = res_b.expect("res_b");
+    assert_eq!(res_b.status(), 200);
+    let body_b: Value = res_b.json().await.expect("json b");
+    assert!(body_b["entries"]
+        .as_array()
+        .expect("entries b")
+        .iter()
+        .any(|e| e["name"] == "b.txt"));
+
+    let res_file_b = res_file_b.expect("res_file_b");
+    assert_eq!(res_file_b.status(), 200);
+    let file_b_body: Value = res_file_b.json().await.expect("json file b");
+    assert_eq!(file_b_body["content"], "beta-content\n");
+
+    let res_search_b = res_search_b.expect("res_search_b");
+    assert_eq!(res_search_b.status(), 200);
+    let search_b_body: Value = res_search_b.json().await.expect("json search b");
+    assert!(search_b_body["matches"]
+        .as_array()
+        .expect("matches")
+        .iter()
+        .any(|m| m["path"] == "b.txt"));
+
+    // 5. Traversal on registered root is rejected.
+    let traversal = host
+        .request(
+            reqwest::Method::GET,
+            &format!("/workspace/files?root={}&path=../", workspace_b.display()),
+        )
+        .send()
+        .await
+        .expect("traversal");
+    assert!(traversal.status().is_client_error());
+
+    // 6. Terminal with `root` resolves `cwd` relative to that root.
+    if Path::new("/bin/sh").exists() {
+        let term = host
+            .request(reqwest::Method::POST, "/terminals")
+            .json(&serde_json::json!({
+                "command": "/bin/sh",
+                "args": ["-c", "pwd"],
+                "root": workspace_b.to_string_lossy(),
+                "cwd": "sub"
+            }))
+            .send()
+            .await
+            .expect("create terminal in workspace_b");
+        assert_eq!(term.status(), 201);
+    }
+
+    let _ = std::fs::remove_dir_all(&workspace_a);
+    let _ = std::fs::remove_dir_all(&workspace_b);
+    let _ = std::fs::remove_dir_all(&unregistered);
+    let _ = std::fs::remove_dir_all(&home);
+}

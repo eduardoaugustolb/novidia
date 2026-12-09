@@ -11,6 +11,7 @@ mod projects;
 mod terminal;
 mod theme;
 mod ui;
+pub mod updater;
 
 use std::sync::Arc;
 

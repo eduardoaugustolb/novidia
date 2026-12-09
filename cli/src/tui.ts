@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { promisify } from "node:util";
+import { fetchBackendUpdateStatus } from "./update";
 import {
   DEFAULT_MODELS,
   nextApprovalMode,
@@ -431,6 +432,37 @@ export interface StatusHeaderData {
   width?: number;
 }
 
+function visibleCellWidth(text: string): number {
+  const plain = text.replace(/\x1b\[[0-9;?<>]*[A-Za-z]/g, "");
+  let width = 0;
+  for (const char of plain) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code === 0 || (code >= 0x300 && code <= 0x36f) || code === 0x200d) continue;
+    const wide =
+      (code >= 0x1100 && code <= 0x115f) ||
+      (code >= 0x2e80 && code <= 0xa4cf) ||
+      (code >= 0xac00 && code <= 0xd7a3) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe30 && code <= 0xfe6f) ||
+      (code >= 0xff00 && code <= 0xff60) ||
+      (code >= 0x1f300 && code <= 0x1faff);
+    width += wide ? 2 : 1;
+  }
+  return width;
+}
+
+/** Número de linhas físicas ocupadas por `lines` num terminal com `columns` colunas. */
+export function countTerminalRows(lines: string[], columns: number): number {
+  const cols = Math.max(1, columns);
+  let rows = 0;
+  for (const block of lines) {
+    for (const physical of block.split("\n")) {
+      rows += Math.max(1, Math.ceil(visibleCellWidth(physical) / cols));
+    }
+  }
+  return Math.max(1, rows);
+}
+
 export function renderStatusHeader(data: StatusHeaderData): string {
   const useColor = data.color ?? Boolean(process.stdout.isTTY);
   const c = (code: string, close: string, text: string) =>
@@ -582,6 +614,13 @@ export class NovidiaTui {
     return process.stdout.columns || 80;
   }
 
+  async checkUpdateNotice(): Promise<void> {
+    const status = await fetchBackendUpdateStatus({ backendUrl: this.client.baseUrl });
+    if (status?.updateAvailable && status.tag) {
+      this.writeLine(this.dim(`Update available: ${status.tag} (run /update or novidia update)`));
+    }
+  }
+
   async run(): Promise<void> {
     if (!this.gitBranch) {
       this.gitBranch = await detectGitBranch(this.cwd);
@@ -607,6 +646,7 @@ export class NovidiaTui {
     });
 
     this.enterRawTerminal();
+    void this.checkUpdateNotice();
     this.renderWelcome();
     if (this.pendingApproval) {
       this.writeLogLine(formatApprovalPrompt(this.pendingApproval, { color: this.color, width: this.termWidth() }));
@@ -728,7 +768,9 @@ export class NovidiaTui {
     }
 
     process.stdout.write(lines.join("\n"));
-    this.promptDrawnLines = lines.length;
+    // Conta linhas físicas do terminal (quebras automáticas e "\n" embutidos),
+    // senão o apagamento sobe poucas linhas e deixa elementos repetidos.
+    this.promptDrawnLines = countTerminalRows(lines, width);
   }
 
   private redrawPrompt(): void {

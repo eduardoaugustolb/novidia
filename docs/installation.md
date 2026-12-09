@@ -99,6 +99,16 @@ curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/insta
 
 Use `--from-file dist/novidia-app-x86_64.AppImage` para instalar uma build local, `--update-backend` / `--skip-backend` para controlar o backend compartilhado, ou `--uninstall` / `--uninstall-all` para remover só o Desktop ou Desktop + backend.
 
+## Self-update (Backend, CLI e Desktop)
+
+Todos os componentes suportam atualização automática a partir das GitHub Releases (`v0.MINOR.PATCH`):
+
+- **Backend**: `bun run novidia update [--check] [--tag v0.x.y] [--force]` ou via API (`GET /api/update/status`, `POST /api/update/apply`). Controlado em segundo plano por `NOVIDIA_AUTO_UPDATE=off|check|apply` (padrão `check`, checagem a cada 6h).
+- **CLI**: `novidia update [--check] [--backend]` ou o comando `/update [apply]` dentro da TUI.
+- **Desktop (AppImage)**: verificação automática em segundo plano ao abrir e botão **Verificar / Atualizar** em **Configurações → Geral**.
+
+> As releases são publicadas automaticamente no push para `main` pelo workflow `.github/workflows/release.yml` usando `scripts/next-version.ts`, sempre na faixa `v0.MINOR.PATCH` (nunca `1.x.x` ou superior).
+
 ## CLI interativa TUI (via repositório)
 
 Com o repositório clonado localmente, execute a interface de terminal interativa:

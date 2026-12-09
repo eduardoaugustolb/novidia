@@ -35,6 +35,9 @@ pub struct CreateTerminalRequest {
     pub args: Vec<String>,
     /// Diretório de trabalho, relativo ao workspace.
     pub cwd: Option<String>,
+    /// Raiz absoluta de um workspace registrado; `cwd` é relativo a ela.
+    #[serde(default)]
+    pub root: Option<String>,
     /// Largura inicial do terminal.
     pub cols: Option<u16>,
     /// Altura inicial do terminal.

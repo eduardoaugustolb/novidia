@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { applyBackendUpdateViaApi, fetchBackendUpdateStatus } from "./update";
 import {
   DEFAULT_MODELS,
   normalizeApprovalMode,
@@ -85,6 +86,12 @@ export const SLASH_COMMANDS: readonly SlashCommandSpec[] = [
     aliases: ["h", "?"],
     usage: "/help",
     description: "Show slash commands and keyboard shortcuts",
+  },
+  {
+    name: "update",
+    aliases: [],
+    usage: "/update [apply]",
+    description: "Check or apply Novidia backend updates",
   },
   {
     name: "quit",
@@ -292,6 +299,39 @@ export async function executeSlashCommand(
       const updated = await next;
       ctx.setApprovalMode(updated);
       ctx.print(`Approval mode set to ${formatApprovalModeBadge(updated, { color: ctx.color })}`);
+      return { handled: true };
+    }
+
+    case "update": {
+      const arg = parsed.args.trim().toLowerCase();
+      if (arg === "apply" || arg === "--apply") {
+        const res = await applyBackendUpdateViaApi({ backendUrl: ctx.client.baseUrl });
+        if (!res.ok) {
+          ctx.printError(`Update failed: ${res.error ?? "unknown error"}`);
+        } else {
+          ctx.print(
+            `Backend updated: v${res.from ?? "?"} -> v${res.to ?? "?"}${res.restartRequired ? " (restarting...)" : ""}`,
+          );
+        }
+        return { handled: true };
+      }
+      const status = await fetchBackendUpdateStatus({
+        backendUrl: ctx.client.baseUrl,
+        force: arg === "force" || arg === "--force",
+      });
+      if (!status) {
+        ctx.printError("Could not reach backend /api/update/status.");
+        return { handled: true };
+      }
+      if (status.error) {
+        ctx.printError(`Update check failed: ${status.error}`);
+        return { handled: true };
+      }
+      if (status.updateAvailable && status.tag) {
+        ctx.print(`Update available: ${status.tag} (current: v${status.current ?? "?"}). Run /update apply or novidia update.`);
+      } else {
+        ctx.print(`Novidia is up to date (v${status.current ?? "?"}).`);
+      }
       return { handled: true };
     }
 

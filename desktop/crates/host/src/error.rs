@@ -12,6 +12,8 @@ pub enum HostError {
     Invalid(String),
     #[error("credencial ausente ou inválida")]
     Unauthorized,
+    #[error("acesso negado: {0}")]
+    Forbidden(String),
     #[error("conflito: {0}")]
     Conflict(String),
     #[error("indisponível: {0}")]
@@ -46,6 +48,7 @@ impl ApiError {
             HostError::NotFound(_) => StatusCode::NOT_FOUND,
             HostError::Invalid(_) => StatusCode::BAD_REQUEST,
             HostError::Unauthorized => StatusCode::UNAUTHORIZED,
+            HostError::Forbidden(_) => StatusCode::FORBIDDEN,
             HostError::Conflict(_) => StatusCode::CONFLICT,
             HostError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             HostError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,

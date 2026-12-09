@@ -5,6 +5,7 @@ import { basename, join, resolve } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import type { openDashboardState } from "./dashboard-state";
 import { streamHeaders } from "./proxy/protocol";
+import { applyBackendUpdate, checkForUpdate, UPDATE_CACHE_TTL_MS } from "./updater";
 
 const EVENT_BUFFER_MAX = 1024;
 const DEFAULT_SNAPSHOT_INTERVAL_MS = 2_000;
@@ -95,6 +96,10 @@ export type BackendHubOptions = {
   snapshotIntervalMs?: number;
   heartbeatIntervalMs?: number;
   getSnapshots?: () => Promise<BackendSnapshots> | BackendSnapshots;
+  onRestart?: () => void;
+  hasInFlightGenerations?: () => boolean;
+  autoUpdateMode?: "off" | "check" | "apply";
+  updateCheckIntervalMs?: number;
 };
 
 export type BackendWsData = {
@@ -124,13 +129,21 @@ function isLoopbackUrl(rawUrl: string): boolean {
 }
 
 async function readPackageVersion(): Promise<string> {
+  const baseDir = resolve(import.meta.dir, "..");
   try {
-    const pkgPath = resolve(import.meta.dir, "..", "package.json");
-    const pkg = await Bun.file(pkgPath).json();
+    const pkg = await Bun.file(resolve(baseDir, "package.json")).json();
     if (typeof pkg?.version === "string" && pkg.version.trim()) return pkg.version.trim();
   } catch {
     // Versão padrão quando não declarada em package.json.
   }
+  try {
+    const ver = await Bun.file(resolve(baseDir, "version.json")).json();
+    if (typeof ver?.version === "string" && ver.version.trim()) return ver.version.trim();
+  } catch {
+    // Fallback below.
+  }
+  const envVer = process.env.NOVIDIA_VERSION?.trim();
+  if (envVer) return envVer;
   return "0.1.0";
 }
 
@@ -176,6 +189,47 @@ export function createBackendHub(options: BackendHubOptions = {}) {
   let publicUrl = options.proxyUrl ?? "http://127.0.0.1:8788";
   let ownedPid = process.pid;
   let version = options.version ?? "0.1.0";
+  let updateTimer: ReturnType<typeof setInterval> | undefined;
+
+  const isLoopbackOrigin = (rawOrigin: string): boolean => {
+    try {
+      const parsed = new URL(rawOrigin);
+      return (
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "::1" ||
+        parsed.hostname === "[::1]"
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const resolveAutoUpdateMode = (): "off" | "check" | "apply" => {
+    if (options.autoUpdateMode) return options.autoUpdateMode;
+    const raw = process.env.NOVIDIA_AUTO_UPDATE?.trim().toLowerCase();
+    if (raw === "off" || raw === "check" || raw === "apply") return raw;
+    return "check";
+  };
+
+  const runBackgroundUpdateCheck = async () => {
+    const mode = resolveAutoUpdateMode();
+    if (mode === "off") return;
+    const status = await checkForUpdate({ novidiaHome, currentVersion: version });
+    if (status.updateAvailable && status.tag) {
+      publish("backend.update", status);
+      if (mode === "apply" && !(options.hasInFlightGenerations?.() ?? false)) {
+        const applied = await applyBackendUpdate({
+          tag: status.tag,
+          novidiaHome,
+          currentVersion: version,
+        });
+        if (applied.ok) {
+          options.onRestart?.();
+        }
+      }
+    }
+  };
   let hostUrl: string | null = options.hostUrl?.trim() || process.env.NOVIDIA_HOST_URL?.trim() || null;
   let hostToken: string | null = options.hostToken?.trim() || process.env.NOVIDIA_HOST_TOKEN?.trim() || null;
   let hostConnected = Boolean(hostUrl);
@@ -1023,6 +1077,71 @@ export function createBackendHub(options: BackendHubOptions = {}) {
       return Response.json(info(), { headers: { "cache-control": "no-store" } });
     }
 
+    if (request.method === "GET" && pathname === "/api/update/status") {
+      const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
+      const status = await checkForUpdate({ force, novidiaHome, currentVersion: version });
+      if (status.updateAvailable) {
+        publish("backend.update", status);
+      }
+      return Response.json(status, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (request.method === "POST" && pathname === "/api/update/apply") {
+      const reqOrigin = request.headers.get("origin");
+      const contentType = request.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+      if ((reqOrigin !== null && !isLoopbackOrigin(reqOrigin)) || contentType !== "application/json") {
+        return Response.json(
+          { ok: false, error: "Acesso restrito ao host local (Origin/Content-Type inválido)." },
+          { status: 403, headers: { "cache-control": "no-store" } },
+        );
+      }
+      let requestedTag: string | undefined;
+      try {
+        const text = await request.text();
+        if (text.trim()) {
+          const parsed = JSON.parse(text) as { tag?: unknown };
+          if (typeof parsed?.tag === "string" && parsed.tag.trim()) {
+            requestedTag = parsed.tag.trim();
+          }
+        }
+      } catch {
+        return Response.json(
+          { ok: false, error: "Payload inválido." },
+          { status: 400, headers: { "cache-control": "no-store" } },
+        );
+      }
+
+      if (!requestedTag) {
+        const status = await checkForUpdate({ force: true, novidiaHome, currentVersion: version });
+        if (!status.updateAvailable || !status.tag) {
+          return Response.json(
+            {
+              ok: false,
+              from: version,
+              to: status.latest ?? version,
+              restartRequired: false,
+              error: status.error ?? "Nenhuma atualização disponível.",
+            },
+            { status: status.error ? 502 : 200, headers: { "cache-control": "no-store" } },
+          );
+        }
+        requestedTag = status.tag;
+      }
+
+      const result = await applyBackendUpdate({
+        tag: requestedTag,
+        novidiaHome,
+        currentVersion: version,
+      });
+      if (result.ok && options.onRestart) {
+        setTimeout(() => options.onRestart?.(), 50);
+      }
+      return Response.json(result, {
+        status: result.ok ? 200 : 400,
+        headers: { "cache-control": "no-store" },
+      });
+    }
+
     if (request.method === "GET" && pathname === "/api/events") {
       return handleEventsSse(request, url);
     }
@@ -1109,12 +1228,24 @@ export function createBackendHub(options: BackendHubOptions = {}) {
     if (hostUrl) {
       startUpstreamEventsLoop();
     }
+    if (resolveAutoUpdateMode() !== "off") {
+      void runBackgroundUpdateCheck();
+      const intervalMs = options.updateCheckIntervalMs ?? UPDATE_CACHE_TTL_MS;
+      updateTimer = setInterval(() => {
+        void runBackgroundUpdateCheck();
+      }, intervalMs);
+      (updateTimer as { unref?: () => void }).unref?.();
+    }
     return info();
   };
 
   const close = async (opts?: { keepBackendFile?: boolean }) => {
     closing = true;
     started = false;
+    if (updateTimer) {
+      clearInterval(updateTimer);
+      updateTimer = undefined;
+    }
     if (snapshotTimer) {
       clearInterval(snapshotTimer);
       snapshotTimer = undefined;

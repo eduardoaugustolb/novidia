@@ -588,6 +588,7 @@ fn general_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
                     .into_any_element(),
                 ),
             ),
+            update_preference_row(app, cx),
             preference_row(
                 "Assistente inicial",
                 "Reabre a configuração guiada de tema, projeto e modelo padrão.",
@@ -605,6 +606,69 @@ fn general_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
 }
 
 /// Seção Models: catálogo do proxy com modo Automático e destaque do modelo ativo.
+fn update_preference_row(app: &Playground, cx: &mut Context<Playground>) -> Div {
+    let current = crate::updater::current_version();
+    let title = format!("Versão do app (v{current})");
+    let update = app.desktop_update.as_ref();
+    let available = update.is_some_and(|u| u.update_available);
+
+    let desc = if let Some(msg) = &app.desktop_update_message {
+        msg.clone()
+    } else if let Some(u) = update.filter(|u| u.update_available) {
+        format!("Atualização v{} disponível no GitHub.", u.latest)
+    } else {
+        "Verifique ou aplique atualizações do AppImage.".to_string()
+    };
+
+    let action = if available {
+        let latest = update.map(|u| u.latest.as_str()).unwrap_or("");
+        let label = if app.desktop_update_applying {
+            "Atualizando...".to_string()
+        } else {
+            format!("Atualização v{latest} disponível")
+        };
+        div()
+            .id("settings-apply-update")
+            .px(px(10.))
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .rounded(px(radius::SM))
+            .bg(pal().sidebar_nav_item_active)
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(pal().label_primary)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.85))
+            .on_click(cx.listener(|app, _event, _window, cx| {
+                app.apply_desktop_update(cx);
+            }))
+            .child(label)
+            .into_any_element()
+    } else {
+        div()
+            .id("settings-check-update")
+            .px(px(10.))
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .rounded(px(radius::SM))
+            .bg(pal().specific_selector)
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(pal().label_secondary)
+            .cursor_pointer()
+            .hover(|s| s.bg(pal().interactive_bg_hover))
+            .on_click(cx.listener(|app, _event, _window, cx| {
+                app.check_for_updates(cx);
+            }))
+            .child("Verificar")
+            .into_any_element()
+    };
+
+    preference_row(&title, &desc, Some(action))
+}
+
 fn models_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
     let mut rows = Vec::new();
     let auto_active = app.selected_model.is_none();
