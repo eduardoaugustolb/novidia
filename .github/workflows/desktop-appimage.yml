@@ -1,7 +1,10 @@
 name: Desktop AppImage
 
 on:
+  pull_request:
   push:
+    branches-ignore:
+      - main
 
 permissions:
   contents: read
@@ -55,37 +58,3 @@ jobs:
             dist/novidia-app-x86_64.AppImage
             dist/novidia-app-x86_64.AppImage.sha256
           if-no-files-found: error
-
-  release-appimage:
-    name: Publicar Release (main)
-    needs: build-appimage
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Baixar artefato AppImage
-        uses: actions/download-artifact@v4
-        with:
-          name: novidia-app-linux-x86_64-appimage
-          path: dist
-
-      - name: Publicar GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' desktop/app/Cargo.toml | head -n 1)"
-          SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="desktop-v${VERSION}-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
-          TITLE="NOVIDIA Desktop v${VERSION} (${SHORT_SHA})"
-
-          gh release create "$TAG" \
-            dist/novidia-app-x86_64.AppImage \
-            dist/novidia-app-x86_64.AppImage.sha256 \
-            --target "$GITHUB_SHA" \
-            --title "$TITLE" \
-            --generate-notes
