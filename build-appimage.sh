@@ -85,7 +85,7 @@ Categories=Development;Utility;
 Terminal=false
 EOF
 if [[ -n "${NOVIDIA_VERSION:-}" ]]; then
-  printf 'Version=%s\nX-AppImage-Version=%s\n' "$NOVIDIA_VERSION" "$NOVIDIA_VERSION" >> "$APPDIR/novidia.desktop"
+  printf 'X-AppImage-Version=%s\n' "$NOVIDIA_VERSION" >> "$APPDIR/novidia.desktop"
 fi
 cp "$APPDIR/novidia.desktop" "$APPDIR/usr/share/applications/novidia.desktop"
 
