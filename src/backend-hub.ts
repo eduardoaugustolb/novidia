@@ -593,6 +593,10 @@ export function createBackendHub(options: BackendHubOptions = {}) {
         hostUrl = existing.url;
         hostToken = existing.token;
         hostConnected = true;
+        if (started) {
+          startUpstreamEventsLoop();
+          void writeBackendFile();
+        }
         return true;
       }
       if (options.autoSpawnHost === false) {
@@ -604,6 +608,10 @@ export function createBackendHub(options: BackendHubOptions = {}) {
         hostUrl = spawned.url;
         hostToken = spawned.token;
         hostConnected = true;
+        if (started) {
+          startUpstreamEventsLoop();
+          void writeBackendFile();
+        }
         return true;
       }
       hostConnected = false;

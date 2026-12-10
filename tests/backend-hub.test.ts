@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext } from "playwright";
@@ -273,6 +273,65 @@ test("falha graciosamente quando o binário Rust não existe no disco", async ()
     expect(res?.status).toBe(503);
   } finally {
     await hub.close();
+    await rm(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("conecta a um host descoberto depois do start e propaga os eventos da sessão", async () => {
+  const tmpHome = await mkdtemp(join(tmpdir(), "novidia-late-host-"));
+  const fakeHost = startFakeRustHost();
+  const backendFile = join(tmpHome, "backend.json");
+  const hub = createBackendHub({
+    novidiaHome: tmpHome,
+    backendFilePath: backendFile,
+    autoSpawnHost: false,
+    snapshotIntervalMs: 5_000,
+  });
+
+  try {
+    const info = await hub.start({ url: "http://127.0.0.1:8788", pid: process.pid });
+    expect(info.host_connected).toBe(false);
+
+    // O host aparece depois do backend, como quando o Desktop abre em seguida.
+    await writeFile(
+      join(tmpHome, "host.json"),
+      JSON.stringify({ url: fakeHost.url, token: fakeHost.token }),
+      { mode: 0o600 },
+    );
+
+    // A primeira requisição proxiada descobre o host e deve iniciar o stream de eventos.
+    const sessions = await hub.handleRequest(new Request("http://127.0.0.1:8788/api/sessions"));
+    expect(sessions?.status).toBe(200);
+    expect(hub.info().host_connected).toBe(true);
+
+    const written = JSON.parse(await readFile(backendFile, "utf8"));
+    expect(written).toMatchObject({ host_url: fakeHost.url, host_connected: true });
+
+    const abortSse = new AbortController();
+    const sseRes = await hub.handleRequest(new Request("http://127.0.0.1:8788/api/events", { signal: abortSse.signal }));
+    expect(sseRes?.status).toBe(200);
+    const reader = sseRes!.body!.getReader();
+    const decoder = new TextDecoder();
+
+    await Bun.sleep(100);
+    fakeHost.pushHostEvent(42, "assistant.delta", { text: "resposta do host" });
+
+    let buffer = "";
+    const deadline = Date.now() + 1_500;
+    while (Date.now() < deadline) {
+      const chunk = await Promise.race([
+        reader.read(),
+        Bun.sleep(100).then(() => ({ done: true, value: undefined })),
+      ]);
+      if (chunk.value) buffer += decoder.decode(chunk.value, { stream: true });
+      if (buffer.includes("assistant.delta")) break;
+    }
+    abortSse.abort();
+    expect(buffer).toContain("event: assistant.delta");
+    expect(buffer).toContain("resposta do host");
+  } finally {
+    await hub.close();
+    fakeHost.stop();
     await rm(tmpHome, { recursive: true, force: true });
   }
 });
