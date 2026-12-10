@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{Context, FocusHandle, KeyDownEvent, ScrollHandle, Timer, Window, div};
+use gpui::{Context, FocusHandle, KeyDownEvent, Pixels, Point, ScrollHandle, Timer, Window, div};
 
 use crate::api::{
     AccountAction, Approval, ApprovalDecisionInput, ApprovalMode, Benchmarks, Client, Deliverable,
@@ -23,6 +23,38 @@ use crate::projects::{
 };
 use crate::terminal::{TerminalCommand, TerminalHandle};
 use crate::ui::layout::LayoutState;
+
+/// Severidade de uma notificação (toast).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ToastKind {
+    /// Mensagem neutra.
+    Info,
+    /// Confirmação de ação concluída com sucesso.
+    Success,
+    /// Falha que exige atenção do usuário.
+    Error,
+}
+
+/// Classifica a mensagem de um toast pela natureza do texto (erros começam com verbos de falha).
+fn classify_toast(message: &str) -> ToastKind {
+    let error_prefixes = [
+        "Falh",
+        "O agente falhou",
+        "Selecione",
+        "Não foi possível",
+        "Erro",
+        "Nenhum",
+        "Sem ",
+    ];
+    if error_prefixes
+        .iter()
+        .any(|prefix| message.starts_with(prefix))
+    {
+        ToastKind::Error
+    } else {
+        ToastKind::Success
+    }
+}
 
 /// Coluna arrastada em um gesto de resize.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -332,6 +364,10 @@ pub struct Playground {
     pub toast_id: u64,
     /// Indica que o toast está executando animação de saída.
     pub toast_closing: bool,
+    /// Severidade do toast em exibição.
+    pub toast_kind: ToastKind,
+    /// Fila curta de toasts aguardando exibição (máx. 3).
+    pub toast_queue: VecDeque<(String, ToastKind)>,
     /// Indica se o popover de seleção de modelo do compositor está aberto.
     pub model_picker_open: bool,
     /// Indica se o diálogo de referência rápida de atalhos está aberto.
@@ -480,6 +516,10 @@ pub struct Playground {
     pub rename_session_input: String,
     /// Handle de foco do input de renomeação inline.
     pub rename_session_focus: FocusHandle,
+    /// Tooltip de ícone em exibição: (id do gatilho, texto, posição da tela).
+    pub tooltip: Option<(String, String, Point<Pixels>)>,
+    /// Menu de contexto da sidebar aberto: (session_id, posição da tela).
+    pub sidebar_menu: Option<(String, Point<Pixels>)>,
     /// Dia selecionado no heatmap de atividade (`YYYY-MM-DD`).
     pub selected_heatmap_day: Option<String>,
     /// Métrica do heatmap (`false` = Gerações, `true` = Tokens).
@@ -577,6 +617,8 @@ impl Playground {
             sidebar_search_focus: cx.focus_handle(),
             toast_id: 0,
             toast_closing: false,
+            toast_kind: ToastKind::Info,
+            toast_queue: VecDeque::new(),
             model_picker_open: false,
             shortcuts_open: false,
             shortcuts_closing: false,
@@ -654,6 +696,8 @@ impl Playground {
             renaming_session_id: None,
             rename_session_input: String::new(),
             rename_session_focus: cx.focus_handle(),
+            tooltip: None,
+            sidebar_menu: None,
             selected_heatmap_day: None,
             heatmap_metric_tokens: false,
             show_diffs_in_files: false,
@@ -2082,14 +2126,37 @@ impl Playground {
     }
 
     /// Exibe uma notificação temporária (toast) e agenda o fechamento automático.
+    ///
+    /// Se já houver um toast visível, o novo entra em uma fila curta em vez de
+    /// substituí-lo abruptamente — cada um aparece com sua própria animação.
     pub fn notify_toast(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        let message = message.into();
+        let kind = classify_toast(&message);
+        if self.message.is_some() {
+            if self.toast_queue.len() >= 3 {
+                self.toast_queue.pop_front();
+            }
+            self.toast_queue.push_back((message, kind));
+            return;
+        }
+        self.show_toast(message, kind, cx);
+    }
+
+    /// Mostra um toast imediatamente e agenda o auto-dismiss conforme a severidade.
+    fn show_toast(&mut self, message: String, kind: ToastKind, cx: &mut Context<Self>) {
         self.toast_id = self.toast_id.wrapping_add(1);
         let current_id = self.toast_id;
         self.toast_closing = false;
-        self.message = Some(message.into());
+        self.toast_kind = kind;
+        self.message = Some(message);
         cx.notify();
+        // Erros ficam visíveis por mais tempo: exigem leitura e decisão.
+        let secs = match kind {
+            ToastKind::Error => 8,
+            _ => 4,
+        };
         cx.spawn(async move |this, cx| {
-            Timer::after(Duration::from_secs(4)).await;
+            Timer::after(Duration::from_secs(secs)).await;
             let _ = this.update(cx, |app, cx| {
                 if app.toast_id == current_id && app.message.is_some() && !app.toast_closing {
                     app.dismiss_toast(cx);
@@ -2099,7 +2166,7 @@ impl Playground {
         .detach();
     }
 
-    /// Fecha o toast ativo com animação de saída suave.
+    /// Fecha o toast ativo com animação de saída suave e exibe o próximo da fila, se houver.
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
         if self.message.is_none() || self.toast_closing {
             return;
@@ -2113,7 +2180,11 @@ impl Playground {
                 if app.toast_id == current_id && app.toast_closing {
                     app.message = None;
                     app.toast_closing = false;
-                    cx.notify();
+                    if let Some((next_message, next_kind)) = app.toast_queue.pop_front() {
+                        app.show_toast(next_message, next_kind, cx);
+                    } else {
+                        cx.notify();
+                    }
                 }
             });
         })

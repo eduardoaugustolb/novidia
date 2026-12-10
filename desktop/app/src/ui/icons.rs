@@ -30,6 +30,14 @@ pub enum IconKind {
     Terminal,
     Edit,
     Target,
+    /// Menu de opções (três pontos).
+    Ellipsis,
+    /// Fixar conversa.
+    Pin,
+    /// Arquivar conversa.
+    Archive,
+    /// Excluir.
+    Trash,
     Send,
     Stop,
     ChevronDown,
@@ -424,6 +432,69 @@ pub fn icon(kind: IconKind, size: f32, color: Rgba) -> impl IntoElement {
                 let mut p = PathBuilder::stroke(px(stroke_w));
                 add_polyline(&mut p, bounds, &[(4.0, 4.0), (12.0, 12.0)], false);
                 add_polyline(&mut p, bounds, &[(12.0, 4.0), (4.0, 12.0)], false);
+                if let Ok(path) = p.build() {
+                    window.paint_path(path, color);
+                }
+            }
+            IconKind::Ellipsis => {
+                let mut p = PathBuilder::fill();
+                for x in [4.0, 8.0, 12.0] {
+                    add_circle(&mut p, bounds, x, 8.0, 1.15);
+                }
+                if let Ok(path) = p.build() {
+                    window.paint_path(path, color);
+                }
+            }
+            IconKind::Pin => {
+                let mut p = PathBuilder::stroke(px(stroke_w));
+                // Cabeça do alfinete.
+                add_polyline(
+                    &mut p,
+                    bounds,
+                    &[(5.4, 2.8), (10.6, 2.8), (10.0, 6.4), (8.0, 8.0), (6.0, 6.4)],
+                    true,
+                );
+                // Haste.
+                add_polyline(&mut p, bounds, &[(8.0, 8.0), (8.0, 13.4)], false);
+                if let Ok(path) = p.build() {
+                    window.paint_path(path, color);
+                }
+            }
+            IconKind::Archive => {
+                let mut p = PathBuilder::stroke(px(stroke_w));
+                // Tampa.
+                add_polyline(
+                    &mut p,
+                    bounds,
+                    &[(2.8, 3.4), (13.2, 3.4), (13.2, 6.2), (2.8, 6.2)],
+                    true,
+                );
+                // Corpo.
+                add_polyline(
+                    &mut p,
+                    bounds,
+                    &[(4.0, 6.2), (4.0, 12.8), (12.0, 12.8), (12.0, 6.2)],
+                    false,
+                );
+                // Fenda.
+                add_polyline(&mut p, bounds, &[(6.4, 8.6), (9.6, 8.6)], false);
+                if let Ok(path) = p.build() {
+                    window.paint_path(path, color);
+                }
+            }
+            IconKind::Trash => {
+                let mut p = PathBuilder::stroke(px(stroke_w));
+                // Tampa.
+                add_polyline(&mut p, bounds, &[(3.4, 4.4), (12.6, 4.4)], false);
+                // Alça.
+                add_polyline(&mut p, bounds, &[(6.2, 4.4), (6.2, 2.8), (9.8, 2.8), (9.8, 4.4)], false);
+                // Corpo.
+                add_polyline(
+                    &mut p,
+                    bounds,
+                    &[(4.6, 4.4), (5.2, 13.2), (10.8, 13.2), (11.4, 4.4)],
+                    false,
+                );
                 if let Ok(path) = p.build() {
                     window.paint_path(path, color);
                 }

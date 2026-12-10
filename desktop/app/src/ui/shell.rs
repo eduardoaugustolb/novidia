@@ -465,13 +465,10 @@ fn rightbar_sheet_overlay(
 fn toast_overlay(app: &Playground, cx: &mut Context<Playground>) -> Option<gpui::AnyElement> {
     let message = app.message.as_ref()?.clone();
     let palette = palette();
-    let is_error = message.starts_with("Falh")
-        || message.starts_with("O agente falhou")
-        || message.starts_with("Selecione");
-    let dot_color = if is_error {
-        palette.state_error
-    } else {
-        palette.state_success
+    let (dot_color, border_color) = match app.toast_kind {
+        crate::app::ToastKind::Error => (palette.state_error, palette.state_error_wash),
+        crate::app::ToastKind::Success => (palette.state_success, palette.border_l2),
+        crate::app::ToastKind::Info => (palette.label_caption, palette.border_l2),
     };
 
     let pill = div()
@@ -485,7 +482,7 @@ fn toast_overlay(app: &Playground, cx: &mut Context<Playground>) -> Option<gpui:
         .rounded(px(14.))
         .bg(palette.surface_floating)
         .border_1()
-        .border_color(palette.border_l2)
+        .border_color(border_color)
         .shadow(shadow_toast())
         .occlude()
         .child(div().size(px(7.)).rounded_full().flex_none().bg(dot_color))

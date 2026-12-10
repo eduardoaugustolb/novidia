@@ -15,7 +15,7 @@ use crate::theme::{ThemeMode, mode};
 /// Feedback imediato de pressão/micro-interação (140ms).
 pub const DURATION_PRESS: Duration = Duration::from_millis(140);
 /// Saída suave de popovers, modais e notificações (160ms).
-pub const DURATION_EXIT: Duration = Duration::from_millis(160);
+pub const DURATION_EXIT: Duration = Duration::from_millis(220);
 /// Popovers acionados por clique a partir do gatilho (190ms).
 pub const DURATION_POPOVER: Duration = Duration::from_millis(190);
 /// Micro-interações e revelações rápidas (190ms).
