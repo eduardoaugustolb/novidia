@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { optimizeContextMessages, sanitizeToolMessages } from "../src/proxy/context";
+import { optimizeContextMessages, sanitizeToolMessages } from "../backend/proxy/context";
 
 describe("sanitizeToolMessages", () => {
   test("converte tool órfã, sem tool_calls antes, em resultado de usuário", () => {

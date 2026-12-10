@@ -3,11 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext } from "playwright";
-import { createBackendHub, type BackendWsData } from "../src/backend-hub";
-import { openDashboardState } from "../src/dashboard-state";
-import { createHandler, createProxy, type Dashboard, type Step } from "../src/http";
-import { createSupervisor, type CoreProcess } from "../src/supervisor";
-import { SseFrameParser } from "../cli/src/backend-client";
+import { createBackendHub, type BackendWsData } from "../backend/backend-hub";
+import { openDashboardState } from "../backend/dashboard-state";
+import { createHandler, createProxy, type Dashboard, type Step } from "../backend/http";
+import { createSupervisor, type CoreProcess } from "../backend/supervisor";
+import { SseFrameParser } from "../tui/src/backend-client";
 
 function makeDashboard(dbPath = ":memory:"): { dashboard: Dashboard; state: ReturnType<typeof openDashboardState> } {
   const state = openDashboardState(dbPath);

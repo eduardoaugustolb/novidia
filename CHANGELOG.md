@@ -8,7 +8,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
-- A CLI exibe o canivete oficial em terminais compatíveis com imagens Kitty e oferece autocomplete de arquivos com `@` e de skills com `$`.
+- A CLI/TUI ganhou uma tela inicial própria: gravura do canivete em braille, centralizada e alinhada à baseline do terminal, saudação `What should we build today?` e a diretriz `A pocketknife for local AI.` A gravura é revelada linha a linha na abertura como assinatura visual (desativável com `NO_MOTION=1`).
+- O composer tem moldura arredondada em bronze, placeholder e uma linha de atalhos. As mensagens do usuário aparecem em blocos com fundo bronze escuro e rótulo `You`, e a marca na barra de status tem um brilho periódico que respeita `NO_MOTION=1`.
+- `Ctrl+V` cola texto ou anexa imagens PNG no composer. `Esc` remove a última imagem do rascunho.
+- O autocomplete do composer cobre arquivos com `@` e skills com `$`.
 - O harness compartilhado carrega skills, servidores MCP, hooks e instruções de `.agents` e `.novidia`, com configuração global e isolamento por workspace.
 
 - A CLI lista skills com `/skills`, oferece `/skill:<nome>` no autocomplete e usa o runtime compartilhado do Desktop para aplicar as instruções à sessão.
@@ -18,7 +21,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - A CLI/TUI mantém as respostas em tempo real na conversa que as originou, mesmo quando outro chat está aberto.
 
 - O backend conecta ao host Rust descoberto depois do start e começa a propagar os eventos de sessão em `/api/events`; a CLI deixa de ficar presa em `Requesting...` quando o backend sobe antes do Desktop. Se o host cair ou reiniciar, a próxima requisição redescobre/relança o host e repete uma vez.
-- O canivete do Novidia é renderizado dentro da borda do cabeçalho da CLI.
+- `/new` agora limpa o histórico exibido, descarta o estado do turno e volta para a home da nova sessão; antes só criava a sessão no backend e deixava a conversa anterior na tela. `/sessions <id>` também limpa a tela e reidrata até 60 mensagens da sessão escolhida.
+- A gravura da CLI deixou de ser um PNG enviado pelo protocolo Kitty em células de 16×5. O desalinhamento em relação à borda e ao texto desapareceu porque a marca passou a ser braille/texto, com largura calculada pela própria TUI.
 
 - CLI e Desktop enviam o modo de planejamento ao mesmo harness, que aplica a orientação ao contexto de cada turno.
 - O harness bloqueia chamadas de ferramenta idênticas após duas tentativas no turno e encerra a geração se o modelo continuar pedindo apenas chamadas bloqueadas.

@@ -186,6 +186,8 @@ export function formatHelpText(): string {
     "  Alt+M         Open model picker (Ctrl+M with extended keyboard support)",
     "  Ctrl+C        Cancel active turn (press again / when idle to exit)",
     "  Ctrl+L        Redraw screen",
+    "  Ctrl+V        Paste clipboard text or attach a PNG",
+    "  Esc           Remove the last attached image from the draft",
     "  Shift+Enter   Insert newline in prompt (or Alt+Enter / Ctrl+J)",
     "  Tab           Complete a slash command or mention",
     "  @file         Mention a workspace file",

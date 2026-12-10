@@ -148,7 +148,7 @@ export async function validateCoreModules(cwd: string) {
     [
       process.execPath,
       "-e",
-      'await Promise.all([import("./src/cli.ts"), import("./src/http.ts"), import("./src/resources.ts"), import("./src/playground/session.ts")]);',
+      'await Promise.all([import("./backend/cli.ts"), import("./backend/http.ts"), import("./backend/resources.ts"), import("./backend/playground/session.ts")]);',
     ],
     {
       cwd,

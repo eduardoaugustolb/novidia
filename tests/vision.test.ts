@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type BrowserContext } from "playwright";
-import { openDashboardState } from "../src/dashboard-state";
-import { createHandler, type Dashboard, type NvidiaApiSource, type Step } from "../src/http";
-import { parseModelMetadata } from "../src/model-metadata";
-import { allModels, allVisionModels, isVisionModelId, type AnyModel, type VisionModelId } from "../src/models";
-import { claudeRequest } from "../src/proxy/protocol";
-import { createVisionManager, SAMPLE_BENCHMARK_IMAGE_DATA_URL } from "../src/proxy/vision";
+import { openDashboardState } from "../backend/dashboard-state";
+import { createHandler, type Dashboard, type NvidiaApiSource, type Step } from "../backend/http";
+import { parseModelMetadata } from "../backend/model-metadata";
+import { allModels, allVisionModels, isVisionModelId, type AnyModel, type VisionModelId } from "../backend/models";
+import { claudeRequest } from "../backend/proxy/protocol";
+import { createVisionManager, SAMPLE_BENCHMARK_IMAGE_DATA_URL } from "../backend/proxy/vision";
 
 const repoRoot = resolve(import.meta.dir, "..");
 
