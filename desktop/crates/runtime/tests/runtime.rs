@@ -165,12 +165,33 @@ async fn start_fake_llm() -> (SocketAddr, tokio::task::JoinHandle<()>) {
 }
 
 #[tokio::test]
-async fn serves_real_agent_events_over_sse() {
+async fn serves_real_agent_events_and_applies_interactive_skills() {
     let (llm_address, llm_task) = start_fake_llm().await;
     let temp = tempdir().expect("tempdir");
+    let skills = temp.path().join("home/skills");
+    let first = temp.path().join("workspace");
+    let second = temp.path().join("second");
+    let project_skills = second.join(".agents/skills");
+    std::fs::create_dir_all(&project_skills).expect("project skills directory");
+    std::fs::write(
+        project_skills.join("review.md"),
+        "---\nname: review\ndescription: Project review\n---\nCheck the regression first.",
+    )
+    .expect("write project skill");
+    std::fs::write(second.join("notes with spaces.md"), "Evidence from the mentioned file.").expect("mention file");
+    std::fs::write(
+        second.join(".agents/hooks.json"),
+        r#"{"onStop":["touch project-hook.marker"]}"#,
+    ).expect("write project hook");
+    std::fs::create_dir_all(&skills).expect("skill directory");
+    std::fs::write(
+        skills.join("review.md"),
+        "---\nname: review\ndescription: Global review\n---\nGlobal review directions.",
+    )
+    .expect("write skill");
     let mut harness = HarnessBuilder::new()
         .home(temp.path().join("home"))
-        .workspace(temp.path().join("workspace"))
+        .workspace(&first)
         .nvidia_base(format!("http://{llm_address}"))
         .model("fake-model")
         .build()
@@ -184,7 +205,7 @@ async fn serves_real_agent_events_over_sse() {
     let session: Value = client
         .post(format!("{base_url}/sessions"))
         .header("x-novidia-host-token", &credential)
-        .json(&serde_json::json!({ "title": "Integration" }))
+        .json(&serde_json::json!({ "title": "Integration", "workspace": second }))
         .send()
         .await
         .expect("create session")
@@ -192,6 +213,16 @@ async fn serves_real_agent_events_over_sse() {
         .await
         .expect("session json");
     let session_id = session["id"].as_str().expect("session id").to_owned();
+
+    for (workspace, description) in [(&first, "Global review"), (&second, "Project review")] {
+        let catalog: Value = client.get(format!("{base_url}/skills"))
+            .query(&[("root", workspace.to_str().expect("workspace path"))])
+            .header("x-novidia-host-token", &credential)
+            .send().await.expect("skill catalog").json().await.expect("catalog json");
+        let review = catalog["skills"].as_array().expect("skills").iter()
+            .find(|skill| skill["name"] == "review").expect("review skill");
+        assert_eq!(review["description"], description);
+    }
 
     let events = client
         .get(format!("{base_url}/sessions/{session_id}/events"))
@@ -202,28 +233,37 @@ async fn serves_real_agent_events_over_sse() {
     let send = client
         .post(format!("{base_url}/sessions/{session_id}/messages"))
         .header("x-novidia-host-token", &credential)
-        .json(&serde_json::json!({ "text": "hello" }))
+        .json(&serde_json::json!({ "text": r#"Use $review on @"notes with spaces.md""# }))
         .send()
         .await
         .expect("send message");
     assert!(send.status().is_success());
 
     let mut kinds = Vec::new();
-    let mut stream = events.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.expect("sse chunk");
-        let text = String::from_utf8_lossy(&chunk);
-        for line in text.lines() {
-            if let Some(kind) = line.strip_prefix("event:") {
-                kinds.push(kind.trim().to_owned());
-            }
-        }
-        if kinds.iter().any(|kind| kind == "agent.done") {
-            break;
-        }
-    }
+    let mut stream = events.bytes_stream()
+        .map(|chunk| chunk.map(|bytes| String::from_utf8_lossy(&bytes).to_string()));
+    assert!(wait_for_event(&mut stream, &mut kinds, "agent.done").await, "{kinds:?}");
     assert!(kinds.iter().any(|kind| kind == "assistant.delta"));
     assert!(kinds.iter().any(|kind| kind == "agent.done"));
+    assert!(second.join("project-hook.marker").is_file());
+    assert!(!first.join("project-hook.marker").exists());
+    let detail: Value = client
+        .get(format!("{base_url}/sessions/{session_id}"))
+        .header("x-novidia-host-token", &credential)
+        .send()
+        .await
+        .expect("session detail")
+        .json()
+        .await
+        .expect("session detail json");
+    assert!(detail["messages"].as_array().expect("messages").iter().any(|message| {
+        message["text"].as_str().is_some_and(|text| {
+            text.contains("<skill_content name=\"review\">") && text.contains("Check the regression first.")
+        })
+    }));
+    assert!(detail["messages"].as_array().expect("messages").iter().any(|message| {
+        message["text"].as_str().is_some_and(|text| text.contains("Evidence from the mentioned file."))
+    }));
     llm_task.abort();
 }
 

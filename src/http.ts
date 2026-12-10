@@ -6,6 +6,7 @@ import {
 } from "./models";
 import { createModelMetadataLookup, type ModelMetadata } from "./model-metadata";
 import type { openDashboardState } from "./dashboard-state";
+import type { AccountIdentity } from "./playground/account";
 import { createBackendHub, type BackendHub, type BackendHubOptions, type BackendWsData } from "./backend-hub";
 import { estimateTokens, type ItemKind, type TelemetryRun } from "./telemetry";
 import { createResourceMonitor, type RuntimeAccountSnapshot, type RuntimePoolSnapshot } from "./resources";
@@ -74,6 +75,7 @@ export type Dashboard = {
   browserSettings?: { deviceMask: boolean };
   state: ReturnType<typeof openDashboardState>;
   list: () => Promise<string[]>;
+  identity?: (id: string) => Promise<AccountIdentity | null>;
   source: (id: string) => BrowserSource;
   perform: (action: string, id: string, name: string, signal: AbortSignal, context?: BrowserContext) =>
     Promise<{ authenticated?: boolean }>;
@@ -953,16 +955,30 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
 
   const resources = dashboard ? createResourceMonitor({ runtime: runtimeSnapshot }) : undefined;
   const supervisorToken = process.env.PLAYGROUND_SUPERVISOR_TOKEN?.trim() || "";
+  const identityCache = new Map<string, { at: number; value: AccountIdentity | null }>();
+  const cachedIdentity = async (id: string) => {
+    if (!dashboard?.identity) return null;
+    const cached = identityCache.get(id);
+    if (cached && Date.now() - cached.at < 5_000) return cached.value;
+    const value = await dashboard.identity(id).catch(() => null);
+    identityCache.set(id, { at: Date.now(), value });
+    return value;
+  };
   const stateSnapshot = async () => {
     const pool = poolStatus();
     const accounts = pool.accounts.map(account => ({
       ...account,
       ...(liveChats ? liveChats.accountActivity(account.id) : {}),
     }));
+    const profiles = dashboard ? await dashboard.list() : [];
+    const identities: Record<string, AccountIdentity | null> = {};
+    if (dashboard?.identity) {
+      await Promise.all(profiles.map(async id => { identities[id] = await cachedIdentity(id); }));
+    }
     return {
       ...pool, accounts, configuration: configuration(pool.accounts), settings: settings(),
       browserEngine: dashboard?.browserSettings ? "chromium" : undefined,
-      profiles: dashboard ? await dashboard.list() : [],
+      profiles, identities,
       usage: dashboard?.state.usage() ?? [],
       mascots: dashboard?.state.mascots() ?? [],
     };

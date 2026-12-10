@@ -69,6 +69,19 @@ bun run playground serve --all-accounts --nvidia-api
 
 Aumentar `PLAYGROUND_MODEL_CONCURRENCY` pode elevar a frequência de respostas `429` e `529` e invalidar captchas. O padrão (`1`) prioriza estabilidade.
 
+## Configuração do harness por usuário e projeto
+
+A CLI e o Desktop leem a configuração pelo mesmo host Rust. Em uma instalação padrão, `~/.agents` e `~/.novidia` são globais. `<workspace>/.agents` e `<workspace>/.novidia` valem para as sessões daquele workspace. Um `NOVIDIA_HOME` personalizado usa esse diretório e a pasta `.agents` vizinha para isolar o teste ou a instalação.
+
+| Entrada | Comportamento |
+| --- | --- |
+| `skills/<nome>/SKILL.md` ou `skills/<nome>.md` | Inclui a skill no catálogo. Em colisões, a versão do projeto prevalece. |
+| `mcp.json` ou `mcp.yaml` | Configura servidores MCP. A versão do projeto prevalece para um servidor com o mesmo nome. Reinicie o host para recarregar as conexões do workspace inicial. |
+| `hooks.json` | Carrega `preTool`, `postTool` e `onStop` globais e depois os do projeto. |
+| `AGENTS.md` | Inclui instruções do diretório no contexto do agente. |
+
+No mesmo escopo, `.novidia` prevalece sobre `.agents` para nomes duplicados de skills e servidores MCP. A leitura de `.dsh/skills` e `.mcp.json` na raiz do projeto segue disponível. Hooks e servidores MCP do tipo stdio podem executar comandos locais. Use configurações de projetos que você confia.
+
 ## Multi-conta e ciclo de vida de perfis
 
 Autentique cada perfil antes de subir o servidor:
@@ -92,7 +105,15 @@ bun run playground rename equipe-b equipe-c
 bun run playground logout --account equipe-c
 ```
 
-O comando `rename` preserva cookies, `storage-state.json` e o mascote no SQLite. O comando `logout` apaga os cookies e os dados locais do perfil selecionado. Você também pode adicionar, validar, renomear, remover e personalizar mascotes pela aba **Perfis** do dashboard.
+O comando `rename` preserva cookies, `storage-state.json`, o fluxo de login, o email e o mascote no SQLite. O comando `logout` apaga os cookies, o fluxo de login, o email e os dados locais do perfil selecionado. Você também pode adicionar, validar, renomear, remover e personalizar mascotes pela aba **Perfis** do dashboard.
+
+### Login assistido e reprodução automática
+
+O primeiro `login` de uma conta abre o Chromium e grava as ações do usuário em `<conta>/login-flow.json`. As renovações seguintes tentam reproduzir esse fluxo sem interação; se a página mudar e a reprodução falhar, o login assistido abre sozinho e regrava o fluxo. Use `--record` para ignorar o fluxo atual e gravar um novo a partir de uma sessão limpa.
+
+O email da conta é lido do cookie `__ngc_ui` (com fallback para o `localStorage` do Playground) e gravado em `<conta>/account.json`. Ele aparece somente na aba **Perfis**, ao lado do nome da conta, e nunca é enviado a um transporte NVIDIA.
+
+> **Privacidade:** `login-flow.json` contém os valores digitados na gravação, inclusive a senha quando ela foi digitada. `login-flow.json`, `account.json`, `storage-state.json` e `keys.env` ficam com modo `0600` e não devem ser compartilhados nem versionados.
 
 ## Sincronização a quente de API Keys
 

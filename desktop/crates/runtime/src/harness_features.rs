@@ -296,6 +296,20 @@ impl HookSpec {
 }
 
 impl HooksConfig {
+    pub(crate) fn load_scoped(home: &Path, workspace: &Path) -> Self {
+        let mut hooks = Self::default();
+        let mut seen = std::collections::HashSet::new();
+        for root in crate::config_scope::roots(home, workspace) {
+            if seen.insert(root.canonicalize().unwrap_or_else(|_| root.clone())) {
+                let config = Self::load(&root);
+                hooks.pre_tool.extend(config.pre_tool);
+                hooks.post_tool.extend(config.post_tool);
+                hooks.on_stop.extend(config.on_stop);
+            }
+        }
+        hooks
+    }
+
     /// Loads `$NOVIDIA_HOME/hooks.json` when present, returning empty config if missing.
     pub fn load(home: &Path) -> Self {
         let path = home.join("hooks.json");

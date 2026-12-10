@@ -231,7 +231,7 @@ fn proxy_content(app: &Playground, cx: &mut Context<Playground>) -> gpui::AnyEle
 
 /// Painel real de Plugins e Extensões do harness (`ui-plugin-manager`):
 /// exibe bundles carregados (Skills, Servidores MCP e Ferramentas) e permite
-/// criar ou importar novas skills locais em `.dsh/skills`.
+/// criar ou importar novas skills locais em `.novidia/skills`.
 pub fn plugins_panel(
     app: &Playground,
     window: &gpui::Window,
@@ -507,7 +507,7 @@ fn skill_install_form(
                     cx.notify();
                 }))
                 .child(radio_dot(app.skill_scope_project))
-                .child(div().text_xs().text_color(p.label_primary).child("Projeto (.dsh/skills)")),
+                .child(div().text_xs().text_color(p.label_primary).child("Projeto (.novidia/skills)")),
         )
         .child(
             div()
@@ -535,7 +535,7 @@ fn skill_install_form(
                     cx.notify();
                 }))
                 .child(radio_dot(!app.skill_scope_project))
-                .child(div().text_xs().text_color(p.label_primary).child("Global (~/.dsh/skills)")),
+                .child(div().text_xs().text_color(p.label_primary).child("Global (~/.novidia/skills)")),
         );
 
     panel(

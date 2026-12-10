@@ -436,7 +436,17 @@ impl BackendManager {
         let mut command = Command::new(&bun);
         command
             .arg(&cli_script)
-            .arg("serve")
+            .arg("serve");
+        // O desktop deve usar todos os perfis locais e chaves de API já
+        // configurados, como no backend de desenvolvimento. Pode ser desligado
+        // com NOVIDIA_BACKEND_ALL_ACCOUNTS=0 / NOVIDIA_BACKEND_NVIDIA_API=0.
+        if env_flag("NOVIDIA_BACKEND_ALL_ACCOUNTS", true) {
+            command.arg("--all-accounts");
+        }
+        if env_flag("NOVIDIA_BACKEND_NVIDIA_API", true) {
+            command.arg("--nvidia-api");
+        }
+        command
             .current_dir(&repo_root)
             .env("NOVIDIA_HOME", &self.config.home)
             .stdin(Stdio::null());
@@ -664,6 +674,17 @@ impl BackendManager {
 impl Drop for BackendManager {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// Lê um interruptor booleano do ambiente, com padrão quando ausente.
+fn env_flag(name: &str, default: bool) -> bool {
+    match std::env::var(name) {
+        Ok(value) => !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no" | "nao" | "não"
+        ),
+        Err(_) => default,
     }
 }
 

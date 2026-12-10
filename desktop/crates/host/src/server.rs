@@ -805,6 +805,7 @@ async fn send_message(
         id: message_id.clone(),
         text: payload.text,
         model: payload.model,
+        plan_mode: payload.plan_mode,
         attachments: payload.attachments,
     };
     let agent = state.deps.agent.clone();
@@ -850,14 +851,27 @@ async fn list_models(State(state): State<Arc<HostState>>) -> Result<impl IntoRes
     Ok(Json(ModelsResponse { models }))
 }
 
-async fn list_skills(State(state): State<Arc<HostState>>) -> Json<SkillsResponse> {
-    let skills = state.capabilities().skills();
-    Json(SkillsResponse { skills })
+#[derive(Deserialize)]
+struct SkillsQuery {
+    root: Option<String>,
 }
 
-async fn list_mcp_servers(State(state): State<Arc<HostState>>) -> Json<McpServersResponse> {
-    let servers = state.capabilities().mcp_servers();
-    Json(McpServersResponse { servers })
+async fn list_skills(
+    State(state): State<Arc<HostState>>,
+    Query(query): Query<SkillsQuery>,
+) -> Result<Json<SkillsResponse>, ApiError> {
+    let workspace = state.workspace_for(query.root.as_deref()).await?;
+    let skills = state.capabilities().skills.skills_for(workspace.root()).await;
+    Ok(Json(SkillsResponse { skills }))
+}
+
+async fn list_mcp_servers(
+    State(state): State<Arc<HostState>>,
+    Query(query): Query<SkillsQuery>,
+) -> Result<Json<McpServersResponse>, ApiError> {
+    let workspace = state.workspace_for(query.root.as_deref()).await?;
+    let servers = state.capabilities().mcp.mcp_servers_for(workspace.root());
+    Ok(Json(McpServersResponse { servers }))
 }
 
 async fn list_tools(State(state): State<Arc<HostState>>) -> Json<ToolsResponse> {

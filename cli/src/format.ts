@@ -491,9 +491,8 @@ export function formatModelLabel(modelId: string | null | undefined): string {
   if (!id || id === "orchestrator") return "Orchestrator";
   if (id === "z-ai/glm-5.3-flash") return "GLM";
   if (id === "minimaxai/minimax-m3.1-flash") return "MiniMax";
-  if (id === "thinkingmachines/inkling-2-small") return "Inkling";
+  if (id === "thinkingmachines/inkling-2-mini") return "Inkling";
   if (id === "moonshotai/kimi-k3.1-pro") return "Kimi";
-  if (id === "mistralai/mistral-large-4-1t-a52b") return "Mistral";
   return id.includes("/") ? id.split("/").pop() || id : id;
 }
 

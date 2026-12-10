@@ -1683,8 +1683,8 @@ mod tests {
         let bare = sample_session("fe5cf6cd-0f75-43b5", "", "");
         assert_eq!(session_meta(&bare), "Automático · fe5cf6cd");
 
-        let with_model = sample_session("997f88f9", "thinkingmachines/inkling-2-small", "");
-        assert_eq!(session_meta(&with_model), "inkling-2-small · 997f88f9");
+        let with_model = sample_session("997f88f9", "thinkingmachines/inkling-2-mini", "");
+        assert_eq!(session_meta(&with_model), "inkling-2-mini · 997f88f9");
 
         let with_time = sample_session("997f88f9", "openai/gpt-4o", "2026-12-05T20:43:08Z");
         assert_eq!(session_meta(&with_time), "gpt-4o · 20:43");

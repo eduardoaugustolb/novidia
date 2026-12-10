@@ -30,6 +30,7 @@ import {
   toToolInputDisplay,
 } from "../cli/src/format";
 import { parseCliArgs, runOneShotPrompt } from "../cli/src/index";
+import { getCapabilities, setCapabilities, type Terminal } from "../cli/src/pi-tui";
 import {
   MultilineInputState,
   NovidiaTui,
@@ -50,7 +51,7 @@ interface MockBackendState {
     sessionId: string;
   }>;
   approvalOutcomes: Array<{ id: string; decision: string; approved: boolean }>;
-  sentMessages: Array<{ sessionId: string; text: string; model?: string }>;
+  sentMessages: Array<{ sessionId: string; text: string; model?: string; planMode?: boolean }>;
   cancelledSessions: string[];
   lastEventIdHeaders: Array<string | null>;
 }
@@ -114,6 +115,13 @@ function createMockBackend() {
             summary: { leader: "z-ai/glm-5.3-flash" },
           },
         });
+      }
+
+      if (req.method === "GET" && pathname === "/api/skills") {
+        return Response.json({ skills: [
+          { name: "review", description: "Review a change", enabled: false, user_invocable: true },
+          { name: "internal", description: "Internal only", enabled: true, user_invocable: false },
+        ] });
       }
 
       if (req.method === "GET" && pathname === "/api/models") {
@@ -186,8 +194,8 @@ function createMockBackend() {
       const msgMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/messages$/);
       if (msgMatch && req.method === "POST") {
         const sessionId = decodeURIComponent(msgMatch[1]!);
-        const body = (await req.json()) as { text: string; model?: string };
-        state.sentMessages.push({ sessionId, text: body.text, model: body.model });
+        const body = (await req.json()) as { text: string; model?: string; planMode?: boolean };
+        state.sentMessages.push({ sessionId, text: body.text, model: body.model, planMode: body.planMode });
         const sess = state.sessions.get(sessionId);
         if (sess) {
           sess.messages.push({
@@ -581,7 +589,94 @@ describe("natural-language formatting & toolInputDisplay fallback", () => {
   });
 });
 
+async function waitFor(assertion: () => void): Promise<void> {
+  const deadline = Date.now() + 1000;
+  for (;;) {
+    try {
+      assertion();
+      return;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await Bun.sleep(10);
+    }
+  }
+}
+
 describe("slash commands & autocomplete", () => {
+  test("the composer handles model selection and file and skill mentions", async () => {
+    const mock = createMockBackend();
+    const client = new NovidiaBackendClient({ baseUrl: mock.url });
+    const cwd = await mkdtemp(join(tmpdir(), "novidia-mentions-"));
+    await writeFile(join(cwd, "notes with spaces.md"), "File mention");
+    const session = await client.createSession({ title: "Picker", workspace: cwd });
+    const tui = new NovidiaTui({
+      client, session, cwd, gitBranch: "main",
+      model: "orchestrator", approvalMode: "normal",
+    });
+    let input: (data: string) => void = () => {};
+    const ready = Promise.withResolvers<void>();
+    let output = "";
+    const noop = () => {};
+    const terminal: Terminal = {
+      start: (handler) => { input = handler; ready.resolve(); },
+      write: (data) => { output += data; },
+      columns: 100, rows: 30, kittyProtocolActive: false,
+      stop: noop, drainInput: async () => {}, moveBy: noop, hideCursor: noop,
+      showCursor: noop, clearLine: noop, clearFromCursor: noop, clearScreen: noop,
+      setTitle: noop, setProgress: noop,
+    };
+    const caps = getCapabilities();
+    setCapabilities({ ...caps, images: "kitty" });
+    const run = tui.run(terminal);
+    try {
+      await Promise.race([run, ready.promise]);
+      expect(output).toContain("\x1b[?1049h");
+      await waitFor(() => expect(output.includes("\x1b_Ga=T,") || output.includes("\x1b_Ga=t,")).toBe(true));
+      expect(output).toMatch(/│ \x1b_Ga=[Tt],/);
+      expect(output).toMatch(/\x1b\\\x1b\[100G(?:\x1b\[[\d;]+m)?│/);
+      for (const char of "/model") input(char);
+      input("\r");
+      await waitFor(() => expect(output).toContain("Select Model"));
+      input("\x1b[B");
+      input("\r");
+      await waitFor(() => expect(output).toContain("Model switched to GLM"));
+      output = "";
+      input("\x1bm");
+      await waitFor(() => expect(output).toContain("Select Model"));
+      input("\x1b");
+      for (const char of "hello") input(char);
+      input("\r");
+      await waitFor(() => expect(mock.state.sentMessages.at(-1)).toMatchObject({
+        text: "hello", model: "z-ai/glm-5.3-flash",
+      }));
+      output = "";
+      for (const char of "/skill:r") input(char);
+      await waitFor(() => expect(output).toContain("skill:review"));
+      input("\t");
+      input("\x1b[200~this change\x1b[201~");
+      input("\r");
+      await waitFor(() => expect(mock.state.sentMessages.at(-1)).toMatchObject({
+        text: "/skill:review this change", model: "z-ai/glm-5.3-flash",
+      }));
+      output = "";
+      for (const char of "$rev") input(char);
+      await waitFor(() => expect(output).toContain("$review"));
+      input("\t");
+      for (const char of "@not") input(char);
+      await waitFor(() => expect(output).toContain("notes with spaces.md"));
+      input("\t");
+      input("\r");
+      await waitFor(() => expect(mock.state.sentMessages.at(-1)?.text)
+        .toBe('$review @"notes with spaces.md"'));
+    } finally {
+      tui.close();
+      await run;
+      setCapabilities(caps);
+      mock.stop();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   test("parses, autocompletes, and executes all slash commands", async () => {
     const mock = createMockBackend();
     const client = new NovidiaBackendClient({ baseUrl: mock.url });
@@ -641,6 +736,14 @@ describe("slash commands & autocomplete", () => {
       await executeSlashCommand(ctx, "/model glm");
       expect(currentModel).toBe("z-ai/glm-5.3-flash");
 
+      await executeSlashCommand(ctx, "/skills");
+      expect(outputs.at(-1)).toContain("/skill:review");
+      expect(outputs.at(-1)).not.toContain("/skill:internal");
+      await executeSlashCommand(ctx, "/skill:review cli/src/tui.ts");
+      expect(mock.state.sentMessages.at(-1)?.text).toBe("/skill:review cli/src/tui.ts");
+      await executeSlashCommand(ctx, "/skill:internal");
+      expect(errors.pop()).toContain("unavailable");
+
       await executeSlashCommand(ctx, "/mode yolo");
       expect(currentMode).toBe("yolo");
       expect(mock.state.approvalMode).toBe("yolo");
@@ -657,6 +760,8 @@ describe("slash commands & autocomplete", () => {
 
       await executeSlashCommand(ctx, "/plan");
       expect(planMode).toBe(true);
+      await executeSlashCommand(ctx, "/plan review this change");
+      expect(mock.state.sentMessages.at(-1)).toMatchObject({ text: "review this change", planMode: true });
 
       await executeSlashCommand(ctx, "/compact");
       expect(mock.state.sentMessages.some((m) => m.text === "/compact")).toBe(true);
@@ -817,7 +922,7 @@ describe("TUI input, keyboard controls, and approval auto-dismissal", () => {
       renderStatusHeader({
         projectName: "nvidia-playground",
         gitBranch: "feat/cli",
-        model: "thinkingmachines/inkling-2-small",
+        model: "thinkingmachines/inkling-2-mini",
         approvalMode: "yolo",
         sseStatus: "connected",
         running: false,

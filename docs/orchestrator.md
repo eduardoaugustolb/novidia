@@ -6,11 +6,10 @@ O Novidia inclui um roteador multi-modelo adaptativo (`src/proxy/orchestrator.ts
 
 | ID do Modelo | Uso típico no Garçom | Visão nativa |
 | --- | --- | --- |
-| `z-ai/glm-5.3-flash` | Planejamento, arquitetura e explicações | Não (usa Vision Bridge) |
-| `minimaxai/minimax-m3.1-flash` | Fallback de planejamento e chat multimodal rápido | Sim (até 8 imagens recentes) |
-| `thinkingmachines/inkling-2-small` | Edição de código, refatoração e chamadas de ferramentas | Não (usa Vision Bridge) |
-| `moonshotai/kimi-k3.1-pro` | Contextos extremos, depuração profunda e loops de erro | Não (usa Vision Bridge) |
-| `mistralai/mistral-large-4-1t-a52b` | Modelo geral multimodal de grande porte | Sim |
+| `z-ai/glm-5.3-flash` | Tarefas normais e fallback geral | Não (usa Vision Bridge) |
+| `minimaxai/minimax-m3.1-flash` | Alternativa leve ao GLM (tarefas simples e quando o GLM estiver instável) e chat multimodal rápido | Sim (até 8 imagens recentes) |
+| `thinkingmachines/inkling-2-mini` | Implementações rápidas, edição de código e chamadas de ferramentas | Não (usa Vision Bridge) |
+| `moonshotai/kimi-k3.1-pro` | Decisão do orquestrador, planejamento e tarefas complexas | Não (usa Vision Bridge) |
 
 Modelo virtual de entrada: `"orchestrator"` (ou `--model orchestrator` na CLI).
 
@@ -20,9 +19,9 @@ Quando `waiterEnabled` está ativo (padrão `true`) e o cliente solicita `"model
 
 | Tier | Modelos padrão (ordem de preferência) | Quando é escolhido |
 | --- | --- | --- |
-| `planning` | `z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` | `/plan`, perguntas conceituais (`plan`, `architecture`, `design`, `explain`, `review`, `docs`, `compare`) sem verbo ativo de edição, ou fallback padrão |
-| `coding` | `thinkingmachines/inkling-2-small` | Ferramentas recentes de código (`edit_file`, `write_file`, `run_command`, `bash`, `delete_file`, `move_file`, `apply_patch`, `create_directory`, `edit`, `write`), blocos de código (` ``` `), hunks de diff, caminhos de arquivo ou verbos/palavras de implementação (`implement`, `fix`, `refactor`, `compile`, `cargo`, `typescript`, `rust`, `patch`, `debug`) |
-| `extreme` | `moonshotai/kimi-k3.1-pro` | Contexto serializado >= `48.000` chars (`extremeContextChars`), histórico >= `16` mensagens, auto-escalonamento por loop de erro (`autoEscalateOnError`: >= 2 erros nos últimos 8 turnos ou falha dura de tool com `is_error`, `traceback`, `panic`, `RUST_BACKTRACE`, `exit code` ou `compilation failed`), ou marcadores explícitos (`deep debugging`, `security audit`, `reverse engineering`, `complex concurrency`, `algorithmic design`, `multi-file refactor`, `deadlock`, `race condition`, `memory leak`) |
+| `planning` | `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` | `/plan`, perguntas conceituais (`plan`, `architecture`, `design`, `explain`, `review`, `docs`, `compare`) sem verbo ativo de edição, ou fallback padrão |
+| `coding` | `thinkingmachines/inkling-2-mini`, `z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` | Ferramentas recentes de código (`edit_file`, `write_file`, `run_command`, `bash`, `delete_file`, `move_file`, `apply_patch`, `create_directory`, `edit`, `write`), blocos de código (` ``` `), hunks de diff, caminhos de arquivo ou verbos/palavras de implementação (`implement`, `fix`, `refactor`, `compile`, `cargo`, `typescript`, `rust`, `patch`, `debug`) |
+| `extreme` | `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` | Contexto serializado >= `48.000` chars (`extremeContextChars`), histórico >= `16` mensagens, auto-escalonamento por loop de erro (`autoEscalateOnError`: >= 2 erros nos últimos 8 turnos ou falha dura de tool com `is_error`, `traceback`, `panic`, `RUST_BACKTRACE`, `exit code` ou `compilation failed`), ou marcadores explícitos (`deep debugging`, `security audit`, `reverse engineering`, `complex concurrency`, `algorithmic design`, `multi-file refactor`, `deadlock`, `race condition`, `memory leak`) |
 
 Você também pode forçar manualmente o tier enviando o cabeçalho HTTP `x-novidia-task-kind: planning | coding | extreme`.
 
@@ -52,7 +51,7 @@ Para evitar que o raciocínio interno consuma todo o orçamento de tokens antes 
 Quando uma requisição OpenAI (`/v1/chat/completions`) ou Anthropic (`/v1/messages`) traz blocos de imagem (`image_url`, `input_image` ou `image`) destinada a um modelo sem visão nativa (detectado por `supportsVision` / `specifications.inputModalities` da NVIDIA):
 
 1. O proxy traduz automaticamente as imagens em descrições textuais de baixa latência antes de encaminhar o prompt ao modelo de destino.
-2. **Modelos com visão nativa** (`minimaxai/minimax-m3.1-flash` e `mistralai/mistral-large-4-1t-a52b`) recebem as imagens diretamente. No MiniMax M3.1 Flash, o proxy encaminha as **8 imagens mais recentes**, marca as anteriores em texto e move imagens retornadas por ferramentas para uma mensagem de usuário após o lote de resultados.
+2. **Modelos com visão nativa** (`minimaxai/minimax-m3.1-flash`) recebem as imagens diretamente. No MiniMax M3.1 Flash, o proxy encaminha as **8 imagens mais recentes**, marca as anteriores em texto e move imagens retornadas por ferramentas para uma mensagem de usuário após o lote de resultados.
 3. **Políticas por modelo:** cada modelo aceita `auto` (detectado via metadados), `bridge` (força ponte textual) ou `native` (envia imagem direta) configuráveis na aba **Visão**.
 
 Modelos no rodízio da ponte de visão (`visionAdapters` em `src/models.ts`):
@@ -61,7 +60,6 @@ Modelos no rodízio da ponte de visão (`visionAdapters` em `src/models.ts`):
 | --- | --- | --- |
 | `google/paligemma` | `nvidia-api` | `https://ai.api.nvidia.com/v1/vlm/google/paligemma` (imagens inline até `180.000` chars base64) |
 | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | `nvidia-api` e `playground` | `https://integrate.api.nvidia.com/v1/chat/completions` e Playground (qualquer tamanho ou URL) |
-| `mistralai/mistral-large-4-1t-a52b` | `nvidia-api` e `playground` | `https://integrate.api.nvidia.com/v1/chat/completions` e Playground |
 
 O rodízio da visão mede TTFT e duração EWMA por modelo, suporta estratégias `fastest`, `balanced` e `round_robin`, aplica circuit breaker com failover, reutiliza imagens repetidas via cache TTL em memória + deduplicação em voo, e publica atualizações instantâneas via `GET /dashboard/vision/stream`.
 

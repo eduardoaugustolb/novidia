@@ -8,6 +8,7 @@ import {
   type ModelCatalogItem,
   type NovidiaBackendClient,
   type SessionDetail,
+  type SkillCommandInfo,
 } from "./backend-client";
 import {
   formatApprovalModeBadge,
@@ -42,6 +43,12 @@ export const SLASH_COMMANDS: readonly SlashCommandSpec[] = [
     usage: "/model [id]",
     description: "Switch active model (or open model picker)",
     argHints: ["orchestrator", "glm", "minimax", "inkling", "kimi"],
+  },
+  {
+    name: "skills",
+    aliases: [],
+    usage: "/skills",
+    description: "List skills available as /skill:<name>",
   },
   {
     name: "mode",
@@ -151,6 +158,8 @@ export interface SlashCommandContext {
   planMode: boolean;
   color?: boolean;
   availableModels?: readonly ModelCatalogItem[];
+  availableSkills?: readonly SkillCommandInfo[];
+  refreshSkills?: () => Promise<readonly SkillCommandInfo[]>;
   setSession(session: SessionDetail): void;
   setModel(model: string): void;
   setApprovalMode(mode: ApprovalMode): void;
@@ -174,11 +183,13 @@ export function formatHelpText(): string {
     "",
     "Keyboard Shortcuts:",
     "  Shift+Tab     Cycle approval mode (Normal -> Accept Edits -> YOLO)",
-    "  Ctrl+M        Open interactive model picker",
+    "  Alt+M         Open model picker (Ctrl+M with extended keyboard support)",
     "  Ctrl+C        Cancel active turn (press again / when idle to exit)",
     "  Ctrl+L        Redraw screen",
     "  Shift+Enter   Insert newline in prompt (or Alt+Enter / Ctrl+J)",
-    "  Tab           Complete /slash command",
+    "  Tab           Complete a slash command or mention",
+    "  @file         Mention a workspace file",
+    "  $skill        Mention a skill",
   ];
   return lines.join("\n");
 }
@@ -190,6 +201,22 @@ export async function executeSlashCommand(
   const parsed = parseSlashCommand(input);
   if (!parsed) return { handled: false };
 
+  if (parsed.name.startsWith("skill:")) {
+    const name = parsed.name.slice("skill:".length);
+    const skills = ctx.availableSkills ?? await ctx.client.listSkills(ctx.cwd);
+    if (!skills.some((skill) => skill.name === name)) {
+      ctx.printError(`Skill "${name}" is unavailable. Run /skills to refresh the list.`);
+    } else {
+      await ctx.client.sendMessage(ctx.sessionId, {
+        text: parsed.args ? `/skill:${name} ${parsed.args}` : `/skill:${name}`,
+        model: ctx.model,
+        planMode: ctx.planMode,
+      });
+      ctx.onSessionMessageSent?.();
+    }
+    return { handled: true };
+  }
+
   const spec = findSlashCommandSpec(parsed.name);
   if (!spec) {
     ctx.printError(`Unknown command "/${parsed.name}". Type /help for available commands.`);
@@ -197,6 +224,13 @@ export async function executeSlashCommand(
   }
 
   switch (spec.name) {
+    case "skills": {
+      const skills = await (ctx.refreshSkills?.() ?? ctx.client.listSkills(ctx.cwd));
+      ctx.print(skills.length
+        ? skills.map((skill) => `  /skill:${skill.name}  ${skill.description}`).join("\n")
+        : "No interactive skills available.");
+      return { handled: true };
+    }
     case "help": {
       ctx.print(formatHelpText());
       return { handled: true };
@@ -367,8 +401,9 @@ export async function executeSlashCommand(
       }
       ctx.setPlanMode(true);
       await ctx.client.sendMessage(ctx.sessionId, {
-        text: `[Plan mode: explore and propose a concise implementation plan without modifying files]\n\n${arg}`,
+        text: arg,
         model: ctx.model,
+        planMode: true,
       });
       ctx.onSessionMessageSent?.();
       return { handled: true };

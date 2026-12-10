@@ -6,9 +6,43 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+### Adicionado
+
+- A CLI exibe o canivete oficial em terminais compatíveis com imagens Kitty e oferece autocomplete de arquivos com `@` e de skills com `$`.
+- O harness compartilhado carrega skills, servidores MCP, hooks e instruções de `.agents` e `.novidia`, com configuração global e isolamento por workspace.
+
+- A CLI lista skills com `/skills`, oferece `/skill:<nome>` no autocomplete e usa o runtime compartilhado do Desktop para aplicar as instruções à sessão.
+
+### Corrigido
+
+- O canivete do Novidia é renderizado dentro da borda do cabeçalho da CLI.
+
+- CLI e Desktop enviam o modo de planejamento ao mesmo harness, que aplica a orientação ao contexto de cada turno.
+- O harness bloqueia chamadas de ferramenta idênticas após duas tentativas no turno e encerra a geração se o modelo continuar pedindo apenas chamadas bloqueadas.
+
+- `/model` e `Alt+M` abrem o seletor de modelos no lugar do editor. As setas navegam, Enter confirma e Esc volta ao editor.
+
 ### Alterado
 
+- A CLI adota a estrutura em tela cheia do Kimi Code, com histórico rolável, editor fixo e tela de boas-vindas com a marca e as informações do Novidia.
+- Os instaladores `install-cli.sh` e `install-desktop.sh` atualizam o backend compartilhado quando a revisão de origem (commit, tag ou branch) muda, em vez de manter uma cópia antiga; `--update-backend` continua forçando a reinstalação.
+- O cache do Cargo no CI aponta para `desktop/target` (antes restaurava `desktop/desktop/target`), reutilizando as dependências compiladas e encurtando o build do AppImage no GitHub Actions. Os workflows de qualidade e AppImage cancelam execuções obsoletas do mesmo branch.
+
+### Adicionado
+
+- Login assistido gravável: o primeiro `playground login` registra as ações do usuário em `<conta>/login-flow.json` (cliques, campos e valores digitados, com timing/posição variados na reprodução) e as renovações seguintes são reproduzidas automaticamente, sem interação. Se a reprodução falhar, o login assistido abre sozinho e regrava o fluxo. `login --record` força uma nova gravação a partir de uma sessão limpa.
+- Email por conta: o cookie `__ngc_ui` (com fallback para o `localStorage` do Playground) identifica o email e a organização de cada perfil, persistidos em `<conta>/account.json` e exibidos somente na aba **Perfis** do dashboard. `rename` preserva e `logout` remove esses arquivos.
+
+### Alterado
+
+- Roteamento do Garçom Inteligente: `planning` (planejamento, decisão do orquestrador e tarefas complexas) passa a liderar com `moonshotai/kimi-k3.1-pro`; `coding` (implementações rápidas) lidera com `thinkingmachines/inkling-2-mini`; `z-ai/glm-5.3-flash` e `minimaxai/minimax-m3.1-flash` (alternativa quando o GLM estiver instável) viram fallbacks de todos os tiers. O adapter `thinkingmachines/inkling-2-small` foi substituído por `thinkingmachines/inkling-2-mini` e `mistralai/mistral-large-4-1t-a52b` foi removido da lista de adapters e do Vision Bridge.
 - O gate de escopo (`.harness/scope.ts`) passa a ler os orçamentos de `.harness/scope.json` (padrão: 25 arquivos, 500 linhas, 8 commits). O arquivo registra o **orçamento de pouso** da entrega do runtime desktop Rust (500 arquivos, 120.000 linhas, 8 commits por PR) e deve ser reapertado para o padrão em PR seguinte. Detalhes em `CONTRIBUTING.md`.
+- O desktop passa a iniciar o backend gerenciado com `--all-accounts --nvidia-api`, carregando todos os perfis locais e chaves de API. Pode ser desligado com `NOVIDIA_BACKEND_ALL_ACCOUNTS=0` e/ou `NOVIDIA_BACKEND_NVIDIA_API=0`.
+
+### Corrigido
+
+- Backend unificado passa a expor `GET /api/health` (encaminhado ao `/health` do host Rust). Sem isso, o supervisor do app nativo sondava `/api/health`, recebia `404` e reiniciava a conexão em laço contínuo mesmo com o host saudável.
+- `cli/src/tui.ts`: completada a migração para o motor `pi-tui`. Sobravam chamadas a métodos/funções que não existiam (`this.dim`, `this.writeLine`, `this.submitPrompt`, `this.executeSlash`, `this.cycleApprovalMode`, `this.resolvePendingApproval`), que derrubavam a CLI no aviso de atualização, no Enter do editor, no Shift+Tab e nas teclas de aprovação. O `redrawPrompt`/streaming também não escreve mais ANSI cru no stdout quando o `pi-tui` está ativo. Corrigido ainda o atalho `Ctrl+M`, que colidia com `Enter` (`\r`) e abria o seletor de modelo a cada envio; agora usa `parseKey` em vez de `matchesKey`.
 
 ### Adicionado
 

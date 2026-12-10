@@ -194,6 +194,12 @@ export async function applyCliUpdate(options: {
 
     await mkdir(cliDir, { recursive: true });
     await cp(extractedCliSrc, stagingSrc, { recursive: true });
+    const engraving = resolve(extractedCliSrc, "../../brand/engraving.png");
+    if (existsSync(engraving)) {
+      const brandDir = join(stagingSrc, "brand");
+      await mkdir(brandDir, { recursive: true });
+      await cp(engraving, join(brandDir, "engraving.png"));
+    }
 
     const hadSrc = existsSync(srcDir);
     if (hadSrc) {

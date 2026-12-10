@@ -73,6 +73,7 @@ impl SkillProvider for FakeSkills {
             description: "Extrai texto de PDFs".to_string(),
             source: "builtin".to_string(),
             enabled: true,
+            user_invocable: true,
             path: "/skills/pdf".to_string(),
         }]
     }
@@ -132,6 +133,7 @@ async fn providers_fake_sao_serializados() {
     assert_eq!(skills[0]["description"], "Extrai texto de PDFs");
     assert_eq!(skills[0]["source"], "builtin");
     assert_eq!(skills[0]["enabled"], true);
+    assert_eq!(skills[0]["user_invocable"], true);
     assert_eq!(skills[0]["path"], "/skills/pdf");
 
     let body = host.get_json("/mcp/servers").await;

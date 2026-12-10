@@ -263,13 +263,17 @@ async fn run_child(
                     duration_ms,
                     error: Some("subagent cancelled".to_owned()),
                 },
-                FinishReason::MaxIterations => SubagentResult {
+                FinishReason::MaxIterations | FinishReason::ToolLoop => SubagentResult {
                     child_id: inner.child_id.clone(),
                     label: inner.label.clone(),
                     output: String::new(),
                     status: SubagentStatus::Failed,
                     duration_ms,
-                    error: Some("subagent iteration budget exhausted".to_owned()),
+                    error: Some(if outcome.reason == FinishReason::ToolLoop {
+                        "subagent stopped after repeated tool calls".to_owned()
+                    } else {
+                        "subagent iteration budget exhausted".to_owned()
+                    }),
                 },
             },
             Err(error) => SubagentResult {

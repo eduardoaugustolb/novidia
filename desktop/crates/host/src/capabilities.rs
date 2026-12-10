@@ -41,6 +41,9 @@ pub struct SkillInfo {
     pub source: String,
     /// Indica se a skill está habilitada.
     pub enabled: bool,
+    /// Indica se o usuário pode invocar a skill diretamente.
+    #[serde(default)]
+    pub user_invocable: bool,
     /// Caminho da skill no disco, quando conhecido.
     pub path: String,
 }
@@ -95,15 +98,25 @@ pub struct ToolsResponse {
 }
 
 /// Fornece as skills conhecidas pelo harness.
+#[async_trait::async_trait]
 pub trait SkillProvider: Send + Sync + 'static {
     /// Lista as skills disponíveis.
     fn skills(&self) -> Vec<SkillInfo>;
+
+    /// Lista as skills do workspace solicitado quando há configuração por projeto.
+    async fn skills_for(&self, _workspace: &std::path::Path) -> Vec<SkillInfo> {
+        self.skills()
+    }
 }
 
 /// Fornece os servidores MCP conhecidos pelo harness.
 pub trait McpProvider: Send + Sync + 'static {
     /// Lista os servidores MCP disponíveis.
     fn mcp_servers(&self) -> Vec<McpServerInfo>;
+
+    fn mcp_servers_for(&self, _workspace: &std::path::Path) -> Vec<McpServerInfo> {
+        self.mcp_servers()
+    }
 }
 
 /// Fornece o catálogo de ferramentas conhecido pelo harness.

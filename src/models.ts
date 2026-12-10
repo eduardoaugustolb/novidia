@@ -16,11 +16,7 @@ export const adapters = {
     supportsVision: true,
   },
   "z-ai/glm-5.3-flash": { page: "https://build.nvidia.com/z-ai/glm-5-3-flash/playground" },
-  "thinkingmachines/inkling-2-small": { page: "https://build.nvidia.com/thinkingmachines/inkling-2-small/playground" },
-  "mistralai/mistral-large-4-1t-a52b": {
-    page: "https://build.nvidia.com/mistralai/mistral-large-4-1t-a52b/playground",
-    supportsVision: true,
-  },
+  "thinkingmachines/inkling-2-mini": { page: "https://build.nvidia.com/thinkingmachines/inkling-2-mini/playground" },
 } satisfies Record<string, Adapter>;
 export type Model = keyof typeof adapters;
 export const allModels = Object.keys(adapters) as Model[];
@@ -37,12 +33,6 @@ export const visionAdapters = {
     transport: "both" as const,
     endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
     page: "https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning/playground",
-  },
-  "mistralai/mistral-large-4-1t-a52b": {
-    label: "Mistral Large 4 1T",
-    transport: "both" as const,
-    endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
-    page: "https://build.nvidia.com/mistralai/mistral-large-4-1t-a52b/playground",
   },
 } as const;
 export type VisionModelId = keyof typeof visionAdapters;

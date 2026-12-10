@@ -14,6 +14,7 @@ test("administra o rodízio local e registra apenas o uso informado", async () =
     browserSettings: { deviceMask: true },
     state,
     list: async () => [...profiles],
+    identity: async id => ({ email: `${id}@example.com`, source: "cookie", updatedAt: new Date().toISOString() }),
     source: id => ({ account: id, launch: async () => context }),
     async perform(action, id, name) {
       if (action === "validate") return { authenticated: profiles.has(id) };
@@ -70,6 +71,7 @@ test("administra o rodízio local e registra apenas o uso informado", async () =
     expect(snapshot.configuration).toContainEqual(["Navegador", "Chromium sem janela"]);
     expect(snapshot.browserEngine).toBe("chromium");
     expect(snapshot.configuration).toContainEqual(["Contas do Playground", "novo"]);
+    expect(snapshot.identities).toMatchObject({ novo: { email: "novo@example.com", source: "cookie" } });
     expect(snapshot.mascots).toMatchObject([{ id: "novo", name: "Nori", shape: "cat" }]);
     expect((await act({ action: "remove", id: "novo" })).status).toBe(200);
     expect(await status()).toMatchObject({ profiles: [], accounts: [], mascots: [] });

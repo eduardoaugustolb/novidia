@@ -64,26 +64,16 @@ impl McpRuntime {
 
     /// Reads the MCP configuration and starts every declared server.
     ///
-    /// The configuration is looked up in `$NOVIDIA_HOME/mcp.json` and in
-    /// `<workspace>/.mcp.json`; the home file wins when both declare the same
-    /// server. A server that refuses to connect is logged and skipped: the
+    /// Project configuration takes precedence over global configuration.
+    /// A server that refuses to connect is logged and skipped: the
     /// harness keeps running with the servers that did connect.
     pub async fn load(home: &Path, workspace: &Path) -> Result<Self, McpError> {
         let mut registry = McpRegistry::new();
         let mut servers = Vec::new();
 
-        for path in config_candidates(home, workspace) {
-            if !path.is_file() {
-                continue;
-            }
-            let file = McpConfigFile::from_path(&path)?;
-            for (name, config) in file.resolve()? {
-                if registry.configs().contains_key(&name) {
-                    continue;
-                }
-                registry.register_config(&name, config.clone()).await?;
-                servers.push(descriptor(&name, &config));
-            }
+        for (name, config) in configurations(home, workspace) {
+            servers.push(descriptor(&name, &config));
+            registry.register_config(&name, config).await?;
         }
 
         let runtime = McpRuntime {
@@ -203,13 +193,42 @@ impl McpRuntime {
     }
 }
 
+pub(crate) fn configured_servers(home: &Path, workspace: &Path) -> Vec<ServerDescriptor> {
+    configurations(home, workspace).into_iter().map(|(name, config)| descriptor(&name, &config)).collect()
+}
+
+fn configurations(home: &Path, workspace: &Path) -> std::collections::BTreeMap<String, ServerConfig> {
+    let mut servers = std::collections::BTreeMap::new();
+    for path in config_candidates(home, workspace) {
+        if !path.is_file() {
+            continue;
+        }
+        match McpConfigFile::from_path(&path).and_then(|file| file.resolve()) {
+            Ok(configs) => {
+                for (name, mut config) in configs {
+                    if let ServerConfig::Stdio(stdio) = &mut config {
+                        stdio.cwd = Some(match stdio.cwd.take() {
+                            Some(cwd) => workspace.join(cwd),
+                            None => workspace.to_path_buf(),
+                        });
+                    }
+                    servers.entry(name).or_insert(config);
+                }
+            }
+            Err(error) => tracing::warn!(path = %path.display(), %error, "configuração MCP inválida"),
+        }
+    }
+    servers
+}
+
 fn config_candidates(home: &Path, workspace: &Path) -> Vec<PathBuf> {
-    vec![
-        home.join("mcp.json"),
-        home.join("mcp.yaml"),
-        workspace.join(".mcp.json"),
-        workspace.join(".mcp.yaml"),
-    ]
+    let mut files: Vec<_> = crate::config_scope::roots(home, workspace)
+        .into_iter()
+        .rev()
+        .flat_map(|root| [root.join("mcp.json"), root.join("mcp.yaml")])
+        .collect();
+    files.extend([workspace.join(".mcp.json"), workspace.join(".mcp.yaml")]);
+    files
 }
 
 fn descriptor(name: &str, config: &ServerConfig) -> ServerDescriptor {

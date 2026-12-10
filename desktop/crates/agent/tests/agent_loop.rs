@@ -41,6 +41,67 @@ fn echo_tool(counter: Arc<AtomicUsize>) -> Arc<FunctionTool> {
 }
 
 #[tokio::test]
+async fn stops_replayed_tool_calls_even_with_new_ids_and_interleaving() {
+    let calls = [
+        ("1", "run_command", json!({"command": "./check.sh"})),
+        ("2", "bash", json!({"command": "./other.sh"})),
+        ("3", "bash", json!(r#"{ "command": "./check.sh" }"#)),
+        ("4", "run_command", json!({"description": "Checking again", "command": "./check.sh"})),
+        ("5", "bash", json!({"command": "./check.sh", "workdir": "."})),
+    ];
+    let provider = Arc::new(FakeProvider::new(
+        calls.into_iter().map(|(id, name, args)| {
+            vec![ProviderEvent::ToolCall { call: ToolCall::new(id, name, args) }]
+        }).collect(),
+    ));
+    let session = MemorySession::new();
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    for name in ["bash", "run_command"] {
+        let executions = counter.clone();
+        registry.register(Arc::new(FunctionTool::new(
+            name, "Fake shell",
+            json!({"type": "object", "required": ["command"]}),
+            false,
+            move |_, _| {
+                let executions = executions.clone();
+                async move {
+                    executions.fetch_add(1, Ordering::SeqCst);
+                    Ok(ToolOutput::text("success"))
+                }
+            },
+        ))).expect("register fake shell");
+    }
+    let outcome = AgentLoop::new(Arc::new(session.clone()), provider, registry, Policy::Auto)
+        .run().await.expect("the guard stops the loop");
+    assert_eq!(outcome.reason, FinishReason::ToolLoop);
+    assert_eq!(outcome.iterations, 5);
+    assert_eq!(counter.load(Ordering::SeqCst), 3);
+    assert!(session.history().await.expect("history").iter().any(|message| {
+        message.role == Role::Tool && message.text().contains("Chamada repetida bloqueada")
+    }));
+}
+
+#[tokio::test]
+async fn plan_mode_changes_model_context_without_rewriting_the_user_message() {
+    let session = MemorySession::new();
+    session.append(ChatMessage::user("Rever o fluxo")).await.expect("append");
+    let provider = Arc::new(FakeProvider::new(vec![vec![ProviderEvent::TextDelta {
+        text: "Plano".to_owned(),
+    }]]));
+    AgentLoop::new(Arc::new(session.clone()), provider.clone(), Default::default(), Policy::Auto)
+        .with_config(AgentLoopConfig { plan_mode: true, ..Default::default() })
+        .run().await.expect("plan");
+    let requests = provider.requests();
+    assert!(requests[0].messages.iter().any(|message| {
+        message.role == Role::System && message.text().contains("Plan mode")
+    }));
+    let history = session.history().await.expect("history");
+    assert_eq!(history[0].text(), "Rever o fluxo");
+    assert_eq!(history.len(), 2);
+}
+
+#[tokio::test]
 async fn loop_runs_llm_tool_call_and_final_answer() {
     let session = MemorySession::new();
     let provider = Arc::new(FakeProvider::new(vec![

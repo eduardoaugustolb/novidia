@@ -159,6 +159,8 @@ pub struct UserMessage {
     pub text: String,
     pub model: Option<String>,
     #[serde(default)]
+    pub plan_mode: bool,
+    #[serde(default)]
     pub attachments: Vec<AttachmentInput>,
 }
 
@@ -234,6 +236,8 @@ pub enum ApprovalDecisionInput {
 pub struct SendMessageRequest {
     pub text: String,
     pub model: Option<String>,
+    #[serde(default)]
+    pub plan_mode: bool,
     #[serde(default)]
     pub attachments: Vec<AttachmentInput>,
 }

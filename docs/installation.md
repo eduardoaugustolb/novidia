@@ -30,11 +30,19 @@ bun run playground login
 
 Clique em **Login** na janela do Chromium e conclua a autenticação na NVIDIA. A janela fecha automaticamente quando o Playground exibe o menu de perfil.
 
+O primeiro login é **assistido e gravado**: cada clique e cada campo preenchido viram um fluxo em `.playground/accounts/<nome>/login-flow.json` (modo `0600`). Nas próximas renovações o `login` reproduz esse fluxo sozinho, com variação de tempo e posição dos cliques, sem pedir interação. Se a reprodução falhar (por exemplo, uma tela nova ou um código de verificação), o login assistido abre automaticamente e grava um fluxo novo.
+
+```sh
+bun run playground login --record            # ignora o fluxo antigo e grava um novo
+bun run playground login --account equipe-a  # reproduz o fluxo gravado de equipe-a
+```
+
 - A sessão padrão fica salva em `.playground/storage-state.json` (ou em `.playground/accounts/<nome>/storage-state.json` para contas adicionais).
+- O email da conta é extraído do cookie `__ngc_ui` e salvo em `.playground/accounts/<nome>/account.json` para aparecer na aba **Perfis** do dashboard.
 - Perfis legados no subdiretório `nvidia-playground/` de cada conta são migrados automaticamente na primeira abertura.
 - Use `PLAYGROUND_STATE_DIR` para mover o diretório de estado.
 
-> **Aviso de segurança:** nunca compartilhe `.playground/` nem arquivos `storage-state.json` ou `keys.env`. Eles contêm cookies de sessão e credenciais.
+> **Aviso de segurança:** nunca compartilhe `.playground/` nem arquivos `storage-state.json`, `login-flow.json`, `account.json` ou `keys.env`. O `login-flow.json` guarda os valores digitados durante a gravação — inclusive a senha, quando ela foi digitada — e o `storage-state.json` guarda cookies de sessão. Os dois arquivos ficam com modo `0600`, mas continuam sendo credenciais locais.
 
 Para autenticar contas adicionais:
 
@@ -70,8 +78,8 @@ O Novidia oferece dois scripts independentes — [`install-cli.sh`](../install-c
 
 Antes de instalar o cliente escolhido, **ambos os scripts verificam automaticamente** se o backend compartilhado já existe em `~/.local/share/novidia/backend` (`$NOVIDIA_BACKEND_DIR`):
 
-- Se o backend **já estiver instalado**, o script o reutiliza sem baixar novamente.
-- Se **ainda não estiver instalado**, o script baixa o código-fonte do backend do GitHub, instala as dependências com Bun, compila o dashboard web, garante o Chromium do Playwright (exceto com `--skip-chromium`) e cria o comando auxiliar `~/.local/bin/novidia-backend`.
+- Se o backend **já estiver instalado na mesma revisão** (commit, tag ou SHA da branch), o script o reutiliza sem baixar novamente.
+- Se **ainda não estiver instalado ou estiver desatualizado**, o script baixa o código-fonte do backend do GitHub, instala as dependências com Bun, compila o dashboard web, garante o Chromium do Playwright (exceto com `--skip-chromium`) e cria o comando auxiliar `~/.local/bin/novidia-backend`. A instalação anterior é substituída no lugar e o diretório `.playground/` é preservado.
 
 ### Instalar o cliente CLI (`install-cli.sh`)
 
@@ -83,7 +91,7 @@ curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/insta
 
 Opções úteis:
 
-- `--update-backend`: força atualização do backend compartilhado.
+- `--update-backend`: força atualização do backend compartilhado mesmo quando a revisão instalada já é a mais recente.
 - `--skip-backend`: instala apenas o cliente CLI sem verificar ou baixar o backend.
 - `--skip-chromium`: não executa `playwright install chromium` durante o setup do backend.
 - `--from-repo <dir>`: instala a partir de um clone local em vez de baixar do GitHub.

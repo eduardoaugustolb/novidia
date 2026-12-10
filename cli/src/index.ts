@@ -188,13 +188,14 @@ Options:
 
 Interactive Keys:
   Shift+Tab               Cycle approval mode (Normal -> Accept Edits -> YOLO)
-  Ctrl+M                  Open interactive model picker
+  Alt+M                   Open model picker (Ctrl+M with extended keyboard support)
   Ctrl+C                  Cancel active turn or exit
   Ctrl+L                  Redraw screen
   Shift+Enter             Insert newline (or Alt+Enter / Ctrl+J)
 
 Slash Commands:
-  /new, /sessions, /model, /mode, /btw, /plan, /compact, /diff, /backend, /help, /quit
+  /new, /sessions, /model, /skills, /skill:<name>, /mode, /btw, /plan,
+  /compact, /diff, /backend, /update, /help, /quit
 `;
 }
 

@@ -15,6 +15,12 @@ export const APPROVAL_MODE_ORDER: readonly ApprovalMode[] = [
 
 export type ApprovalDecision = "approve" | "allow_session" | "deny";
 
+export interface SkillCommandInfo {
+  name: string;
+  description: string;
+  user_invocable: boolean;
+}
+
 export type SessionState =
   | "idle"
   | "running"
@@ -179,9 +185,8 @@ export const DEFAULT_MODELS: readonly ModelCatalogItem[] = [
   { id: "orchestrator", name: "Orchestrator", provider: "novidia", defaultModel: true },
   { id: "z-ai/glm-5.3-flash", name: "GLM 5.3 Flash", provider: "z-ai" },
   { id: "minimaxai/minimax-m3.1-flash", name: "MiniMax M3.1 Flash", provider: "minimaxai" },
-  { id: "thinkingmachines/inkling-2-small", name: "Inkling 2 Small", provider: "thinkingmachines" },
+  { id: "thinkingmachines/inkling-2-mini", name: "Inkling 2 Mini", provider: "thinkingmachines" },
   { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "moonshotai" },
-  { id: "mistralai/mistral-large-4-1t-a52b", name: "Mistral Large 4 1T", provider: "mistralai" },
 ];
 
 const MODEL_ALIASES: Record<string, string> = {
@@ -192,11 +197,10 @@ const MODEL_ALIASES: Record<string, string> = {
   "glm-5.3": "z-ai/glm-5.3-flash",
   minimax: "minimaxai/minimax-m3.1-flash",
   "minimax-m3.1": "minimaxai/minimax-m3.1-flash",
-  inkling: "thinkingmachines/inkling-2-small",
-  "inkling-2": "thinkingmachines/inkling-2-small",
+  inkling: "thinkingmachines/inkling-2-mini",
+  "inkling-2": "thinkingmachines/inkling-2-mini",
   kimi: "moonshotai/kimi-k3.1-pro",
   "kimi-k3.1": "moonshotai/kimi-k3.1-pro",
-  mistral: "mistralai/mistral-large-4-1t-a52b",
 };
 
 export function resolveModelAlias(input: string): string {
@@ -655,6 +659,15 @@ export class NovidiaBackendClient {
     return Array.isArray(res?.projects) ? res.projects : [];
   }
 
+  async listSkills(workspace?: string): Promise<SkillCommandInfo[]> {
+    const query = workspace ? `?root=${encodeURIComponent(workspace)}` : "";
+    const response = await this.requestJson<{ skills?: SkillCommandInfo[] }>(`/api/skills${query}`);
+    return Array.isArray(response.skills) ? response.skills.filter(
+      (skill) => typeof skill?.name === "string" && /^[a-z0-9][a-z0-9-]*$/.test(skill.name) &&
+        typeof skill.description === "string" && skill.user_invocable === true,
+    ) : [];
+  }
+
   async listSessions(workspace?: string): Promise<SessionSummary[]> {
     const res = await this.requestJson<{ sessions?: SessionSummary[] }>("/api/sessions");
     const sessions = Array.isArray(res?.sessions) ? res.sessions : [];
@@ -731,13 +744,14 @@ export class NovidiaBackendClient {
 
   async sendMessage(
     sessionId: string,
-    payload: { text: string; model?: string; attachments?: unknown[] },
+    payload: { text: string; model?: string; attachments?: unknown[]; planMode?: boolean },
   ): Promise<{ accepted: boolean; messageId?: string; message_id?: string }> {
     return this.requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: "POST",
       body: JSON.stringify({
         text: payload.text,
         model: payload.model,
+        planMode: payload.planMode,
         attachments: payload.attachments ?? [],
       }),
     });

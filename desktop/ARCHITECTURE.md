@@ -215,10 +215,11 @@ Adapters prontos: OpenAI-compat, Anthropic-compat e o proxy NVIDIA local
   que roda um pequeno programa determinístico contra os bindings do workspace
   (`read_file`, `write_file`, `list_dir`, `run_command`) com política de
   arquivos e timeout.
-- `McpRuntime` lê a configuração MCP de `<home>/mcp.json` e
-  `<workspace>/.mcp.json`, sobe cada servidor em paralelo com deadline curto
-  de 3 s (um servidor inalcançável não segura o boot) e publica o estado de
-  cada conexão no host a cada 2 s.
+- O runtime combina as raízes globais e as do workspace para instruções,
+  skills, hooks e servidores MCP. Para MCP, a configuração do projeto
+  prevalece em nomes duplicados. O host publica o estado dos servidores do
+  workspace inicial a cada 2 s. Para os outros workspaces, abre conexões
+  para o turno da sessão e as fecha ao terminar.
 - `crates/runtime/src/capabilities.rs` implementa os providers do host
   (`SkillProvider`, `McpProvider`, `ToolCatalogProvider`) com o catálogo de
   skills, o estado dos servidores MCP e o catálogo de tools reais.

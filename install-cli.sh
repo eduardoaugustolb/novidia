@@ -205,6 +205,56 @@ backend_is_installed() {
   [[ -f "$BACKEND_DIR/src/cli.ts" && -f "$BACKEND_DIR/package.json" && -d "$BACKEND_DIR/node_modules" ]]
 }
 
+backend_revision_file() {
+  printf '%s/.novidia-source\n' "$BACKEND_DIR"
+}
+
+# Identifica a revisão que seria instalada sem baixar o código inteiro.
+# - --from-repo: commit do clone local (com sufixo -dirty se houver mudanças)
+# - --tag: nome da tag
+# - branch: SHA do HEAD da branch na API do GitHub
+source_revision() {
+  if [[ -n "$FROM_REPO" ]]; then
+    local sha
+    sha="$(git -C "$FROM_REPO" rev-parse HEAD 2>/dev/null || true)"
+    if [[ -z "$sha" ]]; then
+      printf 'unknown\n'
+    elif [[ -n "$(git -C "$FROM_REPO" status --porcelain 2>/dev/null)" ]]; then
+      printf '%s-dirty\n' "$sha"
+    else
+      printf '%s\n' "$sha"
+    fi
+    return 0
+  fi
+  if [[ -n "$TAG" ]]; then
+    printf 'tag:%s\n' "$TAG"
+    return 0
+  fi
+  local api="https://api.github.com/repos/$REPO/commits/$BRANCH"
+  local json=""
+  if command -v curl >/dev/null 2>&1; then
+    json="$(curl -fsSL --max-time 15 "$api" 2>/dev/null || true)"
+  elif command -v wget >/dev/null 2>&1; then
+    json="$(wget -qO- --timeout=15 "$api" 2>/dev/null || true)"
+  fi
+  local sha
+  sha="$(printf '%s\n' "$json" | sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' | head -n 1)"
+  if [[ -n "$sha" ]]; then
+    printf '%s\n' "$sha"
+  else
+    printf 'unknown\n'
+  fi
+}
+
+backend_is_current() {
+  backend_is_installed || return 1
+  local desired
+  desired="$(source_revision)"
+  [[ "$desired" != "unknown" ]] || return 1
+  [[ -f "$(backend_revision_file)" ]] || return 1
+  [[ "$(cat "$(backend_revision_file)")" == "$desired" ]]
+}
+
 write_backend_wrapper() {
   mkdir -p "$BIN_DIR"
   cat <<EOF > "$BACKEND_WRAPPER"
@@ -230,16 +280,21 @@ ensure_backend() {
     return 0
   fi
 
-  if backend_is_installed && [[ $UPDATE_BACKEND -eq 0 ]]; then
-    echo "Backend compartilhado já instalado em $BACKEND_DIR (reutilizando)."
+  if [[ $UPDATE_BACKEND -eq 0 ]] && backend_is_current; then
+    echo "Backend compartilhado já atualizado em $BACKEND_DIR (reutilizando)."
     if [[ ! -x "$BACKEND_WRAPPER" ]]; then
       write_backend_wrapper
     fi
     return 0
   fi
 
+  local desired_revision
+  desired_revision="$(source_revision)"
+
   if [[ $UPDATE_BACKEND -eq 1 ]]; then
     echo "Atualizando backend compartilhado em $BACKEND_DIR..."
+  elif backend_is_installed; then
+    echo "Backend compartilhado desatualizado em $BACKEND_DIR. Atualizando..."
   else
     echo "Backend compartilhado não encontrado. Baixando e instalando em $BACKEND_DIR..."
   fi
@@ -287,6 +342,7 @@ ensure_backend() {
   fi
   rm -rf "$BACKEND_DIR"
   mv "$stage_dir" "$BACKEND_DIR"
+  printf '%s\n' "$desired_revision" > "$(backend_revision_file)"
   write_backend_wrapper
   echo "Backend instalado em $BACKEND_DIR (comando: $BACKEND_WRAPPER)."
 }
@@ -303,6 +359,10 @@ echo "Instalando cliente CLI em $CLI_DIR..."
 CLI_STAGE="$TMP_DIR/cli-stage"
 mkdir -p "$CLI_STAGE"
 cp -R "$SRC_TREE/cli/src" "$CLI_STAGE/src"
+if [[ -f "$SRC_TREE/brand/engraving.png" ]]; then
+  mkdir -p "$CLI_STAGE/src/brand"
+  cp "$SRC_TREE/brand/engraving.png" "$CLI_STAGE/src/brand/engraving.png"
+fi
 mkdir -p "$(dirname "$CLI_DIR")"
 rm -rf "$CLI_DIR"
 mv "$CLI_STAGE" "$CLI_DIR"

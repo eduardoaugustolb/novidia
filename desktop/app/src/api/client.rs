@@ -113,13 +113,16 @@ impl Client {
     }
 
     /// Skills habilitadas no harness (`GET /skills`).
-    pub fn skills(&self) -> Result<SkillCatalog, String> {
-        self.get("/skills")
+    pub fn skills(&self, root: Option<&str>) -> Result<SkillCatalog, String> {
+        match root {
+            Some(root) => self.get(&format!("/skills?root={}", encode_query_component(root))),
+            None => self.get("/skills"),
+        }
     }
 
     /// Servidores MCP registrados (`GET /mcp/servers`).
-    pub fn mcp_servers(&self) -> Result<McpServerCatalog, String> {
-        self.get("/mcp/servers")
+    pub fn mcp_servers(&self, root: &str) -> Result<McpServerCatalog, String> {
+        self.get(&format!("/mcp/servers?root={}", encode_query_component(root)))
     }
 
     /// Catálogo de tools do harness (`GET /tools`).
@@ -553,7 +556,7 @@ mod tests {
         );
         let client = Client::with_token(base, Some("segredo".to_string()));
 
-        let catalog = client.skills().expect("catálogo de skills");
+        let catalog = client.skills(None).expect("catálogo de skills");
 
         assert_eq!(catalog.skills.len(), 1);
         assert_eq!(catalog.skills[0].name, "pdf");

@@ -154,6 +154,8 @@ pub enum FinishReason {
     Completed,
     /// The iteration budget was exhausted.
     MaxIterations,
+    /// The model persisted in requesting tools blocked for repetition.
+    ToolLoop,
     /// The run was cancelled through the cancellation token.
     Cancelled,
 }

@@ -20,7 +20,7 @@ use novidia_jobs::JobRegistry;
 use novidia_llm::{AdapterConfig, LlmAdapter, NvidiaPlaygroundAdapter};
 use novidia_ptc::{InterpreterRuntime, PtcRuntime, RuntimeConfig as PtcRuntimeConfig};
 use novidia_session::{Message as StoreMessage, MessageBlock, MessageRole, SessionState, SessionStore};
-use novidia_skill::{SkillCatalog, SkillManager, SkillManagerConfig};
+use novidia_skill::SkillCatalog;
 use novidia_tools::{RtkTracker, ToolContext, ToolRegistry as WorkspaceToolRegistry};
 use novidia_workspace::{
     Attachment, AttachmentBudget, AttachmentOrigin, AttachmentStore, Workspace,
@@ -55,7 +55,7 @@ use crate::toolbridge::{build_session_tools, build_session_tools_with_mode};
 const BLOCKING_TOOLS: &[&str] = &["ask_user"];
 
 /// Modelo usado para gerar títulos curtos de novas sessões.
-pub const TITLE_GENERATION_MODEL: &str = "mistralai/mistral-large-4-1t-a52b";
+pub const TITLE_GENERATION_MODEL: &str = "thinkingmachines/inkling-2-mini";
 const TITLE_GENERATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 const MAX_GENERATED_TITLE_CHARS: usize = 60;
 const ATTACHMENT_QUOTA_BYTES: u64 = 128 * 1024 * 1024;
@@ -412,12 +412,7 @@ impl HarnessBuilder {
         let workspace_tools = Arc::new(workspace_tools);
         let tool_context = ToolContext::new(&self.workspace).await?;
         let agent_tools = ToolRegistry::new();
-        let mut skill_manager = SkillManager::new(SkillManagerConfig::new(
-            Some(self.home.clone()),
-            Some(self.workspace.clone()),
-            Vec::new(),
-        ));
-        let skills: SkillCatalog = skill_manager.refresh().await?;
+        let skills = crate::config_scope::skills(&self.home, &self.workspace).await?;
 
         let mut registry = Registry::new();
         let mut resolver = PluginResolverImpl::new(
@@ -456,12 +451,18 @@ impl HarnessBuilder {
             }
         });
         let planner = Arc::new(PlannerRuntime::load(&self.workspace));
-        let capabilities = host_capabilities(
+        let mut capabilities = host_capabilities(
             Arc::clone(&skills),
             Arc::clone(&workspace_tools),
             Arc::clone(&mcp_snapshot),
             Arc::clone(&planner),
         );
+        capabilities.skills = Arc::new(crate::capabilities::RuntimeSkillProvider::scoped(
+            Arc::clone(&skills), self.home.clone(),
+        ));
+        capabilities.mcp = Arc::new(crate::capabilities::RuntimeMcpProvider::scoped(
+            Arc::clone(&mcp_snapshot), self.home.clone(), self.workspace.clone(),
+        ));
 
         let jobs = Arc::new(JobRegistry::new());
         let ptc = Arc::new(
@@ -473,7 +474,6 @@ impl HarnessBuilder {
         let pending = PendingApprovalRegistry::default();
         let allow_rules = SessionAllowRules::default();
         let diffs = DiffRecorder::default();
-        let hooks = Arc::new(HooksConfig::load(&self.home));
         let spill_dir = self.home.join("spill");
         let settings_state = SettingsStore::new(&self.home).state().await.ok();
         let initial_mode = settings_state
@@ -530,7 +530,7 @@ impl HarnessBuilder {
             .with_approval_mode(Arc::clone(&approval_mode))
             .with_allow_rules(allow_rules)
             .with_diffs(diffs)
-            .with_hooks(hooks)
+            .with_config_home(self.home.clone())
             .with_spill_dir(spill_dir)
             .with_tool_timeout(tool_timeout),
         );
@@ -895,6 +895,7 @@ pub struct RuntimeAgentLauncher {
     allow_rules: SessionAllowRules,
     diffs: DiffRecorder,
     hooks: Arc<HooksConfig>,
+    config_home: Option<PathBuf>,
     spill_dir: PathBuf,
     tool_timeout: std::time::Duration,
 }
@@ -971,6 +972,7 @@ impl RuntimeAgentLauncher {
             allow_rules: SessionAllowRules::default(),
             diffs: DiffRecorder::default(),
             hooks: Arc::new(HooksConfig::default()),
+            config_home: None,
             spill_dir,
             tool_timeout: crate::timeout::DEFAULT_TOOL_TIMEOUT,
         }
@@ -993,6 +995,11 @@ impl RuntimeAgentLauncher {
 
     pub fn with_hooks(mut self, hooks: Arc<HooksConfig>) -> Self {
         self.hooks = hooks;
+        self
+    }
+
+    fn with_config_home(mut self, home: PathBuf) -> Self {
+        self.config_home = Some(home);
         self
     }
 
@@ -1024,8 +1031,15 @@ impl AgentLauncher for RuntimeAgentLauncher {
         let jobs = Arc::clone(&self.jobs);
         let cancellations = self.cancellations.clone();
         let approvals = self.approvals.clone();
-        let skills = Arc::clone(&self.skills);
+        let skills = match &self.config_home {
+            Some(home) => Arc::new(crate::config_scope::skills(home, &workspace_root).await
+                .map_err(|error| HostError::Internal(error.to_string()))?),
+            None => Arc::clone(&self.skills),
+        };
         let mcp = Arc::clone(&self.mcp);
+        let scoped_mcp_home = self.config_home.clone().filter(|_| {
+            workspace_root.canonicalize().ok() != self.workspace_root.canonicalize().ok()
+        });
         let ptc = Arc::clone(&self.ptc);
         let planner = Arc::clone(&self.planner);
         let question_bus = self.question_bus.clone();
@@ -1035,7 +1049,13 @@ impl AgentLauncher for RuntimeAgentLauncher {
         let approval_mode = Arc::clone(&self.approval_mode);
         let allow_rules = self.allow_rules.clone();
         let diffs = self.diffs.clone();
-        let hooks = Arc::clone(&self.hooks);
+        let hooks = match &self.config_home {
+            Some(home) => Arc::new(HooksConfig::load_scoped(home, &workspace_root)),
+            None => Arc::clone(&self.hooks),
+        };
+        let config_roots = self.config_home.as_ref()
+            .map(|home| crate::config_scope::roots(home, &workspace_root))
+            .unwrap_or_default();
         let spill_dir = self.spill_dir.clone();
         let tool_timeout = self.tool_timeout;
         let model = message.model.unwrap_or_else(|| self.model.clone());
@@ -1157,10 +1177,24 @@ impl AgentLauncher for RuntimeAgentLauncher {
             {
                 tracing::warn!(%error, "não foi possível registrar as tools de agendamento");
             }
-            if let Err(error) = crate::session_extras::register_skill_tools(&tools, skills) {
+            if let Err(error) =
+                crate::session_extras::register_skill_tools(&tools, Arc::clone(&skills))
+            {
                 tracing::warn!(%error, "não foi possível registrar a tool de skills");
             }
-            let mcp_tools = crate::session_extras::register_mcp_tools(&tools, &mcp).await;
+            let scoped_mcp = match scoped_mcp_home {
+                Some(home) => match McpRuntime::load(&home, &workspace_root).await {
+                    Ok(runtime) => Some(runtime),
+                    Err(error) => {
+                        tracing::warn!(%error, "não foi possível carregar o MCP do workspace");
+                        Some(McpRuntime::empty())
+                    }
+                },
+                None => None,
+            };
+            let mcp_tools = crate::session_extras::register_mcp_tools(
+                &tools, scoped_mcp.as_ref().unwrap_or(&mcp),
+            ).await;
             if mcp_tools > 0 {
                 tracing::info!(count = mcp_tools, "tools MCP registradas na sessão");
             }
@@ -1233,9 +1267,21 @@ impl AgentLauncher for RuntimeAgentLauncher {
             if let Err(error) = crate::session_extras::install_repeat_reminder(&tools) {
                 tracing::warn!(%error, "não foi possível instalar o lembrete de tool repetida");
             }
+            let mut attachments = message.attachments;
+            for path in crate::config_scope::mentioned_files(&message.text) {
+                if attachments.iter().any(|item| item.path.as_deref() == Some(path)) {
+                    continue;
+                }
+                attachments.push(AttachmentInput {
+                    name: Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path).to_owned(),
+                    content: None,
+                    path: Some(path.to_owned()),
+                    encoding: AttachmentEncoding::Utf8,
+                });
+            }
             if let Some(rendered_attachments) = persist_and_render_attachments(
                 &workspace_root,
-                &message.attachments,
+                &attachments,
                 publisher.as_ref(),
                 &session_id,
             )
@@ -1247,6 +1293,31 @@ impl AgentLauncher for RuntimeAgentLauncher {
                     )))
                     .await;
             }
+            let skill_contents = crate::config_scope::mentioned_skills(&message.text)
+                .into_iter()
+                .filter_map(|name| skills.get(name))
+                .filter(|skill| skill.invocation.user_invocable)
+                .map(novidia_skill::render_skill_content)
+                .collect::<Vec<_>>();
+            if !skill_contents.is_empty()
+                && let Err(error) = store_sink
+                    .append(ChatMessage::user(skill_contents.join("\n\n")))
+                    .await
+            {
+                publisher
+                    .publish(
+                        &session_id,
+                        "agent.error",
+                        serde_json::json!({ "message": error.to_string() }),
+                    )
+                    .await
+                    .ok();
+                store.set_state(&session_id, SessionState::Idle).await.ok();
+                if let Some(mcp) = &scoped_mcp {
+                    mcp.stop_all().await;
+                }
+                return;
+            }
             let compaction_sink = Arc::new(ContextCompactionSink::new(
                 store_sink,
                 default_pruner(),
@@ -1256,7 +1327,7 @@ impl AgentLauncher for RuntimeAgentLauncher {
             let context_sink = Arc::new(crate::context::ContextSessionSink::new(
                 compaction_sink,
                 crate::context::context_runtime(&workspace_root),
-            ));
+            ).with_config_roots(config_roots));
             let loop_instance = AgentLoop::new(
                 context_sink,
                 provider,
@@ -1266,6 +1337,7 @@ impl AgentLauncher for RuntimeAgentLauncher {
             .with_approval_resolver(resolver)
             .with_config(AgentLoopConfig {
                 model: Some(model),
+                plan_mode: message.plan_mode,
                 ..AgentLoopConfig::default()
             });
             let cancellation = loop_instance.cancellation_token();
@@ -1273,6 +1345,9 @@ impl AgentLauncher for RuntimeAgentLauncher {
             let monitor = cancellation.clone();
             let monitored = tokio::spawn(async move { monitor.cancelled().await });
             let result = loop_instance.run().await;
+            if let Some(mcp) = &scoped_mcp {
+                mcp.stop_all().await;
+            }
             cancellation.cancel();
             monitored.abort();
             approvals.clear_session(&session_id);
@@ -1456,6 +1531,7 @@ impl ScheduleDeliveryTarget for RuntimeAgentLauncher {
                 id: message_id,
                 text: text.to_owned(),
                 model: None,
+                plan_mode: false,
                 attachments: Vec::new(),
             },
         )

@@ -43,6 +43,12 @@ Inspirado na arquitetura de eventos em tempo real do OpenCode, o hub (`src/backe
 
 ## Harness Rust compartilhado (`novidia-host` / `novidia-runtime`)
 
+CLI e Desktop são dois frontends do mesmo harness Novidia. A CLI renderiza a TUI, e o Desktop renderiza a interface gpUI. Ambos enviam mensagens e decisões ao mesmo host local, onde o runtime monta o contexto, executa o loop do agente, aplica as aprovações e grava as sessões. A CLI chega ao host pelo hub local. O Desktop pode usar o hub ou acessar diretamente o mesmo host descoberto no arquivo de endpoint.
+
+O Kimi Code é referência para a interface de terminal. Comportamentos de execução que precisem valer nas duas interfaces pertencem ao harness compartilhado.
+
+O loop do agente permite até duas tentativas da mesma chamada de ferramenta por turno. Para shell, `bash` e `run_command` compartilham o limite por comando e diretório. Chamadas bloqueadas recebem um resultado que orienta o modelo a aproveitar a saída anterior ou mudar de abordagem. O turno encerra quando o modelo insiste por duas rodadas em que todas as chamadas são bloqueadas.
+
 O motor de agente, sessões, ferramentas de workspace, aprovações, terminais PTY, MCP, compaction, skills e agendamentos vive no workspace Rust em [`desktop/`](../desktop/README.md) (veja detalhes dos crates em [`desktop/ARCHITECTURE.md`](../desktop/ARCHITECTURE.md)):
 
 - **`novidia-host` (`desktop/crates/host`):** servidor Axum em `127.0.0.1` com credencial aleatória gerada em memória por processo (enviada via `x-novidia-host-token` ou `Authorization: Bearer`).

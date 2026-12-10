@@ -290,6 +290,7 @@ export function createSupervisor(options: SupervisorOptions) {
   let lastCoreState: Record<string, unknown> = {
     accounts: [],
     profiles: [],
+    identities: {},
     usage: [],
     mascots: [],
     queued: 0,

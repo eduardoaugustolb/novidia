@@ -45,6 +45,7 @@ curl http://127.0.0.1:8788/v1/messages \
 | `GET /api/projects` / `POST /api/projects` | Lista e cadastra/atualiza pastas de projetos compartilhadas entre CLI, Web e Desktop |
 | `POST /api/projects/:id/touch` / `DELETE /api/projects/:id` | Atualiza `last_opened_at` ou remove projeto salvo |
 | `/api/backend/*` | Aliases diretos para as rotas `/dashboard/*` (exceto `/api/backend/info`) |
+| `GET /api/health` | Encaminha ao `/health` do host Rust (sondagem de saúde do supervisor desktop) |
 
 ### Rotas do Harness Rust repassadas pelo Hub (`/api/*`)
 
@@ -54,6 +55,12 @@ Quando o `novidia-host` está conectado, o hub encaminha com autenticação loop
 - **Aprovações e Perguntas:** `GET /api/approvals`, `POST /api/approvals/:id` (`approve`, `allow_session`, `deny`), `GET/POST /api/approval-mode` (`normal` | `accept_edits` | `yolo`), `GET /api/questions`, `POST /api/questions/:id/answer`.
 - **Terminais PTY:** `GET/POST /api/terminals`, `GET /api/terminals/:id/output`, `POST /api/terminals/:id/input`, `POST /api/terminals/:id/kill`, `POST /api/terminals/:id/resize`.
 - **Workspace & Harness:** `GET /api/workspace/files`, `GET /api/workspace/file`, `GET /api/workspace/search`, `GET /api/planner/state`, `GET/POST /api/schedules*`, `GET /api/deliverables`, `GET /api/skills`, `GET /api/tools*`, `GET /api/mcp/servers`, `GET/POST /api/rtk/*`, `GET/POST /api/settings`, `GET /api/host/identity`, `POST /api/host/shutdown`.
+
+O catálogo de `GET /api/skills` usa `user_invocable` para indicar se uma skill aceita invocação direta. A CLI envia `/skill:<nome> [argumentos]` como mensagem da sessão. O runtime carrega a skill do catálogo, registra suas instruções no histórico da sessão e as inclui no contexto enviado ao modelo.
+
+`GET /api/skills` e `GET /api/mcp/servers` aceitam `root` para selecionar um workspace conhecido pelo host. Menções `$skill` são resolvidas no catálogo do workspace da sessão. Menções `@arquivo` passam pelo armazenamento local de anexos e pelo orçamento de contexto existente. O conteúdo incluído no contexto é enviado ao provedor com o turno.
+
+`POST /api/sessions/<id>/messages` aceita `planMode: true` para orientar o modelo a investigar e propor um plano durante o turno. O padrão é `false`. O harness inclui a orientação no contexto enviado ao provedor e grava o texto original do usuário no histórico.
 
 ## Endpoints do Dashboard e Telemetria
 
@@ -98,6 +105,8 @@ A aba **Recursos** (`GET /dashboard/resources`) detalha CPU (total e por núcleo
 
 - **`.playground/dashboard.sqlite`:** contagens diárias de uso e tokens por modelo/conta, mascotes, configurações do proxy/orquestrador/visão, nomes e contagens/durações de `tool`/`mcp`/`skill`, métricas agregadas de benchmarks/orquestrador/visão (sem armazenar payloads ou bytes de imagens) e lista de pastas de projetos.
 - **`.playground/storage-state.json` e `.playground/accounts/<nome>/`:** cookies, IndexedDB e estado de sessão do Chromium.
+- **`.playground/accounts/<nome>/login-flow.json`:** ações do login assistido (cliques, campos e valores digitados), regeneradas a cada `login --record` e usadas para reproduzir a renovação sem interação. Pode conter a senha digitada.
+- **`.playground/accounts/<nome>/account.json`:** email e organização derivados do cookie `__ngc_ui`, usados apenas para identificação na aba **Perfis**.
 - **`.playground/keys.env`:** chaves da API NVIDIA configuradas pelo usuário.
 - **`~/.novidia/` (`$NOVIDIA_HOME`):** arquivo de descoberta `backend.json`, `host.json`, `projects.json`, sessões SQLite do harness Rust, spills >16 KB (`spill/<sha256>.txt`), `settings.json` e `hooks.json`.
 - **`/dashboard/logs`:** mantido apenas em memória (até 150 entradas recentes) e **não** registra prompts, respostas nem valores de chaves.

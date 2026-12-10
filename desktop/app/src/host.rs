@@ -554,12 +554,14 @@ impl HostClient {
         session: &str,
         text: &str,
         model: Option<&str>,
+        plan_mode: bool,
     ) -> Result<(), String> {
         let mut body = serde_json::Map::new();
         body.insert(
             "text".to_string(),
             serde_json::Value::String(text.to_string()),
         );
+        body.insert("planMode".to_string(), serde_json::Value::Bool(plan_mode));
         if let Some(model) = model {
             body.insert(
                 "model".to_string(),

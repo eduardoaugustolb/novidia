@@ -6,6 +6,10 @@ O Novidia oferece três interfaces locais conectadas ao mesmo backend em `http:/
 
 Inspirada na experiência de terminal do `MoonshotAI/kimi-code`, a CLI (`cli/src/`) oferece um editor multi-linha, detecção de paste-burst, cards estruturados de tool calls/results, diffs por turno e sincronização em tempo real com o backend. Se instalada via [`install-cli.sh`](../install-cli.sh), use diretamente o comando global `novidia` (ou `novidia-backend` para gerenciar/autenticar o backend compartilhado).
 
+A interface interativa abre em tela cheia, com histórico rolável acima do editor. A CLI e o Desktop são clientes do [harness compartilhado do Novidia](architecture.md#harness-rust-compartilhado-novidia-host--novidia-runtime), que controla as sessões, monta o contexto e executa o loop do agente.
+
+O cabeçalho mostra a gravura oficial do canivete em terminais compatíveis com o protocolo de imagens Kitty. Em outros terminais, mostra o nome do Novidia.
+
 ### Opções de linha de comando
 
 ```sh
@@ -29,11 +33,11 @@ bun run cli --prompt "Explique src/backend-hub.ts" --model orchestrator
 | Tecla | Ação |
 | --- | --- |
 | `Shift+Tab` | Alterna o modo de aprovação (`Normal` → `Accept Edits` → `YOLO`) |
-| `Ctrl+M` | Abre o seletor interativo de modelos |
+| `Alt+M` | Abre o seletor interativo de modelos. `Ctrl+M` também funciona em terminais com suporte a teclas estendidas |
 | `Ctrl+C` | Cancela o turno ativo (pressione novamente ou quando ocioso para sair) |
 | `Ctrl+L` | Redesenha a tela |
 | `Shift+Enter` / `Alt+Enter` / `Ctrl+J` | Insere quebra de linha no prompt |
-| `Tab` | Autocompleta comandos `/slash` |
+| `Tab` | Autocompleta comandos `/slash`, arquivos com `@` e skills com `$` |
 
 ### Comandos `/slash`
 
@@ -42,6 +46,8 @@ bun run cli --prompt "Explique src/backend-hub.ts" --model orchestrator
 | `/new [título]` | — | Cria uma nova sessão no workspace atual |
 | `/sessions [id]` | `/session` | Lista sessões do workspace ou troca para a sessão informada |
 | `/model [id]` | `/m` | Troca o modelo ativo ou abre o seletor |
+| `/skills` | — | Atualiza e lista as skills que aceitam invocação direta |
+| `/skill:<nome> [argumentos]` | — | Envia a invocação à sessão atual com o modelo ativo |
 | `/mode [normal\|accept_edits\|yolo]` | `/approval` | Exibe ou altera o modo de aprovação de ferramentas |
 | `/btw <pergunta>` | — | Faz uma pergunta lateral sem interromper a sessão principal |
 | `/plan [on\|off\|tarefa]` | — | Alterna modo planejamento ou solicita um plano de implementação |
@@ -51,6 +57,12 @@ bun run cli --prompt "Explique src/backend-hub.ts" --model orchestrator
 | `/update [apply]` | — | Verifica ou aplica atualização da CLI/backend via GitHub Releases |
 | `/help` | `/h`, `/?` | Lista comandos `/slash` e atalhos |
 | `/quit` | `/exit`, `/q` | Encerra a CLI |
+
+No seletor de modelos, use ↑ e ↓ para navegar, Enter para confirmar e Esc para voltar ao editor. Digite `/` no editor para ver as sugestões de comandos e skills.
+
+Use `@arquivo` para incluir um arquivo do workspace no contexto e `$skill` para carregar uma skill no mesmo turno. As sugestões aparecem enquanto você digita. Para caminhos com espaços, o autocomplete insere a forma `@"pasta com espaços/arquivo.md"`.
+
+O comando `/plan` da CLI e o botão **Plano** do Desktop enviam a mesma opção de planejamento ao harness. A opção acompanha cada envio. Ela orienta o modelo a investigar e propor um plano com ações de leitura. As permissões das ferramentas seguem o modo de aprovação da sessão.
 
 ## App Desktop Nativo (`desktop/app`, gpUI)
 
@@ -62,6 +74,7 @@ Construído em Rust com **gpUI** (sem Electron, sem navegador embutido) seguindo
 - **Terminal PTY integrado:** instâncias PTY reais (`novidia-terminal`, até 8 por host) com suporte a redimensionamento, entrada contínua e streaming de saída.
 - **Heatmap de atividade estilo GitHub:** grade de `53×7` semanas na aba **Atividade**, com alternância entre **Gerações** e **Tokens**, seleção interativa de dia e escala de intensidade em 5 níveis.
 - **Ferramentas do workspace e contexto:** DockKit com navegador real de arquivos, visão **Trajetória**, medidor de uso da janela (`ContextMeter`), popups instantâneos `/` e `@`, renderizador nativo de Markdown e blocos `<think>` colapsáveis, além das abas de monitoramento do proxy NVIDIA.
+- **Perfis e chaves no boot:** ao subir o backend compartilhado, o app usa `--all-accounts --nvidia-api`, carregando todos os perfis de `.playground/accounts` e as chaves de `.playground/keys.env`. Desative com `NOVIDIA_BACKEND_ALL_ACCOUNTS=0` e/ou `NOVIDIA_BACKEND_NVIDIA_API=0`.
 
 ## Binário `novidia` e Integração IDE (ACP)
 

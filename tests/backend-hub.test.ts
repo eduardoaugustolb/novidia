@@ -224,6 +224,12 @@ test("gerencia projetos em SQLite, escreve/remove backend.json e faz proxy trans
     expect(sseText).toContain("event: assistant.delta");
     expect(sseText).toContain("event: session.idle");
 
+    // `/api/health` deve encaminhar ao `/health` do host: o supervisor do app
+    // nativo sonda esse caminho quando anexado ao backend unificado.
+    const healthRes = await handler(new Request("http://127.0.0.1:8788/api/health"));
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toEqual({ status: "ok", version: "0.1.0" });
+
     // Alias /api/backend/* -> /dashboard/* (sem Origin no loopback permitido para CLI/Desktop)
     const stateAlias = await handler(new Request("http://127.0.0.1:8788/api/backend/state"));
     expect(stateAlias.status).toBe(200);

@@ -311,6 +311,7 @@ input { min-height: 38px; padding: 7px 10px; }
 .profile-meta, .model small { color: var(--muted); font-size: .78rem; }
 .profile-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; }
 .profile-pet { color: var(--muted); font-size: .74rem; padding-left: 2px; }
+.profile-email { display: block; color: var(--muted); font-size: .78rem; margin-top: 3px; overflow-wrap: anywhere; }
 .status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(176, 168, 155, .18); background: rgba(176, 168, 155, .08); color: var(--muted); font-size: .73rem; font-weight: 560; line-height: 1.45; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .status-badge[data-tone="busy"] { color: var(--accent); border-color: rgba(245, 188, 129, .34); background: rgba(245, 188, 129, .14); font-weight: 620; }
 .status-badge[data-tone="ready"] { color: var(--ready); border-color: rgba(172, 212, 182, .28); background: rgba(172, 212, 182, .11); }

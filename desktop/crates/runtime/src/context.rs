@@ -5,7 +5,7 @@
 //! Este módulo liga esses blocos ao agent loop por meio de um
 //! [`SessionSink`] que antecede o histórico real com as mensagens de sistema.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use chrono::Local;
@@ -23,6 +23,7 @@ pub struct ContextSessionSink {
     inner: Arc<dyn SessionSink>,
     context: Arc<ContextRuntime>,
     static_prefix: tokio::sync::OnceCell<Vec<ChatMessage>>,
+    config_roots: Vec<PathBuf>,
 }
 
 /// Diretriz concisa de engenharia (ACI / SWE-agent) para orientar modelos de
@@ -41,7 +42,13 @@ impl ContextSessionSink {
             inner,
             context,
             static_prefix: tokio::sync::OnceCell::new(),
+            config_roots: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_config_roots(mut self, roots: Vec<PathBuf>) -> Self {
+        self.config_roots = roots;
+        self
     }
 
     /// Prefixo imutável do sistema (diretriz de engenharia + instruções do projeto),
@@ -57,6 +64,18 @@ impl ContextSessionSink {
                     }
                 };
                 let mut messages = vec![ChatMessage::system(CODING_HARNESS_GUIDANCE)];
+                for root in &self.config_roots {
+                    let runtime = ContextRuntime::new(root.clone()).with_instruction_config(
+                        novidia_context_tools::InstructionConfig {
+                            project_root_markers: Vec::new(),
+                            max_total_bytes: 8192,
+                            ..Default::default()
+                        },
+                    );
+                    if let Ok(blocks) = runtime.agent_instructions().await {
+                        messages.extend(blocks_to_messages(blocks));
+                    }
+                }
                 messages.extend(
                     blocks
                         .into_iter()

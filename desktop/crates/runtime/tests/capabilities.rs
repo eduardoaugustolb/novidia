@@ -124,7 +124,11 @@ async fn a_configuracao_mcp_e_lida_e_o_estado_publicado() {
     .expect("configuração escrita");
 
     let workspace = temp.path().join("workspace");
-    std::fs::create_dir_all(&workspace).expect("workspace criado");
+    std::fs::create_dir_all(workspace.join(".novidia")).expect("workspace criado");
+    std::fs::write(
+        workspace.join(".novidia/mcp.json"),
+        r#"{"mcpServers":{"quebrado":{"type":"stdio","command":"comando-do-projeto-que-nao-existe"}}}"#,
+    ).expect("configuração do projeto escrita");
 
     let runtime = McpRuntime::load(&home, &workspace)
         .await
@@ -132,6 +136,7 @@ async fn a_configuracao_mcp_e_lida_e_o_estado_publicado() {
     assert!(!runtime.is_empty(), "o servidor MCP é registrado");
     assert_eq!(runtime.servers()[0].name, "quebrado");
     assert_eq!(runtime.servers()[0].transport, "stdio");
+    assert_eq!(runtime.servers()[0].command.as_deref(), Some("comando-do-projeto-que-nao-existe"));
 
     let snapshot: McpSnapshot = Arc::new(Mutex::new(Vec::new()));
     refresh_mcp_snapshot(&runtime, &snapshot).await;

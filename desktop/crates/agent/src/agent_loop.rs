@@ -1,5 +1,6 @@
 //! The agent loop: LLM → tool calls → results → LLM, until a final answer.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,8 +51,6 @@ pub struct RetryConfig {
     pub max_empty_retries: u32,
     /// Maximum recovery attempts when the provider reports context-length overflow.
     pub max_context_overflow_retries: u32,
-    /// Number of consecutive identical failing tool calls before injecting a pivot hint.
-    pub max_consecutive_tool_failures: u32,
 }
 
 impl Default for RetryConfig {
@@ -62,7 +61,6 @@ impl Default for RetryConfig {
             max_backoff: Duration::from_secs(8),
             max_empty_retries: 1,
             max_context_overflow_retries: 2,
-            max_consecutive_tool_failures: 3,
         }
     }
 }
@@ -76,6 +74,8 @@ pub struct AgentLoopConfig {
     pub approval_timeout: Duration,
     /// Model forwarded to the provider.
     pub model: Option<String>,
+    /// Ask the model to investigate and plan for this run.
+    pub plan_mode: bool,
     /// Intelligent retry and recovery policy.
     pub retry: RetryConfig,
 }
@@ -86,6 +86,7 @@ impl Default for AgentLoopConfig {
             max_iterations: 32,
             approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             model: None,
+            plan_mode: false,
             retry: RetryConfig::default(),
         }
     }
@@ -161,8 +162,8 @@ impl AgentLoop {
     /// cancelled.
     pub async fn run(&self) -> Result<RunOutcome, AgentError> {
         let max_iterations = self.config.max_iterations.max(1);
-        let mut last_failure_signature: Option<String> = None;
-        let mut consecutive_failures: u32 = 0;
+        let mut tool_attempts = HashMap::new();
+        let mut blocked_rounds = 0;
 
         for iteration in 1..=max_iterations {
             if self.cancellation.is_cancelled() {
@@ -180,7 +181,12 @@ impl AgentLoop {
                     .await?;
             }
 
-            let history = self.session.history().await?;
+            let mut history = self.session.history().await?;
+            if self.config.plan_mode {
+                history.push(ChatMessage::system(
+                    "Plan mode: investigate with read-only actions and propose a concrete implementation plan. Do not modify files or other state.",
+                ));
+            }
             let mut tools = self.tools.schemas();
             tools.sort_by(|left, right| left.name.cmp(&right.name));
             let request = ChatRequest {
@@ -217,6 +223,7 @@ impl AgentLoop {
                 });
             }
 
+            let mut all_blocked = true;
             for call in tool_calls {
                 if self.cancellation.is_cancelled() {
                     self.emit_finished(FinishReason::Cancelled).await?;
@@ -226,31 +233,44 @@ impl AgentLoop {
                         final_message: None,
                     });
                 }
-                let result = self.execute_tool_call(&call).await?;
-                if result.is_error {
-                    let sig = format!("{}:{}", call.name, call.arguments);
-                    if last_failure_signature.as_deref() == Some(sig.as_str()) {
-                        consecutive_failures += 1;
-                    } else {
-                        last_failure_signature = Some(sig);
-                        consecutive_failures = 1;
-                    }
-                    let threshold = self.config.retry.max_consecutive_tool_failures;
-                    if threshold > 0 && consecutive_failures >= threshold {
-                        self.session
-                            .append(ChatMessage::system(format!(
-                                "Aviso do harness: a chamada \"{}\" falhou {} vezes seguidas com os mesmos argumentos. \
-                                 Pare de repetir esta chamada; releia o arquivo/erro ou tente uma abordagem diferente.",
-                                call.name, consecutive_failures
-                            )))
-                            .await?;
-                        consecutive_failures = 0;
-                        last_failure_signature = None;
-                    }
-                } else {
-                    consecutive_failures = 0;
-                    last_failure_signature = None;
+                let mut arguments = self
+                    .tools
+                    .get(&call.name)
+                    .and_then(|tool| self.parse_arguments(&call, &tool.parameters_schema()).ok())
+                    .unwrap_or_else(|| call.arguments.clone());
+                arguments.sort_all_objects();
+                let key = match (call.name.as_str(), arguments.get("command").and_then(Value::as_str)) {
+                    ("bash" | "run_command", Some(command)) => (
+                        "run_command",
+                        serde_json::json!([
+                            command.trim(),
+                            arguments.get("workdir").and_then(Value::as_str).unwrap_or(".")
+                        ]).to_string(),
+                    ),
+                    _ => (call.name.as_str(), arguments.to_string()),
+                };
+                let attempts = tool_attempts.entry((key.0.to_owned(), key.1)).or_insert(0);
+                let blocked = *attempts >= 2;
+                if !blocked {
+                    *attempts += 1;
+                    all_blocked = false;
                 }
+                self.execute_tool_call(&call, blocked).await?;
+            }
+            blocked_rounds = if all_blocked { blocked_rounds + 1 } else { 0 };
+            if blocked_rounds >= 2 {
+                let text = "Turno encerrado pelo harness porque o modelo continuou repetindo chamadas de ferramenta já executadas.";
+                let message = ChatMessage::assistant(text);
+                self.session.append(message.clone()).await?;
+                self.session
+                    .emit(SessionEvent::TextDelta { text: text.to_owned() })
+                    .await?;
+                self.emit_finished(FinishReason::ToolLoop).await?;
+                return Ok(RunOutcome {
+                    reason: FinishReason::ToolLoop,
+                    iterations: iteration,
+                    final_message: Some(message),
+                });
             }
         }
 
@@ -407,12 +427,22 @@ impl AgentLoop {
         Ok(Some((text, tool_calls)))
     }
 
-    async fn execute_tool_call(&self, call: &ToolCall) -> Result<ToolCallResult, AgentError> {
+    async fn execute_tool_call(&self, call: &ToolCall, blocked: bool) -> Result<(), AgentError> {
         self.session
             .emit(SessionEvent::ToolCall { call: call.clone() })
             .await?;
 
-        let result = match self.resolve_tool(call).await {
+        let execution = if blocked {
+            Ok(ToolCallResult::failure(
+                call.id.clone(),
+                vec![ContentBlock::text(
+                    "Chamada repetida bloqueada pelo harness. Use os resultados anteriores ou tente outra abordagem.",
+                )],
+            ))
+        } else {
+            self.resolve_tool(call).await
+        };
+        let result = match execution {
             Ok(result) => result,
             Err(error) => ToolCallResult::failure(
                 call.id.clone(),
@@ -426,9 +456,9 @@ impl AgentLoop {
             })
             .await?;
         self.session
-            .append(ChatMessage::tool_result(result.clone()))
+            .append(ChatMessage::tool_result(result))
             .await?;
-        Ok(result)
+        Ok(())
     }
 
     /// Resolves and executes one tool call, returning its structured result.

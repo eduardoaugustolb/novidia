@@ -4,6 +4,7 @@ import type { BrowserContext, Page } from "playwright";
 import { adapters, defaultModel, selectModel, type Model } from "./models";
 import { hasConfiguredProxy, maskEnabled } from "./identity";
 import { ask, playgroundSignedIn } from "./playground/page";
+import { accountIdentityPath, accountLoginFlowPath, captureAccountIdentity, readAccountIdentity } from "./playground/account";
 import { playgroundStateDir, printConfiguration, type Configuration } from "./proxy/config";
 import {
   createSharedBrowser, existsDir, existsFile, profileOwner, runLogin, runWorker, runningWorkerPid,
@@ -18,7 +19,7 @@ const repoRoot = resolve(import.meta.dir, "..");
 import { applyBackendUpdate, checkForUpdate } from "./updater";
 
 const commandHelp = {
-  login: "login [--account NOME] [--model ID]\n  Abre o Chromium para autenticar ou renovar uma conta. Sem --account, usa default.",
+  login: "login [--account NOME] [--model ID] [--record]\n  Abre o Chromium para autenticar ou renovar uma conta. Sem --account, usa default.\n  O primeiro login é assistido e gravado; os próximos são reproduzidos sozinhos.\n  --record ignora o fluxo gravado e grava um novo.",
   logout: "logout --account NOME\n  Apaga o perfil local do Chromium, incluindo cookies e dados de login. Use --account default para sair da conta principal.",
   rename: "rename NOME_ATUAL NOVO_NOME\n  Renomeia um perfil local. Pare o proxy antes de usar este comando.",
   serve: "serve [--all-accounts | --account NOME ...] [--nvidia-api] [--glm-min-output-tokens N]\n  Inicia o proxy em http://127.0.0.1:8788.\n  --all-accounts carrega todos os perfis locais. Repita --account para selecionar perfis.\n  --nvidia-api adiciona as chaves exportadas como NVIDIA_API_KEY, NVIDIA_API_KEY_2 e seguintes.\n  PLAYGROUND_KEYS_FILE aponta um arquivo NOME=valor, lido no boot e pelo botão Sincronizar do painel.\n  --glm-min-output-tokens altera o mínimo de saída do GLM-5.3-Flash (padrão: 16384).\n  Sem seleção de contas, usa PLAYGROUND_ACCOUNTS ou o perfil default.",
@@ -138,6 +139,7 @@ async function main() {
   }
   let headed = command === "login";
   let tools = false;
+  let recordLogin = false;
   let model = defaultModel;
   let account = "default";
   let allAccounts = false;
@@ -176,6 +178,7 @@ async function main() {
       }
     }
     else if (flag === "--headed" && (command === "ask" || command === "worker")) headed = true;
+    else if (flag === "--record" && command === "login") recordLogin = true;
     else if (flag === "--tools" && command === "ask") tools = true;
     else throw new Error("Opção inválida para " + command + ": " + flag + "\n" + helpHint);
   }
@@ -245,6 +248,11 @@ async function main() {
         throw error;
       }
     }
+    for (const file of [accountIdentityPath(stateFor(from)), accountLoginFlowPath(stateFor(from))]) {
+      if (!await existsFile(file)) continue;
+      const destination = join(stateFor(to), file.slice(stateFor(from).length + 1));
+      await rename(file, destination).catch(() => {});
+    }
   };
   if (command === "rename") {
     const [from, to] = args;
@@ -272,6 +280,8 @@ async function main() {
     }
     await rm(paths.storageState, { force: true });
     await rm(paths.profile, { recursive: true, force: true });
+    await rm(accountIdentityPath(stateFor(name)), { force: true }).catch(() => {});
+    await rm(accountLoginFlowPath(stateFor(name)), { force: true }).catch(() => {});
     const database = join(root, "dashboard.sqlite");
     if (await existsFile(database)) {
       const { openDashboardState } = await import("./dashboard-state");
@@ -459,6 +469,7 @@ async function main() {
     await serveProxy([...found.map(({ account }) => source(account)), ...apiSources], {
       directory: join(repoRoot, "dashboard", "dist"),
       state: dashboardState, list: localAccounts, source,
+      identity: id => readAccountIdentity(stateFor(id)),
       configuration: browserConfiguration(),
       browserSettings: { deviceMask },
       async perform(action, id, name, signal, context) {
@@ -539,7 +550,8 @@ async function main() {
     return;
   }
   if (command === "login") {
-    await runLogin(paths, options, model, undefined, account, deviceMask);
+    await runLogin(paths, options, model, undefined, account, deviceMask,
+      recordLogin ? { auto: false, fresh: true } : { auto: true });
     return;
   }
 
@@ -571,6 +583,7 @@ async function main() {
       return answer;
     } finally {
       if (context && persistSession) await saveStorageState(context, paths.storageState).catch(() => {});
+      if (persistSession) await captureAccountIdentity(stateFor(account)).catch(() => {});
       await context?.close().catch(() => {});
       await shared.close();
     }

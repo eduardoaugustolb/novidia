@@ -5,6 +5,7 @@
 //! traits do host com os dados reais do runtime.
 
 use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
 
 use novidia_host::{
     HostCapabilities, McpProvider, McpServerInfo, McpStatus, McpTransport, PlannerGoal,
@@ -22,17 +23,20 @@ use crate::planner::PlannerRuntime;
 /// Provider das skills descobertas na home e no workspace.
 pub struct RuntimeSkillProvider {
     catalog: Arc<SkillCatalog>,
+    home: Option<PathBuf>,
 }
 
 impl RuntimeSkillProvider {
     pub fn new(catalog: Arc<SkillCatalog>) -> Self {
-        Self { catalog }
+        Self { catalog, home: None }
     }
-}
 
-impl SkillProvider for RuntimeSkillProvider {
-    fn skills(&self) -> Vec<SkillInfo> {
-        self.catalog
+    pub(crate) fn scoped(catalog: Arc<SkillCatalog>, home: PathBuf) -> Self {
+        Self { catalog, home: Some(home) }
+    }
+
+    fn summaries(catalog: &SkillCatalog) -> Vec<SkillInfo> {
+        catalog
             .list()
             .into_iter()
             .map(|skill| SkillInfo {
@@ -40,9 +44,28 @@ impl SkillProvider for RuntimeSkillProvider {
                 description: skill.description.clone(),
                 source: skill.scope.as_str().to_owned(),
                 enabled: skill.invocation.model_invocable,
+                user_invocable: skill.invocation.user_invocable,
                 path: skill.path.to_string_lossy().into_owned(),
             })
             .collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl SkillProvider for RuntimeSkillProvider {
+    fn skills(&self) -> Vec<SkillInfo> {
+        Self::summaries(&self.catalog)
+    }
+
+    async fn skills_for(&self, workspace: &Path) -> Vec<SkillInfo> {
+        let Some(home) = &self.home else { return self.skills() };
+        match crate::config_scope::skills(home, workspace).await {
+            Ok(catalog) => Self::summaries(&catalog),
+            Err(error) => {
+                tracing::warn!(%error, "não foi possível carregar as skills do workspace");
+                Vec::new()
+            }
+        }
     }
 }
 
@@ -148,11 +171,16 @@ fn planner_tools(planner: &PlannerRuntime) -> Vec<ToolInfo> {
 /// Provider dos servidores MCP, servido a partir do último retrato known.
 pub struct RuntimeMcpProvider {
     snapshot: Arc<Mutex<Vec<McpServerInfo>>>,
+    scope: Option<(PathBuf, PathBuf)>,
 }
 
 impl RuntimeMcpProvider {
     pub fn new(snapshot: Arc<Mutex<Vec<McpServerInfo>>>) -> Self {
-        Self { snapshot }
+        Self { snapshot, scope: None }
+    }
+
+    pub(crate) fn scoped(snapshot: McpSnapshot, home: PathBuf, workspace: PathBuf) -> Self {
+        Self { snapshot, scope: Some((home, workspace)) }
     }
 }
 
@@ -162,6 +190,21 @@ impl McpProvider for RuntimeMcpProvider {
             .lock()
             .map(|servers| servers.clone())
             .unwrap_or_default()
+    }
+
+    fn mcp_servers_for(&self, workspace: &Path) -> Vec<McpServerInfo> {
+        let Some((home, primary)) = &self.scope else { return self.mcp_servers() };
+        if primary.canonicalize().ok().as_deref() == Some(workspace) {
+            return self.mcp_servers();
+        }
+        crate::mcp::configured_servers(home, workspace).into_iter().map(|server| McpServerInfo {
+            name: server.name,
+            transport: transport_of(&server.transport),
+            command: server.command.unwrap_or_default(),
+            url: server.url.unwrap_or_default(),
+            status: McpStatus::Unknown,
+            tools: Vec::new(),
+        }).collect()
     }
 }
 

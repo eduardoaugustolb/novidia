@@ -717,6 +717,9 @@ impl Playground {
 
                 match result {
                     Ok((endpoint, ownership, identity)) => {
+                        // Evita um laço quente quando a sondagem de saúde logo após
+                        // reconectar ainda falha (ex.: host antigo sem `/api/health`).
+                        let recovered = attempt > 0;
                         attempt = 0;
                         let unified = backend.unified_origin();
                         host_client.update_endpoint(endpoint.clone());
@@ -742,6 +745,9 @@ impl Playground {
                             app.fetch_initial_snapshots(cx);
                             cx.notify();
                         });
+                        if recovered {
+                            Timer::after(Duration::from_millis(750)).await;
+                        }
                     }
                     Err(error) => {
                         attempt = attempt.saturating_add(1);
@@ -1431,6 +1437,7 @@ impl Playground {
         let harness_api = self.harness_api.clone();
         let host_ready = self.backend_state.is_connected();
         let active_session = self.active_session.clone();
+        let catalog_root = self.projects.active_workspace().to_string_lossy().into_owned();
 
         cx.spawn(async move |this, cx| {
             let state_task = {
@@ -1482,8 +1489,8 @@ impl Playground {
                     let schedules = ha.schedules();
                     let deliverables = ha.deliverables();
                     let planner = ha.planner_state();
-                    let skills = ha.skills();
-                    let servers = ha.mcp_servers();
+                    let skills = ha.skills(Some(&catalog_root));
+                    let servers = ha.mcp_servers(&catalog_root);
                     let tools = ha.tools();
                     (
                         sessions,
@@ -2547,14 +2554,14 @@ impl Playground {
         .detach();
     }
 
-    /// Diretório alvo para instalação de skills (`.dsh/skills` do projeto ou `~/.dsh/skills`).
+    /// Diretório alvo para instalação de skills do Novidia.
     pub fn skill_install_root(&self) -> std::path::PathBuf {
         if self.skill_scope_project {
-            self.projects.active_workspace().join(".dsh").join("skills")
+            self.projects.active_workspace().join(".novidia").join("skills")
         } else if let Some(home) = std::env::var_os("HOME") {
-            std::path::PathBuf::from(home).join(".dsh").join("skills")
+            std::path::PathBuf::from(home).join(".novidia").join("skills")
         } else {
-            self.projects.active_workspace().join(".dsh").join("skills")
+            self.projects.active_workspace().join(".novidia").join("skills")
         }
     }
 
@@ -2666,10 +2673,11 @@ impl Playground {
     /// Recarrega o catálogo de skills/MCP/tools do host.
     pub fn reload_skills_catalog(&mut self, cx: &mut Context<Self>) {
         let client = self.harness_api.clone();
+        let root = self.projects.active_workspace().to_string_lossy().into_owned();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { client.skills() })
+                .spawn(async move { client.skills(Some(&root)) })
                 .await;
             let _ = this.update(cx, |app, cx| match result {
                 Ok(skills) => {
@@ -3323,6 +3331,7 @@ impl Playground {
         let client = self.host.clone();
         let model = self.selected_model.clone();
         let workspace = self.backend.workspace().to_string_lossy().to_string();
+        let plan_mode = self.layout.plan_mode;
         cx.spawn(async move |this, cx| {
             let create_client = client.clone();
             let create_model = model.clone();
@@ -3372,7 +3381,7 @@ impl Playground {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    send_client.send_message(&send_id, &send_text, send_model.as_deref())
+                    send_client.send_message(&send_id, &send_text, send_model.as_deref(), plan_mode)
                 })
                 .await;
 
@@ -4121,6 +4130,7 @@ impl Playground {
 
         let client = self.host.clone();
         let send_model = self.selected_model.clone();
+        let plan_mode = self.layout.plan_mode;
         cx.spawn(async move |this, cx| {
             let send_client = client.clone();
             let send_session = session.clone();
@@ -4128,7 +4138,7 @@ impl Playground {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    send_client.send_message(&send_session, &send_text, send_model.as_deref())
+                    send_client.send_message(&send_session, &send_text, send_model.as_deref(), plan_mode)
                 })
                 .await;
             if let Err(error) = result {

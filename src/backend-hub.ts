@@ -23,6 +23,7 @@ const HOST_PROXY_EXACT_PATHS = new Set([
   "/api/skills",
   "/api/tools",
   "/api/settings",
+  "/api/health",
 ]);
 
 const HOST_PROXY_PREFIXES = [

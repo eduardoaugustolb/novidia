@@ -11,8 +11,10 @@ import {
   sharedBrowserLaunchOptions,
 } from "../identity";
 import { adapters, defaultModel, selectModel, type Model } from "../models";
+import { captureAccountIdentity, parentAccountDir } from "./account";
 import { installNoiseBlocker } from "./network";
 import { ask, playgroundSignedIn } from "./page";
+import { attachLoginRecorder, readLoginFlow, replayLogin } from "./login-flow";
 
 export type LaunchOptions = Parameters<typeof chromium.launchPersistentContext>[1];
 
@@ -313,7 +315,48 @@ async function diagnose(page: Page, id: string, paths: Paths) {
   console.error(`Playground ${id}: diagnóstico salvo em ${base}.png (${url})`);
 }
 
-export async function runLogin(paths: Paths, options: LaunchOptions, model: Model, signal?: AbortSignal, account = "default", deviceMask = maskEnabled()) {
+export type LoginStrategy = {
+  /** Tenta reproduzir o fluxo gravado antes de pedir interação. Padrão: sim. */
+  auto?: boolean;
+  /** Grava as ações do login assistido para a próxima reprodução. Padrão: sim. */
+  record?: boolean;
+  /** Abre sem o `storage-state.json` para gravar um login partindo da tela deslogada. */
+  fresh?: boolean;
+};
+
+/**
+ * Confirma a sessão com duas leituras consecutivas para não confundir um
+ * estado transitório do React com login concluído.
+ */
+async function confirmSession(context: BrowserContext, timeoutMs: number, signal?: AbortSignal) {
+  const deadline = Date.now() + timeoutMs;
+  let confirmed: Page | undefined;
+  while (Date.now() < deadline) {
+    signal?.throwIfAborted();
+    let signedIn: Page | undefined;
+    for (const candidate of context.pages()) {
+      if (candidate.isClosed()) continue;
+      if (await playgroundSignedIn(candidate)) {
+        signedIn = candidate;
+        break;
+      }
+    }
+    if (signedIn && signedIn === confirmed) return true;
+    confirmed = signedIn;
+    await sleep(750);
+  }
+  return false;
+}
+
+export async function runLogin(
+  paths: Paths,
+  options: LaunchOptions,
+  model: Model,
+  signal?: AbortSignal,
+  account = "default",
+  deviceMask = maskEnabled(),
+  strategy: LoginStrategy = {},
+) {
   const workerPid = await runningWorkerPid(paths.worker);
   if (workerPid !== null) {
     await rm(paths.ready, { force: true });
@@ -344,57 +387,109 @@ export async function runLogin(paths: Paths, options: LaunchOptions, model: Mode
   const storageState = await ensureStorageState(account, paths, options, signal, deviceMask);
   const perContextProxy = hasConfiguredProxy();
   const browser = await chromium.launch(sharedBrowserLaunchOptions({ ...options, headless: false }, { perContextProxy }));
-  const context = await browser.newContext({
-    ...deviceContextOptions(account, {}, { sharedProxyPlaceholder: perContextProxy, nativeViewport: true, deviceMask }),
-    ...(storageState ? { storageState } : {}),
-  });
-  try {
-    if (deviceMask) await context.addInitScript({ content: deviceScript(account, true) });
-  } catch (error) {
-    await context.close().catch(() => {});
-    await browser.close().catch(() => {});
-    throw error;
-  }
+  const stateDir = parentAccountDir(paths.storageState);
+  const flowPath = join(stateDir, "login-flow.json");
+  const startUrl = adapters[model].page;
   const cancel = () => {
-    void context.close().catch(() => {});
     void browser.close().catch(() => {});
   };
   signal?.addEventListener("abort", cancel, { once: true });
   let completed = false;
   try {
-    signal?.throwIfAborted();
-    const page = context.pages()[0] ?? await context.newPage();
-    await page.goto(adapters[model].page, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    console.error("No Chromium, clique em Login e volte ao Playground. A janela fecha quando a sessão for reconhecida.");
-    const stop = new AbortController();
-    const closed = context.waitForEvent("close", { timeout: 0 }).then(() => false);
-    const checkSession = async () => {
-      let confirmed: Page | undefined;
-      while (!stop.signal.aborted) {
-        let signedIn: Page | undefined;
-        for (const candidate of context.pages()) {
-          if (await playgroundSignedIn(candidate)) {
-            signedIn = candidate;
-            break;
-          }
-        }
-        if (signedIn && signedIn === confirmed) return true;
-        confirmed = signedIn;
-        await sleep(750);
-      }
-      return false;
+    const openContext = async () => {
+      const context = await browser.newContext({
+        ...deviceContextOptions(account, {}, { sharedProxyPlaceholder: perContextProxy, nativeViewport: true, deviceMask }),
+        ...(storageState && !strategy.fresh ? { storageState } : {}),
+      });
+      if (deviceMask) await context.addInitScript({ content: deviceScript(account, true) });
+      return context;
     };
-    try {
-      completed = await Promise.race([checkSession(), closed]);
-    } finally {
-      stop.abort();
+
+    // 1. Reprodução automática: o usuário não participa enquanto o fluxo
+    //    gravado continuar válido. Qualquer falha cai no login assistido.
+    if (strategy.auto !== false && !strategy.fresh) {
+      const flow = await readLoginFlow(flowPath).catch(() => null);
+      if (flow) {
+        const context = await openContext();
+        try {
+          signal?.throwIfAborted();
+          const page = context.pages()[0] ?? await context.newPage();
+          await page.goto(flow.startUrl || startUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+          if (!await confirmSession(context, 3_000, signal)) {
+            console.error(`Playground: reproduzindo o login gravado de ${account} (${flow.steps.length} ações)...`);
+            await replayLogin(page, flow);
+          }
+          if (await confirmSession(context, 90_000, signal)) {
+            completed = true;
+            await saveStorageState(context, paths.storageState);
+            const identity = await captureAccountIdentity(stateDir).catch(() => null);
+            console.error(identity?.email
+              ? `Playground: sessão de ${account} renovada automaticamente (${identity.email}).`
+              : `Playground: sessão de ${account} renovada automaticamente.`);
+          } else {
+            console.error("Playground: a reprodução automática não confirmou a sessão; abrindo o login assistido.");
+          }
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          console.error(`Playground: reprodução automática falhou (${message(error)}); abrindo o login assistido.`);
+        } finally {
+          await context.close().catch(() => {});
+        }
+      }
     }
-    if (!completed) throw new Error("O Chromium foi fechado antes de o Playground confirmar o login.");
-    await saveStorageState(context, paths.storageState);
-    console.error("Sessão reconhecida. Fechando o Chromium.");
+
+    // 2. Login assistido: grava as ações para as próximas renovações.
+    if (!completed) {
+      const context = await openContext();
+      try {
+        signal?.throwIfAborted();
+        const recorder = strategy.record === false
+          ? undefined
+          : await attachLoginRecorder(context, flowPath).catch(error => {
+            console.error(`Playground: não foi possível gravar o login (${message(error)}).`);
+            return undefined;
+          });
+        const page = context.pages()[0] ?? await context.newPage();
+        await page.goto(startUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+        console.error("No Chromium, clique em Login e volte ao Playground. A janela fecha quando a sessão for reconhecida.");
+        const stop = new AbortController();
+        const closed = context.waitForEvent("close", { timeout: 0 }).then(() => false);
+        const checkSession = async () => {
+          let confirmed: Page | undefined;
+          while (!stop.signal.aborted) {
+            let signedIn: Page | undefined;
+            for (const candidate of context.pages()) {
+              if (await playgroundSignedIn(candidate)) {
+                signedIn = candidate;
+                break;
+              }
+            }
+            if (signedIn && signedIn === confirmed) return true;
+            confirmed = signedIn;
+            await sleep(750);
+          }
+          return false;
+        };
+        try {
+          completed = await Promise.race([checkSession(), closed]);
+        } finally {
+          stop.abort();
+        }
+        if (!completed) throw new Error("O Chromium foi fechado antes de o Playground confirmar o login.");
+        await saveStorageState(context, paths.storageState);
+        const identity = await captureAccountIdentity(stateDir).catch(() => null);
+        if (identity?.email) console.error(`Playground: conta identificada como ${identity.email}.`);
+        if (recorder) {
+          const flow = await recorder.save(account, startUrl).catch(() => undefined);
+          if (flow) console.error(`Playground: fluxo de login gravado (${flow.steps.length} ações) para ${account}.`);
+        }
+        console.error("Sessão reconhecida. Fechando o Chromium.");
+      } finally {
+        await context.close().catch(() => {});
+      }
+    }
   } finally {
     signal?.removeEventListener("abort", cancel);
-    await context.close().catch(() => {});
     await browser.close().catch(() => {});
     if (workerPid !== null) {
       await rm(paths.ready, { force: true }).catch(() => {});

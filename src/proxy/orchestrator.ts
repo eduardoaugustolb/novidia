@@ -171,9 +171,11 @@ const CODING_KEYWORD_PATTERN = /\b(implement|implementar|fix|corrigir|consertar|
 const PLANNING_INTENT_PATTERN = /\b(plan|planej\w*|architecture|arquitetura|brainstorm\w*|design|explain|explicar|explique|summarize|resumir|review|revisar|docs|documenta[çc][ãa]o|compare|comparar|what is|o que [ée]|how does|como funciona)\b/i;
 
 export const defaultWaiterRouting = (): WaiterRouting => ({
-  planning: ["z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"],
-  coding: ["thinkingmachines/inkling-2-small"],
-  extreme: ["moonshotai/kimi-k3.1-pro"],
+  // Planejamento e tarefas complexas: kimi; implementações rápidas: inkling.
+  // glm é o fallback geral e minimax cobre quando o glm estiver instável.
+  planning: ["moonshotai/kimi-k3.1-pro", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"],
+  coding: ["thinkingmachines/inkling-2-mini", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"],
+  extreme: ["moonshotai/kimi-k3.1-pro", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"],
 });
 
 function cloneWaiterRouting(routing: WaiterRouting): WaiterRouting {

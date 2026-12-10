@@ -8,6 +8,7 @@ pub mod approvals;
 pub mod capabilities;
 pub mod compaction;
 pub mod context;
+mod config_scope;
 pub mod deliverables;
 pub mod harness;
 pub mod harness_features;

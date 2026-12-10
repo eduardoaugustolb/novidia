@@ -10,7 +10,7 @@ const months = new Intl.DateTimeFormat("pt-BR", { month: "short", timeZone: "UTC
 const session = new Map();
 const shapes = ["orb", "cat", "robot"];
 const colors = ["mint", "blue", "peach", "lilac"];
-let current = { usage: [], profiles: [], accounts: [], mascots: [], telemetry: null };
+let current = { usage: [], profiles: [], accounts: [], identities: {}, mascots: [], telemetry: null };
 let last = "";
 let catalog = [];
 let action;
@@ -251,6 +251,12 @@ function renderProfiles() {
     if (pet?.name) badges.append(node("span", "· " + pet.name, "profile-pet"));
 
     details.append(node("strong", id, "profile-name"), badges);
+    const accountIdentity = current.identities?.[id];
+    if (accountIdentity?.email) {
+      const email = node("span", accountIdentity.email, "profile-email");
+      if (accountIdentity.org) email.title = "Organização " + accountIdentity.org;
+      details.append(email);
+    }
     identity.append(mascot(pet), details);
     const controls = node("div", undefined, "controls");
     if (account?.active_chat_id) {

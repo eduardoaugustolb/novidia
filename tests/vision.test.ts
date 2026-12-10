@@ -743,7 +743,7 @@ test("devolve o erro de limite de imagens de um modelo com visão nativa", async
   }
 });
 
-test("minimaxai/minimax-m3.1-flash e mistralai/mistral-large-4-1t-a52b mantêm imagens nativas mesmo sem inputModalities Image no HTML", async () => {
+test("minimaxai/minimax-m3.1-flash mantém imagens nativas mesmo sem inputModalities Image no HTML", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async () => new Response(
     '<script>self.__next_f.push('
@@ -777,7 +777,7 @@ test("minimaxai/minimax-m3.1-flash e mistralai/mistral-large-4-1t-a52b mantêm i
       dashboard,
     );
 
-    for (const targetModel of ["minimaxai/minimax-m3.1-flash", "mistralai/mistral-large-4-1t-a52b"] as const) {
+    for (const targetModel of ["minimaxai/minimax-m3.1-flash"] as const) {
       const res = await handler(new Request(origin + "/v1/chat/completions", {
         method: "POST",
         body: JSON.stringify({
@@ -795,7 +795,7 @@ test("minimaxai/minimax-m3.1-flash e mistralai/mistral-large-4-1t-a52b mantêm i
     }
 
     expect(visionCalls).toBe(0);
-    expect(chatCalls).toHaveLength(2);
+    expect(chatCalls).toHaveLength(1);
     for (const call of chatCalls) {
       expect(call.messages[0].content.some((part: any) => part.type === "image_url")).toBe(true);
     }

@@ -493,7 +493,7 @@ test("Garçom Inteligente roteia por tier, prefere MiniMax com imagem e faz fall
     body: { messages: [{ role: "user", content: "Planeje a próxima sprint" }] },
   });
   expect(planPlanning.task).toBe("planning");
-  expect(planPlanning.primary).toBe("z-ai/glm-5.3-flash");
+  expect(planPlanning.primary).toBe("moonshotai/kimi-k3.1-pro");
 
   const planVision = orch.plan(allModels, () => true, now, {
     body: {
@@ -514,7 +514,7 @@ test("Garçom Inteligente roteia por tier, prefere MiniMax com imagem e faz fall
     body: { messages: [{ role: "user", content: "Corrigir bug em src/http.ts" }] },
   });
   expect(planCoding.task).toBe("coding");
-  expect(planCoding.primary).toBe("thinkingmachines/inkling-2-small");
+  expect(planCoding.primary).toBe("thinkingmachines/inkling-2-mini");
   expect(planCoding.candidates.slice(1, 4).map(c => c.model)).toEqual([
     "z-ai/glm-5.3-flash",
     "minimaxai/minimax-m3.1-flash",
@@ -528,8 +528,8 @@ test("Garçom Inteligente roteia por tier, prefere MiniMax com imagem e faz fall
   expect(planExtreme.primary).toBe("moonshotai/kimi-k3.1-pro");
 
   // Abre circuito do inkling -> coding cai graciosamente para glm -> minimax -> kimi.
-  orch.recordOutcome({ model: "thinkingmachines/inkling-2-small", source: "orchestrator", ok: false, duration_ms: 400 }, now);
-  orch.recordOutcome({ model: "thinkingmachines/inkling-2-small", source: "orchestrator", ok: false, duration_ms: 400 }, now);
+  orch.recordOutcome({ model: "thinkingmachines/inkling-2-mini", source: "orchestrator", ok: false, duration_ms: 400 }, now);
+  orch.recordOutcome({ model: "thinkingmachines/inkling-2-mini", source: "orchestrator", ok: false, duration_ms: 400 }, now);
   const planCodingFallback = orch.plan(allModels, () => true, now, {
     body: { messages: [{ role: "user", content: "Implementar função foo()" }] },
   });
@@ -559,7 +559,7 @@ test("Garçom Inteligente roteia por tier, prefere MiniMax com imagem e faz fall
 test("HTTP emite x-orchestrator-task, comentário SSE, persiste task_kind e valida configuração do Garçom", async () => {
   const { dashboard, state } = makeDashboard();
   const handler = createHandler({} as BrowserContext, async function* (_ctx, model) {
-    if (model === "thinkingmachines/inkling-2-small") {
+    if (model === "thinkingmachines/inkling-2-mini") {
       yield { kind: "meta", status: 503, headers: {} };
       yield { kind: "event", event: { detail: "Indisponível" } };
       return;
@@ -568,13 +568,13 @@ test("HTTP emite x-orchestrator-task, comentário SSE, persiste task_kind e vali
   }, undefined, dashboard);
 
   try {
-    // Planning JSON -> glm
+    // Planning JSON -> kimi
     const planRes = await handler(chatReq({
       messages: [{ role: "user", content: "/plan organizar módulos" }],
     }));
     expect(planRes.status).toBe(200);
     expect(planRes.headers.get("x-orchestrator-task")).toBe("planning");
-    expect(planRes.headers.get("x-orchestrator-model")).toBe("z-ai/glm-5.3-flash");
+    expect(planRes.headers.get("x-orchestrator-model")).toBe("moonshotai/kimi-k3.1-pro");
 
     // Coding SSE -> inkling falha pré-commit e faz failover transparente para glm com task=coding no comentário SSE
     const codingSse = await handler(chatReq({
@@ -584,7 +584,7 @@ test("HTTP emite x-orchestrator-task, comentário SSE, persiste task_kind e vali
     expect(codingSse.status).toBe(200);
     expect(codingSse.headers.get("x-orchestrator-task")).toBe("coding");
     const wire = await codingSse.text();
-    expect(wire).toContain(": orchestrator model=thinkingmachines/inkling-2-small task=coding reason=waiter");
+    expect(wire).toContain(": orchestrator model=thinkingmachines/inkling-2-mini task=coding reason=waiter");
     expect(wire).toContain(": orchestrator model=z-ai/glm-5.3-flash task=coding reason=failover");
     expect(wire).toContain("resp-z-ai/glm-5.3-flash");
 

@@ -92,6 +92,12 @@ impl SkillManager {
         Self::new(SkillManagerConfig::from_environment())
     }
 
+    /// Uses the caller's ordered roots and preserves their scope in the catalog.
+    pub fn with_roots(mut self, roots: Vec<SkillRoot>) -> Self {
+        self.roots = roots;
+        self
+    }
+
     /// Installs the callback notified whenever a skill body is loaded.
     pub fn set_load_hook(&mut self, hook: SkillLoadHook) {
         self.hook = Some(hook);

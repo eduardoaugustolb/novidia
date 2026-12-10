@@ -328,6 +328,7 @@ export interface AutocompleteProvider {
 
 // Combined provider that handles both slash commands and file paths
 export class CombinedAutocompleteProvider implements AutocompleteProvider {
+	triggerCharacters = ["$"];
 	private commands: (SlashCommand | AutocompleteItem)[];
 	private basePath: string;
 	private additionalBasePaths: string[];
@@ -357,14 +358,29 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const currentLine = lines[cursorLine] || "";
 		const textBeforeCursor = currentLine.slice(0, cursorCol);
 
+		const skillPrefix = /(?:^|\s)(\$[a-z\d-]*)$/i.exec(textBeforeCursor)?.[1];
+		if (skillPrefix) {
+			const skills = this.commands.flatMap((command) => {
+				if (!("name" in command) || !command.name.startsWith("skill:")) return [];
+				const mention = `$${command.name.slice("skill:".length)}`;
+				return [{ value: mention, label: mention, description: command.description }];
+			});
+			const items = fuzzyFilter(skills, skillPrefix.slice(1), (skill) => skill.value.slice(1));
+			return items.length ? { prefix: skillPrefix, items } : null;
+		}
+
 		const atPrefixes = this.extractAtPrefixes(textBeforeCursor);
 		if (atPrefixes.length > 0) {
 			for (const atPrefix of atPrefixes) {
 				const { rawPrefix, isQuotedPrefix } = parsePathPrefix(atPrefix);
-				const suggestions = await this.getFuzzyFileSuggestions(rawPrefix, {
+				if (isAbsolute(rawPrefix) || rawPrefix.startsWith("~") || rawPrefix.split("/").includes("..")) {
+					return null;
+				}
+				const fuzzy = await this.getFuzzyFileSuggestions(rawPrefix, {
 					isQuotedPrefix,
 					signal: options.signal,
 				});
+				const suggestions = fuzzy.length ? fuzzy : this.getFileSuggestions(atPrefix).slice(0, 20);
 				if (suggestions.length > 0) {
 					return {
 						items: suggestions,
@@ -466,6 +482,13 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const hasTrailingQuoteInItem = item.value.endsWith('"');
 		const adjustedAfterCursor =
 			isQuotedPrefix && hasTrailingQuoteInItem && hasLeadingQuoteAfterCursor ? afterCursor.slice(1) : afterCursor;
+
+		if (prefix.startsWith("$")) {
+			const completed = `${beforePrefix}${item.value} `;
+			const newLines = [...lines];
+			newLines[cursorLine] = completed + afterCursor;
+			return { lines: newLines, cursorLine, cursorCol: completed.length };
+		}
 
 		// Check if we're completing a slash command (prefix starts with "/" but NOT a file path)
 		// Slash commands are at the start of the line and don't contain path separators after the first /
