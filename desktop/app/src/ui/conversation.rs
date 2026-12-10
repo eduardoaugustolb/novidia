@@ -22,7 +22,7 @@ use crate::theme::{engraving_image_source, palette, radius};
 use crate::ui::icons::{self, IconKind};
 use crate::ui::layout::{HEADER_H, PAGE_PAD_X, RightbarMode};
 use crate::ui::motion::{
-    DURATION_FAST, DURATION_NORMAL, ease_out_emil, shadow_cream_glow, shadow_popover,
+    DURATION_FAST, DURATION_NORMAL, ease_out_emil, shadow_accent_glow, shadow_popover,
     stagger_progress,
 };
 use crate::ui::sidebar::format_relative_age;
@@ -824,7 +824,7 @@ fn rightbar_toggle(app: &Playground, cx: &mut Context<Playground>) -> gpui::Stat
                 } else {
                     p.label_tertiary
                 })
-                .shadow(shadow_cream_glow()),
+                .shadow(shadow_accent_glow()),
         )
         .child("Painel")
 }
@@ -832,31 +832,36 @@ fn rightbar_toggle(app: &Playground, cx: &mut Context<Playground>) -> gpui::Stat
 /// Botão circular flutuante (`↓`) no canto inferior direito do transcript quando rolado para cima.
 fn jump_to_bottom_button(cx: &mut Context<Playground>) -> gpui::AnyElement {
     let p = palette();
-    div()
-        .id("conversation-jump-bottom")
-        .cursor_pointer()
-        .absolute()
-        .bottom(px(16.))
-        .right(px(20.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(34.))
-        .rounded_full()
-        .bg(p.surface_floating)
-        .border_1()
-        .border_color(p.border_l3)
-        .shadow(shadow_popover())
-        .hover(|style| {
-            style
-                .bg(palette().bg_layer_3)
-                .border_color(palette().border_l4)
-        })
-        .active(|style| style.bg(palette().interactive_bg_active))
-        .on_click(cx.listener(|app, _event, _window, cx| {
-            app.scroll_chat_to_bottom(cx);
-        }))
-        .child(icons::icon(IconKind::ArrowDown, 15., p.label_primary))
+    crate::ui::widgets::icon_tooltip(
+        div()
+            .id("conversation-jump-bottom")
+            .cursor_pointer()
+            .absolute()
+            .bottom(px(16.))
+            .right(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(34.))
+            .rounded_full()
+            .bg(p.surface_floating)
+            .border_1()
+            .border_color(p.border_l3)
+            .shadow(shadow_popover())
+            .hover(|style| {
+                style
+                    .bg(palette().bg_layer_3)
+                    .border_color(palette().border_l4)
+            })
+            .active(|style| style.bg(palette().interactive_bg_active))
+            .on_click(cx.listener(|app, _event, _window, cx| {
+                app.scroll_chat_to_bottom(cx);
+            }))
+            .child(icons::icon(IconKind::ArrowDown, 15., p.label_primary)),
+        "conversation-jump-bottom",
+        "Ir ao fim da conversa",
+        cx,
+    )
         .into_any_element()
 }
 
@@ -1510,7 +1515,7 @@ fn copy_action(
         .child("Copiar")
 }
 
-/// Bolha da mensagem do usuário: alinhada à direita, cápsula escura `#1E1E24`,
+/// Bolha da mensagem do usuário: alinhada à direita, cápsula com a cor de superfície do tema,
 /// com timestamp relativo e ações de copiar / reenviar abaixo.
 fn user_bubble(
     session: &str,

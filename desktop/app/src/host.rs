@@ -555,6 +555,7 @@ impl HostClient {
         text: &str,
         model: Option<&str>,
         plan_mode: bool,
+        attachments: Vec<novidia_host::AttachmentInput>,
     ) -> Result<(), String> {
         let mut body = serde_json::Map::new();
         body.insert(
@@ -562,6 +563,12 @@ impl HostClient {
             serde_json::Value::String(text.to_string()),
         );
         body.insert("planMode".to_string(), serde_json::Value::Bool(plan_mode));
+        if !attachments.is_empty() {
+            body.insert(
+                "attachments".to_string(),
+                serde_json::to_value(attachments).map_err(|error| error.to_string())?,
+            );
+        }
         if let Some(model) = model {
             body.insert(
                 "model".to_string(),

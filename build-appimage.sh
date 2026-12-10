@@ -81,6 +81,7 @@ Name=Novidia
 Comment=Aplicativo desktop nativo do Novidia
 Exec=novidia-app
 Icon=novidia
+StartupWMClass=novidia
 Categories=Development;Utility;
 Terminal=false
 EOF
@@ -93,9 +94,9 @@ if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$APPDIR/novidia.desktop"
 fi
 
-cp "$REPO_DIR/brand/engraving.png" "$APPDIR/novidia.png"
-cp "$REPO_DIR/brand/engraving.png" "$APPDIR/.DirIcon"
-cp "$REPO_DIR/brand/engraving.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/novidia.png"
+cp "$REPO_DIR/brand/icon-512.png" "$APPDIR/novidia.png"
+cp "$REPO_DIR/brand/icon-512.png" "$APPDIR/.DirIcon"
+cp "$REPO_DIR/brand/icon-512.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/novidia.png"
 
 APPIMAGETOOL_CMD=""
 if command -v appimagetool >/dev/null 2>&1; then

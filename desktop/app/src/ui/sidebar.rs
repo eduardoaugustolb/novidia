@@ -8,18 +8,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, Context, Div, ElementId, FontWeight, ObjectFit, Rgba, SharedString,
-    Stateful, StatefulInteractiveElement, Window, div, img, px,
+    Animation, AnimationExt, AnyElement, Context, Corner, Div, ElementId, FontWeight, MouseButton,
+    MouseDownEvent, ObjectFit, Rgba, SharedString, Stateful, StatefulInteractiveElement, Window,
+    anchored, deferred, div, img, px,
 };
 
 use crate::app::{Playground, RightbarTab, Section};
 use crate::backend::BackendState;
 use crate::host::HostSession;
 use crate::projects::normalize_workspace_path;
-use crate::theme::{ThemeMode, engraving_image_source, mode, palette, radius, solid};
+use crate::theme::{engraving_image_source, palette, radius};
 use crate::ui::icons::{self, IconKind};
 use crate::ui::layout::{HEADER_H, RightbarMode};
-use crate::ui::motion::{DURATION_CURSOR, ease_out_apple};
+use crate::ui::motion::{
+    DURATION_BREATHE, DURATION_CURSOR, DURATION_POPOVER, ease_out_apple, shadow_popover,
+};
 
 /// Altura das rows de navegação.
 const ROW_HEIGHT: f32 = 34.;
@@ -29,6 +32,10 @@ const NEW_SESSION_HEIGHT: f32 = 36.;
 const FOOTER_HEIGHT: f32 = 36.;
 /// Tamanho dos controles quadrados no trilho recolhido.
 const RAIL_CONTROL_SIZE: f32 = 36.;
+/// Largura do menu de contexto das sessões.
+const SESSION_MENU_WIDTH: f32 = 176.;
+/// Deslocamento vertical de entrada do menu de contexto.
+const SESSION_MENU_LIFT: f32 = 4.;
 
 /// Ícone vetorial que identifica cada painel na navegação.
 fn section_icon_kind(section: Section) -> IconKind {
@@ -211,32 +218,39 @@ fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
         .items_center()
         .gap(px(2.))
         .child(
-            div()
-                .id("sidebar-brand")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(28.))
-                .rounded(px(radius::SM))
-                .hover(|style| style.bg(palette().interactive_bg_hover))
-                .on_click(cx.listener(|app, _event, _window, cx| {
-                    app.section = Section::Conversation;
-                    app.active_session = None;
-                    app.messages.clear();
-                    app.live_text.clear();
-                    app.tool_events.clear();
-                    app.layout.narrow_expanded = false;
-                    cx.notify();
-                }))
-                .child(
-                    img(engraving_image_source())
-                        .size(px(20.))
-                        .object_fit(ObjectFit::Contain),
-                ),
+            crate::ui::widgets::icon_tooltip(
+                div()
+                    .id("sidebar-brand")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .rounded(px(radius::SM))
+                    .hover(|style| style.bg(palette().interactive_bg_hover))
+                    .on_click(cx.listener(|app, _event, _window, cx| {
+                        app.section = Section::Conversation;
+                        app.active_session = None;
+                        app.messages.clear();
+                        app.live_text.clear();
+                        app.tool_events.clear();
+                        app.layout.narrow_expanded = false;
+                        cx.notify();
+                    }))
+                    .child(
+                        img(engraving_image_source())
+                            .size(px(20.))
+                            .object_fit(ObjectFit::Contain),
+                    ),
+                "sidebar-brand",
+                "Ir para o início",
+                cx,
+            ),
         )
         .child(top_icon_button(
             "sidebar-collapse-btn",
+            "Recolher barra lateral",
+            cx,
             true,
             cx.listener(|app, _event, _window, cx| {
                 app.layout.toggle_sidebar();
@@ -254,6 +268,8 @@ fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
         ))
         .child(top_glyph_button(
             "sidebar-nav-back",
+            "Voltar",
+            cx,
             "‹",
             can_back,
             cx.listener(|app, _event, _window, cx| {
@@ -262,6 +278,8 @@ fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
         ))
         .child(top_glyph_button(
             "sidebar-nav-forward",
+            "Avançar",
+            cx,
             "›",
             can_fwd,
             cx.listener(|app, _event, _window, cx| {
@@ -270,6 +288,8 @@ fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
         ))
         .child(top_icon_button(
             "sidebar-top-search",
+            "Buscar conversas",
+            cx,
             true,
             cx.listener(|app, _event, window, cx| {
                 app.sidebar_search_focus.focus(window);
@@ -284,6 +304,8 @@ fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
         .gap(px(2.))
         .child(top_icon_button(
             "sidebar-top-rightbar",
+            "Alternar painel direito",
+            cx,
             true,
             cx.listener(|app, _event, _window, cx| {
                 if app.layout.rightbar_shown {
@@ -305,6 +327,8 @@ fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
         ))
         .child(top_icon_button(
             "sidebar-top-terminal",
+            "Abrir terminal",
+            cx,
             true,
             cx.listener(|app, _event, window, cx| {
                 app.rightbar_tab = RightbarTab::Terminal;
@@ -327,6 +351,8 @@ fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
         ))
         .child(top_glyph_button(
             "sidebar-top-more",
+            "Atalhos de teclado",
+            cx,
             "···",
             true,
             cx.listener(|app, _event, window, cx| {
@@ -349,6 +375,8 @@ fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
 
 fn top_icon_button(
     id: &'static str,
+    label: &'static str,
+    cx: &Context<Playground>,
     enabled: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     child: impl IntoElement,
@@ -370,11 +398,13 @@ fn top_icon_button(
     } else {
         btn = btn.opacity(0.35);
     }
-    btn
+    crate::ui::widgets::icon_tooltip(btn, id, label, cx)
 }
 
 fn top_glyph_button(
     id: &'static str,
+    label: &'static str,
+    cx: &Context<Playground>,
     glyph: &'static str,
     enabled: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
@@ -382,6 +412,8 @@ fn top_glyph_button(
     let p = palette();
     top_icon_button(
         id,
+        label,
+        cx,
         enabled,
         on_click,
         div()
@@ -418,45 +450,55 @@ pub fn sidebar_rail(app: &Playground, cx: &mut Context<Playground>) -> Div {
         .px(px(8.))
         .gap(px(8.))
         .child(
-            div()
-                .id("rail-expand-brand")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(RAIL_CONTROL_SIZE))
-                .rounded(px(radius::MD))
-                .hover(|style| style.bg(palette().interactive_bg_hover))
-                .active(|style| style.bg(palette().interactive_bg_active))
-                .on_click(cx.listener(|app, _event, _window, cx| {
-                    app.layout.toggle_sidebar();
-                    cx.notify();
-                }))
-                .child(
-                    img(engraving_image_source())
-                        .size(px(20.))
-                        .object_fit(ObjectFit::Contain),
-                ),
+            crate::ui::widgets::icon_tooltip(
+                div()
+                    .id("rail-expand-brand")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(RAIL_CONTROL_SIZE))
+                    .rounded(px(radius::MD))
+                    .hover(|style| style.bg(palette().interactive_bg_hover))
+                    .active(|style| style.bg(palette().interactive_bg_active))
+                    .on_click(cx.listener(|app, _event, _window, cx| {
+                        app.layout.toggle_sidebar();
+                        cx.notify();
+                    }))
+                    .child(
+                        img(engraving_image_source())
+                            .size(px(20.))
+                            .object_fit(ObjectFit::Contain),
+                    ),
+                "rail-expand-brand",
+                "Expandir barra lateral",
+                cx,
+            ),
         )
         .child(
-            div()
-                .id("rail-new-session")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(RAIL_CONTROL_SIZE))
-                .rounded(px(radius::MD))
-                .bg(p.bg_layer_2)
-                .border_1()
-                .border_color(p.border_l2)
-                .hover(|style| style.bg(palette().bg_layer_3))
-                .active(|style| style.opacity(0.88))
-                .on_click(cx.listener(|app, _event, window, cx| {
-                    app.create_session(cx);
-                    app.focus.focus(window);
-                }))
-                .child(icons::icon(IconKind::Plus, 15., p.label_primary)),
+            crate::ui::widgets::icon_tooltip(
+                div()
+                    .id("rail-new-session")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(RAIL_CONTROL_SIZE))
+                    .rounded(px(radius::MD))
+                    .bg(p.bg_layer_2)
+                    .border_1()
+                    .border_color(p.border_l2)
+                    .hover(|style| style.bg(palette().bg_layer_3))
+                    .active(|style| style.opacity(0.88))
+                    .on_click(cx.listener(|app, _event, window, cx| {
+                        app.create_session(cx);
+                        app.focus.focus(window);
+                    }))
+                    .child(icons::icon(IconKind::Plus, 15., p.label_primary)),
+                "rail-new-session",
+                "Nova conversa",
+                cx,
+            ),
         )
         .child(div().w(px(24.)).h(px(1.)).bg(p.border_l1).my(px(2.)))
         .child(
@@ -469,59 +511,69 @@ pub fn sidebar_rail(app: &Playground, cx: &mut Context<Playground>) -> Div {
                 .children(main_sections),
         )
         .child(
-            div()
-                .id("rail-expand-button")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(RAIL_CONTROL_SIZE))
-                .rounded(px(radius::MD))
-                .text_size(px(13.))
-                .text_color(p.label_tertiary)
-                .hover(|style| {
-                    style
-                        .bg(palette().interactive_bg_hover)
-                        .text_color(palette().label_primary)
-                })
-                .active(|style| style.bg(palette().interactive_bg_active))
-                .on_click(cx.listener(|app, _event, _window, cx| {
-                    app.layout.toggle_sidebar();
-                    cx.notify();
-                }))
-                .child("▸"),
+            crate::ui::widgets::icon_tooltip(
+                div()
+                    .id("rail-expand-button")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(RAIL_CONTROL_SIZE))
+                    .rounded(px(radius::MD))
+                    .text_size(px(13.))
+                    .text_color(p.label_tertiary)
+                    .hover(|style| {
+                        style
+                            .bg(palette().interactive_bg_hover)
+                            .text_color(palette().label_primary)
+                    })
+                    .active(|style| style.bg(palette().interactive_bg_active))
+                    .on_click(cx.listener(|app, _event, _window, cx| {
+                        app.layout.toggle_sidebar();
+                        cx.notify();
+                    }))
+                    .child("▸"),
+                "rail-expand-button",
+                "Expandir barra lateral",
+                cx,
+            ),
         )
         .child(
-            div()
-                .id("rail-settings")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(RAIL_CONTROL_SIZE))
-                .rounded(px(radius::MD))
-                .bg(if settings_active {
-                    p.sidebar_nav_item_active
-                } else {
-                    Rgba {
-                        a: 0.,
-                        ..p.specific_sidebar_fill
-                    }
-                })
-                .hover(|style| style.bg(palette().interactive_bg_hover))
-                .active(|style| style.bg(palette().interactive_bg_active))
-                .on_click(cx.listener(|app, _event, _window, cx| {
-                    app.navigate_section(Section::Settings, cx);
-                }))
-                .child(icons::icon(
-                    section_icon_kind(Section::Settings),
-                    15.,
-                    if settings_active {
-                        p.label_primary
+            crate::ui::widgets::icon_tooltip(
+                div()
+                    .id("rail-settings")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(RAIL_CONTROL_SIZE))
+                    .rounded(px(radius::MD))
+                    .bg(if settings_active {
+                        p.sidebar_nav_item_active
                     } else {
-                        p.label_tertiary
-                    },
-                )),
+                        Rgba {
+                            a: 0.,
+                            ..p.specific_sidebar_fill
+                        }
+                    })
+                    .hover(|style| style.bg(palette().interactive_bg_hover))
+                    .active(|style| style.bg(palette().interactive_bg_active))
+                    .on_click(cx.listener(|app, _event, _window, cx| {
+                        app.navigate_section(Section::Settings, cx);
+                    }))
+                    .child(icons::icon(
+                        section_icon_kind(Section::Settings),
+                        15.,
+                        if settings_active {
+                            p.label_primary
+                        } else {
+                            p.label_tertiary
+                        },
+                    )),
+                "rail-settings",
+                "Configurações",
+                cx,
+            ),
         )
 }
 
@@ -573,20 +625,9 @@ fn rail_section_button(
         ))
 }
 
-/// Botão "+ Nova conversa": largura total, `#1C1C20` com borda hairline no dark.
+/// Botão "+ Nova conversa" com borda discreta.
 fn new_session_button(cx: &mut Context<Playground>) -> Stateful<Div> {
     let p = palette();
-    let bg = if mode() == ThemeMode::Dark {
-        solid(0x1C1C20)
-    } else {
-        p.bg_layer_1
-    };
-    let hover_bg = if mode() == ThemeMode::Dark {
-        solid(0x232329)
-    } else {
-        p.bg_layer_2
-    };
-
     div()
         .id("sidebar-new-session")
         .group("new-session")
@@ -598,13 +639,13 @@ fn new_session_button(cx: &mut Context<Playground>) -> Stateful<Div> {
         .h(px(NEW_SESSION_HEIGHT))
         .px(px(12.))
         .rounded(px(10.))
-        .bg(bg)
+        .bg(p.button_elevated_fill)
         .border_1()
         .border_color(p.border_l2)
         .cursor_pointer()
         .tab_index(0)
         .focus(focused)
-        .hover(move |style| style.bg(hover_bg).border_color(palette().border_l3))
+        .hover(move |style| style.bg(p.button_elevated_hover).border_color(palette().border_l3))
         .active(|style| style.bg(palette().interactive_bg_active))
         .on_click(cx.listener(|app, _event, window, cx| {
             app.create_session(cx);
@@ -752,24 +793,29 @@ fn projects_browser(app: &Playground, window: &Window, cx: &mut Context<Playgrou
                         .child("Projetos"),
                 )
                 .child(
-                    div()
-                        .id("sidebar-add-project")
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(22.))
-                        .rounded(px(6.))
-                        .text_color(p.label_tertiary)
-                        .hover(|style| {
-                            style
-                                .bg(palette().interactive_bg_hover)
-                                .text_color(palette().label_primary)
-                        })
-                        .on_click(cx.listener(|app, _event, window, cx| {
-                            app.open_projects_dialog(window, cx);
-                        }))
-                        .child(icons::icon(IconKind::Plus, 13., p.label_tertiary)),
+                    crate::ui::widgets::icon_tooltip(
+                        div()
+                            .id("sidebar-add-project")
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(22.))
+                            .rounded(px(6.))
+                            .text_color(p.label_tertiary)
+                            .hover(|style| {
+                                style
+                                    .bg(palette().interactive_bg_hover)
+                                    .text_color(palette().label_primary)
+                            })
+                            .on_click(cx.listener(|app, _event, window, cx| {
+                                app.open_projects_dialog(window, cx);
+                            }))
+                            .child(icons::icon(IconKind::Plus, 13., p.label_tertiary)),
+                        "sidebar-add-project",
+                        "Adicionar projeto",
+                        cx,
+                    ),
                 ),
         );
 
@@ -1143,23 +1189,28 @@ fn search_field(app: &Playground, window: &Window, cx: &mut Context<Playground>)
 
     if !app.sidebar_search.is_empty() {
         row = row.child(
-            div()
-                .id("sidebar-search-clear")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(16.))
-                .rounded_full()
-                .text_xs()
-                .text_color(p.label_caption)
-                .hover(|style| style.text_color(palette().label_primary))
-                .on_click(cx.listener(|app, _event, _window, cx| {
-                    app.sidebar_search.clear();
-                    cx.stop_propagation();
-                    cx.notify();
-                }))
-                .child("×"),
+            crate::ui::widgets::icon_tooltip(
+                div()
+                    .id("sidebar-search-clear")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(16.))
+                    .rounded_full()
+                    .text_xs()
+                    .text_color(p.label_caption)
+                    .hover(|style| style.text_color(palette().label_primary))
+                    .on_click(cx.listener(|app, _event, _window, cx| {
+                        app.sidebar_search.clear();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .child("×"),
+                "sidebar-search-clear",
+                "Limpar busca",
+                cx,
+            ),
         );
     }
 
@@ -1236,7 +1287,6 @@ fn session_item(
     let active = app.active_session.as_deref() == Some(session.id.as_str())
         && app.section == Section::Conversation;
     let attention = session_attention(app, session);
-    let pinned = session.pinned || app.layout.is_session_pinned(&session.id);
     let archived = session.archived || app.layout.is_session_archived(&session.id);
     let is_renaming = app.renaming_session_id.as_deref() == Some(session.id.as_str());
     let row_height = match app.layout.density {
@@ -1247,10 +1297,8 @@ fn session_item(
 
     let id = session.id.clone();
     let id_key = session.id.clone();
-    let id_pin = session.id.clone();
-    let id_rename = session.id.clone();
-    let id_archive = session.id.clone();
-    let id_delete = session.id.clone();
+    let id_menu = session.id.clone();
+    let id_more = session.id.clone();
     let p = palette();
     let raw_title = if session.title.trim().is_empty() {
         "Nova conversa".to_string()
@@ -1358,6 +1406,14 @@ fn session_item(
                     app.select_session(id_key.clone(), cx);
                 }
             }),
+        )
+        // Menu de contexto no clique-direito, ancorado ao ponto do cursor.
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |app, event: &MouseDownEvent, _window, cx| {
+                app.sidebar_menu = Some((id_menu.clone(), event.position));
+                cx.notify();
+            }),
         );
 
     // Dot de execução / sessão ativa
@@ -1375,17 +1431,19 @@ fn session_item(
                     SessionAttention::Idle => (p.session_active_dot, false),
                 };
                 let dot = div().size(px(6.)).rounded_full().bg(color);
-                if pulse {
-                    this.child(dot.with_animation(
-                        SharedString::from(format!("sidebar-attention-{}", session.id)),
-                        Animation::new(DURATION_CURSOR)
-                            .repeat()
-                            .with_easing(ease_out_apple),
-                        move |element, delta| {
-                            let breath = (delta * std::f32::consts::PI * 2.0).cos() * 0.5 + 0.5;
-                            element.opacity(0.35 + 0.65 * breath)
-                        },
-                    ))
+                if pulse && !app.reduced_motion {
+                    this.child(
+                        dot.with_animation(
+                            SharedString::from(format!("sidebar-attention-{}", session.id)),
+                            Animation::new(DURATION_CURSOR)
+                                .repeat()
+                                .with_easing(ease_out_apple),
+                            move |element, delta| {
+                                let breath = (delta * std::f32::consts::PI * 2.0).cos() * 0.5 + 0.5;
+                                element.opacity(0.35 + 0.65 * breath)
+                            },
+                        ),
+                    )
                 } else {
                     this.child(dot)
                 }
@@ -1396,6 +1454,9 @@ fn session_item(
         div()
             .flex_1()
             .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(5.))
             .truncate()
             .text_size(px(12.5))
             .font_weight(if active {
@@ -1410,57 +1471,37 @@ fn session_item(
             } else {
                 p.label_primary
             })
-            .child(title),
+            .child(div().min_w_0().truncate().child(title))
+            // Indicador de atividade: pulso de "digitando" junto ao nome.
+            .when(attention == SessionAttention::Running, |this| {
+                this.child(typing_pulse(&session.id, app.reduced_motion))
+            }),
     );
 
+    // Ações da sessão: um único botão "⋯" que abre o menu de contexto.
+    // O botão permanece no layout (opacidade, não inserção) para não
+    // deslocar a linha quando aparece.
     let actions = div()
         .flex()
         .items_center()
-        .gap(px(2.))
         .flex_none()
         .opacity(0.)
         .group_hover(group_name.clone(), |style| style.opacity(1.0))
+        .when(active, |this| this.opacity(1.))
         .child(row_mini_action(
-            SharedString::from(format!("sidebar-pin-{}", session.id)),
-            if pinned { "★" } else { "☆" },
-            if pinned {
-                p.state_business_primary
-            } else {
-                p.label_caption
-            },
-            cx.listener(move |app, _event, _window, cx| {
-                cx.stop_propagation();
-                app.layout.toggle_pin_session(&id_pin);
-                app.pin_session(id_pin.clone(), !pinned, cx);
-            }),
-        ))
-        .child(row_mini_action(
-            SharedString::from(format!("sidebar-rename-{}", session.id)),
-            "✎",
+            SharedString::from(format!("sidebar-more-{}", session.id)),
+            cx,
             p.label_caption,
-            cx.listener(move |app, _event, window, cx| {
-                cx.stop_propagation();
-                app.start_rename_session(id_rename.clone(), raw_title.clone(), window, cx);
-            }),
-        ))
-        .child(row_mini_action(
-            SharedString::from(format!("sidebar-archive-{}", session.id)),
-            if archived { "↺" } else { "⊟" },
-            p.label_caption,
-            cx.listener(move |app, _event, _window, cx| {
-                cx.stop_propagation();
-                app.layout.toggle_archive_session(&id_archive);
-                app.archive_session(id_archive.clone(), !archived, cx);
-            }),
-        ))
-        .child(row_mini_action(
-            SharedString::from(format!("sidebar-delete-{}", session.id)),
-            "×",
-            p.label_caption,
-            cx.listener(move |app, _event, _window, cx| {
-                cx.stop_propagation();
-                app.delete_session(id_delete.clone(), cx);
-            }),
+            cx.listener(
+                move |app,
+                      event: &gpui::ClickEvent,
+                      _window: &mut Window,
+                      cx: &mut Context<Playground>| {
+                    cx.stop_propagation();
+                    app.sidebar_menu = Some((id_more.clone(), event.position()));
+                    cx.notify();
+                },
+            ),
         ));
 
     row.child(
@@ -1483,27 +1524,227 @@ fn session_item(
 
 fn row_mini_action(
     id: SharedString,
-    glyph: &'static str,
+    cx: &Context<Playground>,
     fg: Rgba,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .cursor_pointer()
+    crate::ui::widgets::icon_tooltip(
+        div()
+            .id(id.clone())
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(18.))
+            .rounded(px(4.))
+            .text_size(px(10.5))
+            .text_color(fg)
+            .hover(|style| {
+                style
+                    .bg(palette().interactive_bg_active)
+                    .text_color(palette().label_primary)
+            })
+            .on_click(on_click)
+            .child(icons::icon(IconKind::Ellipsis, 13., fg)),
+        id,
+        "Opções da conversa",
+        cx,
+    )
+}
+
+/// Pulso de "digitando" (três pontos) exibido ao lado do nome enquanto a
+/// sessão tem uma resposta em andamento. Ciclo lento e calmo; com movimento
+/// reduzido, renderiza pontos estáticos.
+fn typing_pulse(session_id: &str, reduced_motion: bool) -> Div {
+    let p = palette();
+    let mut container = div().flex().items_center().flex_none().gap(px(2.));
+    for i in 0..3 {
+        let dot = div()
+            .size(px(3.))
+            .flex_none()
+            .rounded_full()
+            .bg(p.state_business_primary);
+        let dot: AnyElement = if reduced_motion {
+            dot.opacity(0.55).into_any_element()
+        } else {
+            dot.with_animation(
+                SharedString::from(format!("sidebar-typing-{session_id}-{i}")),
+                Animation::new(DURATION_BREATHE).repeat(),
+                move |element, delta| {
+                    let phase = (delta + i as f32 / 3.0).fract();
+                    let breath = (phase * std::f32::consts::PI * 2.0).sin() * 0.5 + 0.5;
+                    element.opacity(0.25 + 0.65 * breath)
+                },
+            )
+            .into_any_element()
+        };
+        container = container.child(dot);
+    }
+    container
+}
+
+/// Menu de contexto das sessões (aberto pelo "⋯" ou clique-direito),
+/// ancorado ao ponto de abertura. Não rouba foco: nenhum elemento é focado,
+/// então o composer mantém o foco do teclado.
+pub(super) fn session_context_menu(app: &Playground, cx: &mut Context<Playground>) -> Div {
+    let Some((_, origin)) = app.sidebar_menu.clone() else {
+        return div();
+    };
+    let menu = build_session_menu(app, cx);
+    let menu: AnyElement = if app.reduced_motion {
+        menu.into_any_element()
+    } else {
+        // A entrada acompanha a posição do botão ou do ponteiro.
+        menu.with_animation(
+            "session-menu-in",
+            Animation::new(DURATION_POPOVER).with_easing(ease_out_apple),
+            |element, delta| {
+                element
+                    .opacity(delta)
+                    .top(px(SESSION_MENU_LIFT * (1. - delta)))
+            },
+        )
+        .into_any_element()
+    };
+    div().child(deferred(
+        div()
+            .absolute()
+            .inset_0()
+            // Camada de clique-para-fora: fecha o menu sem roubar foco.
+            .child(
+                div()
+                    .id("session-menu-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|app, _event, _window, cx| {
+                            app.sidebar_menu = None;
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(
+                anchored()
+                    .anchor(Corner::TopLeft)
+                    .position(origin)
+                    .child(menu),
+            ),
+    ))
+}
+
+/// Itens do menu de contexto de uma sessão (fixar, renomear, arquivar,
+/// excluir), reaproveitando as mesmas ações dos antigos botões inline.
+fn build_session_menu(app: &Playground, cx: &mut Context<Playground>) -> Stateful<Div> {
+    let p = palette();
+    let Some(session) = app
+        .sessions
+        .iter()
+        .find(|s| Some(&s.id) == app.sidebar_menu.as_ref().map(|(id, _)| id))
+    else {
+        return div().id("session-context-menu-empty");
+    };
+    let session = session.clone();
+    let pinned = session.pinned || app.layout.is_session_pinned(&session.id);
+    let archived = session.archived || app.layout.is_session_archived(&session.id);
+    let id = session.id.clone();
+    let id_pin = id.clone();
+    let id_rename = id.clone();
+    let id_archive = id.clone();
+    let id_delete = id.clone();
+
+    let item = |item_id: &'static str, icon: IconKind, label: &'static str, fg: Rgba| {
+        div()
+            .id(SharedString::from(format!(
+                "session-menu-{item_id}-{}",
+                session.id
+            )))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(5.))
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .text_color(fg)
+            .hover(move |style| {
+                style
+                    .bg(palette().interactive_bg_hover)
+                    .text_color(palette().label_primary)
+            })
+            .child(icons::icon(icon, 12., fg))
+            .child(label)
+    };
+
+    let menu = div()
+        .id(SharedString::from(format!(
+            "session-context-menu-{}",
+            session.id
+        )))
+        .occlude()
+        .relative()
+        .w(px(SESSION_MENU_WIDTH))
         .flex()
-        .items_center()
-        .justify_center()
-        .size(px(18.))
-        .rounded(px(4.))
-        .text_size(px(10.5))
-        .text_color(fg)
-        .hover(|style| {
-            style
-                .bg(palette().interactive_bg_active)
-                .text_color(palette().label_primary)
-        })
-        .on_click(on_click)
-        .child(glyph)
+        .flex_col()
+        .gap(px(1.))
+        .py(px(4.))
+        .px(px(4.))
+        .bg(p.bg_layer_2)
+        .border_1()
+        .border_color(p.border_l1)
+        .rounded(px(10.))
+        .shadow(shadow_popover())
+        .overflow_hidden()
+        .child(
+            item(
+                "pin",
+                IconKind::Pin,
+                if pinned { "Desafixar" } else { "Fixar" },
+                p.label_primary,
+            )
+            .on_click(cx.listener(move |app, _event, _window, cx| {
+                app.sidebar_menu = None;
+                app.layout.toggle_pin_session(&id_pin);
+                app.pin_session(id_pin.clone(), !pinned, cx);
+            })),
+        )
+        .child(
+            item("rename", IconKind::Edit, "Renomear", p.label_primary).on_click(cx.listener(
+                move |app, _event, window, cx| {
+                    app.sidebar_menu = None;
+                    let title = app
+                        .sessions
+                        .iter()
+                        .find(|s| s.id == id_rename)
+                        .map(|s| s.title.clone())
+                        .unwrap_or_default();
+                    app.start_rename_session(id_rename.clone(), title, window, cx);
+                },
+            )),
+        )
+        .child(
+            item(
+                "archive",
+                IconKind::Archive,
+                if archived { "Restaurar" } else { "Arquivar" },
+                p.label_primary,
+            )
+            .on_click(cx.listener(move |app, _event, _window, cx| {
+                app.sidebar_menu = None;
+                app.layout.toggle_archive_session(&id_archive);
+                app.archive_session(id_archive.clone(), !archived, cx);
+            })),
+        )
+        .child(
+            item("delete", IconKind::Trash, "Excluir", p.state_error).on_click(cx.listener(
+                move |app, _event, _window, cx| {
+                    app.sidebar_menu = None;
+                    app.delete_session(id_delete.clone(), cx);
+                },
+            )),
+        );
+    menu
 }
 
 /// Linha discreta de saúde do host local.

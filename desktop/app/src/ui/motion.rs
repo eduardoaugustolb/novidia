@@ -15,15 +15,15 @@ use crate::theme::{ThemeMode, mode};
 /// Feedback imediato de pressão/micro-interação (140ms).
 pub const DURATION_PRESS: Duration = Duration::from_millis(140);
 /// Saída suave de popovers, modais e notificações (160ms).
-pub const DURATION_EXIT: Duration = Duration::from_millis(220);
+pub const DURATION_EXIT: Duration = Duration::from_millis(240);
 /// Popovers acionados por clique a partir do gatilho (190ms).
-pub const DURATION_POPOVER: Duration = Duration::from_millis(190);
+pub const DURATION_POPOVER: Duration = Duration::from_millis(260);
 /// Micro-interações e revelações rápidas (190ms).
 pub const DURATION_FAST: Duration = Duration::from_millis(190);
 /// Entrada de mensagens, troca de abas e disclosure (230ms).
 pub const DURATION_NORMAL: Duration = Duration::from_millis(230);
 /// Notificações flutuantes (250ms).
-pub const DURATION_TOAST: Duration = Duration::from_millis(250);
+pub const DURATION_TOAST: Duration = Duration::from_millis(300);
 /// Drawers laterais, painéis deslizantes e modais (280ms).
 pub const DURATION_SHEET: Duration = Duration::from_millis(280);
 /// Onda de pontos de pensamento/streaming (1.2s — pulso ágil aumenta percepção de velocidade).
@@ -165,25 +165,25 @@ pub fn shadow_toast() -> Vec<BoxShadow> {
     }]
 }
 
-/// Brilho suave warm cream para ações de destaque (+ Nova sessão, aba ativa e Painel).
-pub fn shadow_cream_glow() -> Vec<BoxShadow> {
+/// Brilho neutro para ações de destaque (+ Nova sessão, aba ativa e Painel).
+pub fn shadow_accent_glow() -> Vec<BoxShadow> {
     match mode() {
         ThemeMode::Dark => vec![
             BoxShadow {
-                color: hsla(38.0 / 360.0, 0.58, 0.85, 0.24),
+                color: crate::theme::alpha_of(crate::theme::palette().brand_primary, 0.18).into(),
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(16.),
                 spread_radius: px(0.),
             },
             BoxShadow {
-                color: hsla(38.0 / 360.0, 0.58, 0.85, 0.14),
+                color: crate::theme::alpha_of(crate::theme::palette().brand_primary, 0.10).into(),
                 offset: point(px(0.), px(2.)),
                 blur_radius: px(6.),
                 spread_radius: px(0.),
             },
         ],
         ThemeMode::Light => vec![BoxShadow {
-            color: hsla(30.0 / 360.0, 0.20, 0.15, 0.12),
+            color: hsla(0., 0., 0., 0.12),
             offset: point(px(0.), px(2.)),
             blur_radius: px(10.),
             spread_radius: px(0.),
@@ -233,6 +233,6 @@ mod tests {
         assert!(!shadow_popover().is_empty());
         assert!(!shadow_sheet().is_empty());
         assert!(!shadow_toast().is_empty());
-        assert!(!shadow_cream_glow().is_empty());
+        assert!(!shadow_accent_glow().is_empty());
     }
 }

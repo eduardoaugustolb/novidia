@@ -7,6 +7,7 @@ description = "Aplicativo nativo do NVIDIA Playground Proxy"
 license = "MIT"
 
 [dependencies]
+base64 = "0.22"
 getrandom = "0.3"
 gpui = "0.2.2"
 novidia-host = { path = "../crates/host" }

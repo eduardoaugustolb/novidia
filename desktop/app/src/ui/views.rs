@@ -658,23 +658,11 @@ fn month_short_pt(month: u32) -> &'static str {
 }
 
 fn heatmap_cell_color(level: u8) -> Rgba {
-    if mode() == ThemeMode::Light {
-        match level {
-            0 => solid(0xECE5D8),
-            1 => solid(0xF6D9BA),
-            2 => solid(0xEEB77D),
-            3 => solid(0xDF8F44),
-            _ => solid(0xC26D22),
-        }
-    } else {
-        match level {
-            0 => solid(0x1A1A20),
-            1 => solid(0x3A2E21),
-            2 => solid(0x6B4C2B),
-            3 => solid(0xA87139),
-            _ => solid(0xE89B4F),
-        }
-    }
+    let ramp = match mode() {
+        ThemeMode::Dark => [0x353535, 0x595959, 0x7D7D7D, 0xA1A1A1, 0xC6C6C6],
+        ThemeMode::Light => [0xE5E5E5, 0xC9C9C9, 0xA3A3A3, 0x797979, 0x595959],
+    };
+    solid(ramp[usize::from(level.min(4))])
 }
 
 fn heatmap_level(value: i64, max_value: i64) -> u8 {

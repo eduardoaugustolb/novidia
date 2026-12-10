@@ -320,19 +320,24 @@ pub fn dialog(app: &Playground, window: &Window, cx: &mut Context<Playground>) -
                         ),
                 )
                 .child(
-                    div()
-                        .id("projects-close-btn")
-                        .cursor_pointer()
-                        .px(px(8.))
-                        .py(px(4.))
-                        .rounded(px(radius::SM))
-                        .text_sm()
-                        .text_color(p.label_secondary)
-                        .hover(|style| style.bg(palette().interactive_bg_hover))
-                        .on_click(cx.listener(|app, _event, _window, cx| {
-                            app.close_projects_dialog(cx);
-                        }))
-                        .child("✕"),
+                    crate::ui::widgets::icon_tooltip(
+                        div()
+                            .id("projects-close-btn")
+                            .cursor_pointer()
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(radius::SM))
+                            .text_sm()
+                            .text_color(p.label_secondary)
+                            .hover(|style| style.bg(palette().interactive_bg_hover))
+                            .on_click(cx.listener(|app, _event, _window, cx| {
+                                app.close_projects_dialog(cx);
+                            }))
+                            .child("✕"),
+                        "projects-close-btn",
+                        "Fechar projetos",
+                        cx,
+                    ),
                 ),
         )
         .child(

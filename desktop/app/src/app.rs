@@ -1,3 +1,4 @@
+use crate::ui::composer::{has_pending_images, restore_pending_images, take_pending_images};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,6 +54,15 @@ fn classify_toast(message: &str) -> ToastKind {
         ToastKind::Error
     } else {
         ToastKind::Success
+    }
+}
+
+fn session_status_from_agent_event(kind: &str) -> Option<&'static str> {
+    match kind {
+        "agent.started" => Some("running"),
+        "agent.done" | "agent.finished" => Some("idle"),
+        "agent.error" => Some("failed"),
+        _ => None,
     }
 }
 
@@ -517,9 +527,13 @@ pub struct Playground {
     /// Handle de foco do input de renomeação inline.
     pub rename_session_focus: FocusHandle,
     /// Tooltip de ícone em exibição: (id do gatilho, texto, posição da tela).
-    pub tooltip: Option<(String, String, Point<Pixels>)>,
+    pub tooltip: Option<(gpui::SharedString, &'static str, Option<Point<Pixels>>)>,
+    pub tooltip_task: Option<gpui::Task<()>>,
     /// Menu de contexto da sidebar aberto: (session_id, posição da tela).
     pub sidebar_menu: Option<(String, Point<Pixels>)>,
+    /// Preferência de movimento reduzido: desativa animações em loop e
+    /// transições decorativas (indicadores e menus aparecem estáticos).
+    pub reduced_motion: bool,
     /// Dia selecionado no heatmap de atividade (`YYYY-MM-DD`).
     pub selected_heatmap_day: Option<String>,
     /// Métrica do heatmap (`false` = Gerações, `true` = Tokens).
@@ -697,7 +711,9 @@ impl Playground {
             rename_session_input: String::new(),
             rename_session_focus: cx.focus_handle(),
             tooltip: None,
+            tooltip_task: None,
             sidebar_menu: None,
+            reduced_motion: false,
             selected_heatmap_day: None,
             heatmap_metric_tokens: false,
             show_diffs_in_files: false,
@@ -1773,6 +1789,13 @@ impl Playground {
     }
 
     fn handle_global_sse_event(&mut self, event: GlobalSseEvent, cx: &mut Context<Self>) {
+        if let (Some(id), Some(status)) = (
+            event.session_id.as_deref(),
+            session_status_from_agent_event(&event.kind),
+        ) && let Some(session) = self.sessions.iter_mut().find(|session| session.id == id)
+        {
+            session.status = status.to_string();
+        }
         match event.kind.as_str() {
             "backend.state" => {
                 if let Ok(state) = serde_json::from_value::<State>(event.data) {
@@ -3373,7 +3396,7 @@ impl Playground {
     /// Cria uma sessão nova (se necessário) e envia uma mensagem nela.
     pub fn create_session_and_send(&mut self, text: String, cx: &mut Context<Self>) {
         let trimmed = text.trim().to_string();
-        if trimmed.is_empty() || self.sending {
+        if (trimmed.is_empty() && !has_pending_images()) || self.sending {
             return;
         }
         self.section = Section::Conversation;
@@ -3386,6 +3409,7 @@ impl Playground {
         self.turn_started_at = Some(Instant::now());
         self.turn_first_token_at = None;
         self.turn_tool_count = 0;
+        let images = take_pending_images();
         self.draft.clear();
         self.live_text.clear();
         self.tool_events.clear();
@@ -3426,6 +3450,7 @@ impl Playground {
                         app.sending = false;
                         app.turn_started_at = None;
                         app.messages.clear();
+                        restore_pending_images(images);
                         app.draft = trimmed;
                         app.notify_toast(format!("Falha ao criar a sessão: {}", error), cx);
                         cx.notify();
@@ -3449,10 +3474,20 @@ impl Playground {
             let send_id = id.clone();
             let send_text = trimmed.clone();
             let send_model = model;
+            let sending_images = images.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    send_client.send_message(&send_id, &send_text, send_model.as_deref(), plan_mode)
+                    send_client.send_message(
+                        &send_id,
+                        &send_text,
+                        send_model.as_deref(),
+                        plan_mode,
+                        sending_images
+                            .iter()
+                            .map(|image| image.attachment())
+                            .collect(),
+                    )
                 })
                 .await;
 
@@ -3461,6 +3496,7 @@ impl Playground {
                     app.sending = false;
                     app.turn_started_at = None;
                     app.messages.clear();
+                    restore_pending_images(images);
                     app.draft = trimmed;
                     app.notify_toast(format!("Falha ao enviar: {}", error), cx);
                     cx.notify();
@@ -4164,7 +4200,7 @@ impl Playground {
     /// Envia o texto do compositor para a sessão ativa (ou cria uma automaticamente).
     pub fn send_draft(&mut self, cx: &mut Context<Self>) {
         let text = self.draft.trim().to_string();
-        if text.is_empty() || self.sending {
+        if (text.is_empty() && !has_pending_images()) || self.sending {
             return;
         }
         let Some(session) = self.active_session.clone() else {
@@ -4172,6 +4208,7 @@ impl Playground {
             return;
         };
 
+        let images = take_pending_images();
         self.draft.clear();
         self.live_text.clear();
         self.tool_events.clear();
@@ -4206,24 +4243,36 @@ impl Playground {
             let send_client = client.clone();
             let send_session = session.clone();
             let send_text = text.clone();
+            let sending_images = images.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    send_client.send_message(&send_session, &send_text, send_model.as_deref(), plan_mode)
+                    send_client.send_message(
+                        &send_session,
+                        &send_text,
+                        send_model.as_deref(),
+                        plan_mode,
+                        sending_images
+                            .iter()
+                            .map(|image| image.attachment())
+                            .collect(),
+                    )
                 })
                 .await;
             if let Err(error) = result {
                 let _ = this.update(cx, |app, cx| {
-                    app.sending = false;
-                    app.turn_started_at = None;
-                    if app
-                        .messages
-                        .last()
-                        .is_some_and(|last| last.role == "user" && last.text == text)
-                    {
-                        app.messages.pop();
+                    if app.active_session.as_deref() == Some(session.as_str()) {
+                        app.sending = false;
+                        app.turn_started_at = None;
+                        if app.messages.last().is_some_and(|last| last.role == "user" && last.text == text) {
+                            app.messages.pop();
+                        }
                     }
-                    app.draft = text.clone();
+                    restore_pending_images(images);
+                    if !app.draft.is_empty() && !text.is_empty() {
+                        app.draft.insert(0, '\n');
+                    }
+                    app.draft.insert_str(0, &text);
                     app.notify_toast(format!("Falha ao enviar: {}", error), cx);
                 });
             }
@@ -4516,6 +4565,13 @@ impl Playground {
                 self.model_picker_open = false;
                 cx.stop_propagation();
                 cx.notify();
+            } else if crate::ui::composer::close_image_preview() {
+                cx.stop_propagation();
+                cx.notify();
+            } else if self.sidebar_menu.is_some() {
+                self.sidebar_menu = None;
+                cx.stop_propagation();
+                cx.notify();
             } else if self.layout.narrow_expanded {
                 self.layout.narrow_expanded = false;
                 cx.stop_propagation();
@@ -4556,6 +4612,14 @@ mod tests {
     fn conversation_is_the_default_section() {
         assert_eq!(Section::default_section(), Section::Conversation);
         assert!(!Section::Conversation.is_global());
+    }
+
+    #[test]
+    fn agent_events_track_background_session_activity() {
+        assert_eq!(session_status_from_agent_event("agent.started"), Some("running"));
+        assert_eq!(session_status_from_agent_event("agent.done"), Some("idle"));
+        assert_eq!(session_status_from_agent_event("agent.error"), Some("failed"));
+        assert_eq!(session_status_from_agent_event("assistant.delta"), None);
     }
 
     #[test]

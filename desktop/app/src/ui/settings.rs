@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnimationExt, Div, SharedString, Stateful, StatefulInteractiveElement, div, px};
 
 use crate::app::Playground;
-use crate::theme::{ThemeMode, mode, palette, radius, set_mode, solid};
+use crate::theme::{ThemeMode, mode, palette, radius, set_mode};
 use crate::ui::layout::{PAGE_PAD_X, PAGE_PAD_Y, SECTION_GAP};
 
 /// Paleta ativa (respeita a troca de tema em runtime).
@@ -404,22 +404,6 @@ fn status_row(label: &str, ok: bool) -> Div {
         )
 }
 
-/// Mini swatch visual de tema (fundo + ponto de destaque centralizado).
-/// 14px com borda de 1px = 12px internos; ponto de 6px garante 3px exatos de cada lado.
-fn theme_swatch(bg_hex: u32, accent_hex: u32) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(14.))
-        .rounded_full()
-        .bg(solid(bg_hex))
-        .border_1()
-        .border_color(pal().border_l3)
-        .child(div().size(px(6.)).rounded_full().bg(solid(accent_hex)))
-}
-
 /// Seção General: todos os controles interativos e persistidos em `layout.json`.
 fn general_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
     let dark_active = mode() == ThemeMode::Dark;
@@ -454,7 +438,7 @@ fn general_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
                     set_mode(ThemeMode::Dark);
                     cx.notify();
                 }))
-                .child(theme_swatch(0x11100F, 0xF2E4CB))
+                .child(super::widgets::theme_swatch(ThemeMode::Dark))
                 .child("Escuro"),
         )
         .child(
@@ -481,7 +465,7 @@ fn general_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
                     set_mode(ThemeMode::Light);
                     cx.notify();
                 }))
-                .child(theme_swatch(0xFAF7F2, 0x7A6348))
+                .child(super::widgets::theme_swatch(ThemeMode::Light))
                 .child("Claro"),
         );
 
