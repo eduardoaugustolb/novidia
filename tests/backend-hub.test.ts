@@ -329,6 +329,22 @@ test("conecta a um host descoberto depois do start e propaga os eventos da sess�
     abortSse.abort();
     expect(buffer).toContain("event: assistant.delta");
     expect(buffer).toContain("resposta do host");
+
+    // Host morre e outro assume: a próxima requisição proxiada redescobre e repete uma vez.
+    fakeHost.stop();
+    const nextHost = startFakeRustHost();
+    try {
+      await writeFile(
+        join(tmpHome, "host.json"),
+        JSON.stringify({ url: nextHost.url, token: nextHost.token }),
+        { mode: 0o600 },
+      );
+      const retried = await hub.handleRequest(new Request("http://127.0.0.1:8788/api/sessions"));
+      expect(retried?.status).toBe(200);
+      expect(hub.info()).toMatchObject({ host_url: nextHost.url, host_connected: true });
+    } finally {
+      nextHost.stop();
+    }
   } finally {
     await hub.close();
     fakeHost.stop();

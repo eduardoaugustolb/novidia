@@ -15,7 +15,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
-- O backend conecta ao host Rust descoberto depois do start e começa a propagar os eventos de sessão em `/api/events`; a CLI deixa de ficar presa em `Requesting...` quando o backend sobe antes do Desktop.
+- O backend conecta ao host Rust descoberto depois do start e começa a propagar os eventos de sessão em `/api/events`; a CLI deixa de ficar presa em `Requesting...` quando o backend sobe antes do Desktop. Se o host cair ou reiniciar, a próxima requisição redescobre/relança o host e repete uma vez.
 - O canivete do Novidia é renderizado dentro da borda do cabeçalho da CLI.
 
 - CLI e Desktop enviam o modo de planejamento ao mesmo harness, que aplica a orientação ao contexto de cada turno.

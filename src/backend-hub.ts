@@ -744,6 +744,9 @@ export function createBackendHub(options: BackendHubOptions = {}) {
           }
         } catch {
           if (closing || controller.signal.aborted) break;
+          // Host caiu/reiniciou: limpa o endpoint e tenta redescobrir ou relançar.
+          forgetHost();
+          await ensureHost();
         } finally {
           if (upstreamAbort === controller) upstreamAbort = null;
         }
@@ -769,7 +772,41 @@ export function createBackendHub(options: BackendHubOptions = {}) {
     return out;
   };
 
+  const forgetHost = () => {
+    hostConnected = false;
+    hostUrl = null;
+    hostToken = null;
+  };
+
   const forwardToHost = async (request: Request, url: URL): Promise<Response> => {
+    const hasBody = request.method !== "GET" && request.method !== "HEAD";
+    const body = hasBody ? await request.arrayBuffer() : undefined;
+    const send = (baseUrl: string) => {
+      const targetPath = url.pathname.slice("/api".length);
+      const targetUrl = `${baseUrl.replace(/\/$/, "")}${targetPath}${url.search}`;
+      return fetch(targetUrl, {
+        method: request.method,
+        headers: hostHeaders(request.headers),
+        body,
+        signal: request.signal,
+        redirect: "manual",
+      });
+    };
+    const respond = (upstream: Response) => {
+      const outHeaders = new Headers(upstream.headers);
+      outHeaders.delete("transfer-encoding");
+      outHeaders.delete("content-length");
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: outHeaders,
+      });
+    };
+    const unavailable = (error: unknown) => Response.json(
+      { error: { message: error instanceof Error ? error.message : String(error), code: "host_proxy_error" } },
+      { status: 502, headers: { "cache-control": "no-store" } },
+    );
+
     if (!hostUrl) {
       await ensureHost();
     }
@@ -779,31 +816,19 @@ export function createBackendHub(options: BackendHubOptions = {}) {
         { status: 503, headers: { "cache-control": "no-store" } },
       );
     }
-    const targetPath = url.pathname.slice("/api".length);
-    const targetUrl = `${hostUrl.replace(/\/$/, "")}${targetPath}${url.search}`;
-    const hasBody = request.method !== "GET" && request.method !== "HEAD";
-    const body = hasBody ? await request.arrayBuffer() : undefined;
     try {
-      const upstream = await fetch(targetUrl, {
-        method: request.method,
-        headers: hostHeaders(request.headers),
-        body,
-        signal: request.signal,
-        redirect: "manual",
-      });
-      const outHeaders = new Headers(upstream.headers);
-      outHeaders.delete("transfer-encoding");
-      outHeaders.delete("content-length");
-      return new Response(upstream.body, {
-        status: upstream.status,
-        statusText: upstream.statusText,
-        headers: outHeaders,
-      });
+      return respond(await send(hostUrl));
     } catch (error) {
-      return Response.json(
-        { error: { message: error instanceof Error ? error.message : String(error), code: "host_proxy_error" } },
-        { status: 502, headers: { "cache-control": "no-store" } },
-      );
+      // O host pode ter reiniciado: esquece o endpoint morto, redescobre/relança
+      // e tenta a mesma requisição uma vez no host novo.
+      forgetHost();
+      if (!(await ensureHost()) || !hostUrl) return unavailable(error);
+      try {
+        return respond(await send(hostUrl));
+      } catch (retryError) {
+        forgetHost();
+        return unavailable(retryError);
+      }
     }
   };
 
