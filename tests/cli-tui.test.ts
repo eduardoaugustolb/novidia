@@ -11,13 +11,13 @@ import {
   type ApprovalMode,
   type RealtimeEvent,
   type SessionDetail,
-} from "../cli/src/backend-client";
+} from "../tui/src/backend-client";
 import {
   executeSlashCommand,
   matchSlashCommands,
   parseSlashCommand,
   type SlashCommandContext,
-} from "../cli/src/commands";
+} from "../tui/src/commands";
 import {
   formatApprovalModeBadge,
   formatApprovalPrompt,
@@ -28,9 +28,9 @@ import {
   stripAnsi,
   summarizeToolCall,
   toToolInputDisplay,
-} from "../cli/src/format";
-import { parseCliArgs, runOneShotPrompt } from "../cli/src/index";
-import { getCapabilities, setCapabilities, type Terminal } from "../cli/src/pi-tui";
+} from "../tui/src/format";
+import { parseCliArgs, runOneShotPrompt } from "../tui/src/index";
+import { type Terminal } from "../tui/src/pi-tui";
 import {
   MultilineInputState,
   NovidiaTui,
@@ -38,7 +38,7 @@ import {
   parseTerminalKey,
   renderStatusHeader,
   splitStdinTokens,
-} from "../cli/src/tui";
+} from "../tui/src/tui";
 
 interface MockBackendState {
   approvalMode: ApprovalMode;
@@ -51,7 +51,7 @@ interface MockBackendState {
     sessionId: string;
   }>;
   approvalOutcomes: Array<{ id: string; decision: string; approved: boolean }>;
-  sentMessages: Array<{ sessionId: string; text: string; model?: string; planMode?: boolean }>;
+  sentMessages: Array<{ sessionId: string; text: string; model?: string; planMode?: boolean; attachments?: unknown[] }>;
   cancelledSessions: string[];
   lastEventIdHeaders: Array<string | null>;
 }
@@ -194,8 +194,8 @@ function createMockBackend() {
       const msgMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/messages$/);
       if (msgMatch && req.method === "POST") {
         const sessionId = decodeURIComponent(msgMatch[1]!);
-        const body = (await req.json()) as { text: string; model?: string; planMode?: boolean };
-        state.sentMessages.push({ sessionId, text: body.text, model: body.model, planMode: body.planMode });
+        const body = (await req.json()) as Omit<MockBackendState["sentMessages"][number], "sessionId">;
+        state.sentMessages.push({ ...body, sessionId });
         const sess = state.sessions.get(sessionId);
         if (sess) {
           sess.messages.push({
@@ -603,6 +603,71 @@ async function waitFor(assertion: () => void): Promise<void> {
 }
 
 describe("slash commands & autocomplete", () => {
+  test("Ctrl+V attaches PNGs and /new clears the transcript and draft", async () => {
+    const mock = createMockBackend();
+    const client = new NovidiaBackendClient({ baseUrl: mock.url });
+    const cwd = await mkdtemp(join(tmpdir(), "novidia-new-"));
+    const session = await client.createSession({ title: "Initial", workspace: cwd });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0f8AAAAASUVORK5CYII=", "base64");
+    let clipboardHasImage = true;
+    const tui = new NovidiaTui({
+      client, session, cwd, gitBranch: "main",
+      model: "orchestrator", approvalMode: "normal",
+      readClipboard: async (format) => format === "image/png" ? (clipboardHasImage ? png : null) : "hello",
+    });
+    let input: (data: string) => void = () => {};
+    const ready = Promise.withResolvers<void>();
+    let output = "";
+    const noop = () => {};
+    const terminal: Terminal = {
+      start: (handler) => { input = handler; ready.resolve(); },
+      write: (data) => { output += data; },
+      columns: 100, rows: 30, kittyProtocolActive: false,
+      stop: noop, drainInput: async () => {}, moveBy: noop, hideCursor: noop,
+      showCursor: noop, clearLine: noop, clearFromCursor: noop, clearScreen: noop,
+      setTitle: noop, setProgress: noop,
+    };
+    const run = tui.run(terminal);
+    try {
+      await Promise.race([run, ready.promise]);
+      await waitFor(() => expect(stripAnsi(output)).toContain("What should we build today?"));
+      input("\x16");
+      await waitFor(() => expect(stripAnsi(output)).toContain("1 PNG · Esc remover"));
+      clipboardHasImage = false;
+      output = "";
+      input("\x16");
+      await waitFor(() => expect(stripAnsi(output)).toContain("hello"));
+      input("\r");
+      await waitFor(() => expect(mock.state.sentMessages.at(-1)).toMatchObject({
+        text: "hello",
+        attachments: [{ name: "clipboard-1.png", encoding: "base64", content: png.toString("base64") }],
+      }));
+      await waitFor(() => {
+        expect(stripAnsi(output)).toContain("  ❯ hello");
+        if (process.stdout.isTTY && !process.env.NO_COLOR) {
+          expect(output).toContain("\x1b[48;2;64;53;42m  \x1b[38;2;242;242;242m❯ hello");
+        }
+      });
+      clipboardHasImage = true;
+      output = "";
+      input("\x16");
+      await waitFor(() => expect(stripAnsi(output)).toContain("1 PNG · Esc remover"));
+      output = "";
+      for (const char of "/new") input(char);
+      input("\r");
+      await waitFor(() => expect(stripAnsi(output)).toContain("Started new session"));
+      const frame = stripAnsi(output);
+      expect(frame).toContain("What should we build today?");
+      expect(frame).not.toContain("❯ hello");
+      expect(frame).not.toContain("1 PNG · Esc remover");
+    } finally {
+      tui.close();
+      await run;
+      mock.stop();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   test("the composer handles model selection and file and skill mentions", async () => {
     const mock = createMockBackend();
     const client = new NovidiaBackendClient({ baseUrl: mock.url });
@@ -625,15 +690,14 @@ describe("slash commands & autocomplete", () => {
       showCursor: noop, clearLine: noop, clearFromCursor: noop, clearScreen: noop,
       setTitle: noop, setProgress: noop,
     };
-    const caps = getCapabilities();
-    setCapabilities({ ...caps, images: "kitty" });
     const run = tui.run(terminal);
     try {
       await Promise.race([run, ready.promise]);
       expect(output).toContain("\x1b[?1049h");
-      await waitFor(() => expect(output.includes("\x1b_Ga=T,") || output.includes("\x1b_Ga=t,")).toBe(true));
-      expect(output).toMatch(/│ \x1b_Ga=[Tt],/);
-      expect(output).toMatch(/\x1b\\\x1b\[100G(?:\x1b\[[\d;]+m)?│/);
+      // A marca agora é braille/texto: sem protocolo de imagem, sem desalinhamento.
+      await waitFor(() => expect(stripAnsi(output)).toContain("What should we build today?"));
+      expect(stripAnsi(output)).toContain("A pocketknife for local AI.");
+      expect(output).not.toContain("\x1b_Ga=T");
       for (const char of "/model") input(char);
       input("\r");
       await waitFor(() => expect(output).toContain("Select Model"));
@@ -671,7 +735,6 @@ describe("slash commands & autocomplete", () => {
     } finally {
       tui.close();
       await run;
-      setCapabilities(caps);
       mock.stop();
       await rm(cwd, { recursive: true, force: true });
     }
@@ -981,7 +1044,7 @@ describe("CLI argument parsing & one-shot prompt mode", () => {
 
 describe("countTerminalRows", () => {
   test("conta quebras automáticas e \\n embutidos como linhas físicas", async () => {
-    const { countTerminalRows } = await import("../cli/src/tui");
+    const { countTerminalRows } = await import("../tui/src/tui");
     expect(countTerminalRows(["abc"], 80)).toBe(1);
     expect(countTerminalRows(["x".repeat(81)], 80)).toBe(2);
     expect(countTerminalRows(["\x1b[36m/new\x1b[39m a\n  /model b"], 80)).toBe(2);
@@ -1052,5 +1115,67 @@ describe("/update and TUI update notice", () => {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+describe("home screen & composer chrome", () => {
+  test("renderHomeScreen centers the engraving and keeps the brand copy", async () => {
+    const { renderHomeScreen } = await import("../tui/src/home");
+    const lines = renderHomeScreen({
+      cwd: "/home/dev/projects/novidia",
+      gitBranch: "main",
+      sessionId: "sess-1",
+      model: "orchestrator",
+      approvalMode: "normal",
+      backendUrl: "http://127.0.0.1:8788",
+      width: 80,
+      rows: 32,
+      color: false,
+    });
+    const plain = lines.join("\n");
+    expect(plain).toContain("Novidia");
+    expect(plain).toContain("A pocketknife for local AI.");
+    expect(plain).toContain("What should we build today?");
+    expect(plain).toContain("/help commands");
+    // Primeira linha da gravura braille: texto alinhado ao restante da TUI.
+    expect(lines.some((line) => line.trimStart().startsWith("⠰"))).toBe(true);
+    expect(plain).not.toContain("\x1b");
+  });
+
+  test("renderHomeScreen omits the engraving when the viewport is short", async () => {
+    const { renderHomeScreen } = await import("../tui/src/home");
+    const lines = renderHomeScreen({
+      cwd: "/tmp/proj",
+      gitBranch: null,
+      sessionId: "sess-1",
+      model: "orchestrator",
+      approvalMode: "normal",
+      backendUrl: "http://127.0.0.1:8788",
+      width: 80,
+      rows: 12,
+      color: false,
+    });
+    expect(lines.join("\n")).not.toContain("⠰");
+    expect(lines.join("\n")).toContain("What should we build today?");
+  });
+
+  test("composer hints switch between send and running states", async () => {
+    const { renderComposerHints } = await import("../tui/src/home");
+    const idle = renderComposerHints({
+      model: "orchestrator",
+      approvalMode: "normal",
+      running: false,
+      width: 60,
+      color: false,
+    });
+    const running = renderComposerHints({
+      model: "orchestrator",
+      approvalMode: "normal",
+      running: true,
+      width: 60,
+      color: false,
+    });
+    expect(idle).toContain("enviar");
+    expect(running).toContain("Esc cancela");
   });
 });

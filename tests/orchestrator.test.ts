@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import type { BrowserContext } from "playwright";
-import { openDashboardState } from "../src/dashboard-state";
-import { createHandler, type Dashboard, type Step } from "../src/http";
-import { allModels, type Model } from "../src/models";
-import { createOrchestrator, classifyRequestTask, defaultOrchestratorConfig } from "../src/proxy/orchestrator";
+import { openDashboardState } from "../backend/dashboard-state";
+import { createHandler, type Dashboard, type Step } from "../backend/http";
+import { allModels, type Model } from "../backend/models";
+import { createOrchestrator, classifyRequestTask, defaultOrchestratorConfig } from "../backend/proxy/orchestrator";
 
 function makeDashboard(): { dashboard: Dashboard; state: ReturnType<typeof openDashboardState> } {
   const state = openDashboardState(":memory:");
