@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import type { BrowserContext } from "playwright";
-import { openDashboardState } from "../src/dashboard-state";
-import { createHandler, type Dashboard, type Step } from "../src/http";
-import { buildBenchmarkSnapshot } from "../src/proxy/benchmarks";
-import { OrchestratorTimeoutError, defaults, UpstreamError } from "../src/proxy/failures";
-import { createRunner } from "../src/proxy/generation";
+import { openDashboardState } from "../backend/dashboard-state";
+import { createHandler, type Dashboard, type Step } from "../backend/http";
+import { buildBenchmarkSnapshot } from "../backend/proxy/benchmarks";
+import { OrchestratorTimeoutError, defaults, UpstreamError } from "../backend/proxy/failures";
+import { createRunner } from "../backend/proxy/generation";
 
 const model = "minimaxai/minimax-m3.1-flash";
 const secondModel = "z-ai/glm5";

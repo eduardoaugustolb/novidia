@@ -4,17 +4,23 @@ O Novidia oferece três interfaces locais conectadas ao mesmo backend em `http:/
 
 ## CLI Interativa TUI (`novidia` / `bun run cli`)
 
-Inspirada na experiência de terminal do `MoonshotAI/kimi-code`, a CLI (`cli/src/`) oferece um editor multi-linha, detecção de paste-burst, cards estruturados de tool calls/results, diffs por turno e sincronização em tempo real com o backend. Se instalada via [`install-cli.sh`](../install-cli.sh), use diretamente o comando global `novidia` (ou `novidia-backend` para gerenciar/autenticar o backend compartilhado).
+Inspirada na experiência de terminal do `MoonshotAI/kimi-code`, a CLI (`tui/src/`) oferece um editor multi-linha, detecção de paste-burst, cards estruturados de tool calls/results, diffs por turno e sincronização em tempo real com o backend. Se instalada via [`install-cli.sh`](../install-cli.sh), use diretamente o comando global `novidia` (ou `novidia-backend` para gerenciar/autenticar o backend compartilhado).
 
 A interface interativa abre em tela cheia, com histórico rolável acima do editor. A CLI e o Desktop são clientes do [harness compartilhado do Novidia](architecture.md#harness-rust-compartilhado-novidia-host--novidia-runtime), que controla as sessões, monta o contexto e executa o loop do agente.
 
-O cabeçalho mostra a gravura oficial do canivete em terminais compatíveis com o protocolo de imagens Kitty. Em outros terminais, mostra o nome do Novidia.
+A tela inicial centraliza a gravura do canivete em braille, a marca, a diretriz *A pocketknife for local AI.* e a saudação *What should we build today?*, com o diretório, a branch, o modelo e o modo abaixo. A gravura é revelada linha a linha na abertura; defina `NO_MOTION=1` para abrir já completa. A marca é texto (não depende do protocolo de imagens do terminal), então acompanha o alinhamento do restante da TUI.
+
+O composer tem moldura arredondada em bronze, placeholder e uma linha de atalhos. As mensagens enviadas aparecem em blocos com fundo bronze escuro, margens internas e o rótulo `You` em tom quente. A marca na barra de status tem um brilho periódico, que também respeita `NO_MOTION=1`.
+
+`Ctrl+V` cola texto ou adiciona imagens PNG ao rascunho, com limite total de 1 MiB por envio. No Linux, a TUI usa `wl-paste` no Wayland ou `xclip` no X11. A imagem só sai da TUI ao enviar a mensagem, quando segue em base64 para o backend configurado. O host grava os arquivos em `attachments/` no workspace e disponibiliza ao agente o caminho e os metadados.
+
+`/new` limpa o histórico exibido e volta para a home da nova sessão. `/sessions <id>` faz o mesmo e reidrata as mensagens da sessão escolhida.
 
 ### Opções de linha de comando
 
 ```sh
 bun run cli [opções]
-bun run cli --prompt "Explique src/backend-hub.ts" --model orchestrator
+bun run cli --prompt "Explique backend/backend-hub.ts" --model orchestrator
 ```
 
 | Flag | Descrição |
@@ -36,6 +42,8 @@ bun run cli --prompt "Explique src/backend-hub.ts" --model orchestrator
 | `Alt+M` | Abre o seletor interativo de modelos. `Ctrl+M` também funciona em terminais com suporte a teclas estendidas |
 | `Ctrl+C` | Cancela o turno ativo (pressione novamente ou quando ocioso para sair) |
 | `Ctrl+L` | Redesenha a tela |
+| `Ctrl+V` | Cola texto ou adiciona uma imagem PNG ao rascunho |
+| `Esc` | Remove a última imagem do rascunho, ou fecha o seletor de modelos quando aberto |
 | `Shift+Enter` / `Alt+Enter` / `Ctrl+J` | Insere quebra de linha no prompt |
 | `Tab` | Autocompleta comandos `/slash`, arquivos com `@` e skills com `$` |
 

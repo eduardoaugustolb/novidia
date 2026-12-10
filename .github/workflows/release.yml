@@ -111,7 +111,7 @@ jobs:
           mkdir -p dist
           ARCHIVE="novidia-backend-v${VERSION}.tar.gz"
           git archive --format=tar.gz -o "dist/${ARCHIVE}" HEAD -- \
-            src/ dashboard/ cli/src/ brand/ package.json bun.lock
+            backend/ dashboard/ cli/src/ brand/ package.json bun.lock
           (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
           if [[ ! -f dist/novidia-app-x86_64.AppImage.sha256 ]]; then
             (cd dist && sha256sum novidia-app-x86_64.AppImage > novidia-app-x86_64.AppImage.sha256)

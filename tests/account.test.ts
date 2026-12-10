@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 import {
   accountIdentityPath, captureAccountIdentity, extractAccountIdentity, readAccountIdentity, writeAccountIdentity,
-} from "../src/playground/account";
-import { attachLoginRecorder, readLoginFlow, replayLogin } from "../src/playground/login-flow";
+} from "../backend/playground/account";
+import { attachLoginRecorder, readLoginFlow, replayLogin } from "../backend/playground/login-flow";
 
 const executablePath = process.env.CHROMIUM_PATH || Bun.which("chromium") || undefined;
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");

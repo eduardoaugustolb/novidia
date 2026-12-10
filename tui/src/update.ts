@@ -116,6 +116,7 @@ async function defaultSpawn(cmd: string[], opts: { cwd: string }) {
 }
 
 async function findExtractedCliSrc(extractDir: string): Promise<string | null> {
+  // Novo layout (cli/src/) com fallback para o layout legado (cli/src com index.ts na raiz do repo antigo).
   if (existsSync(join(extractDir, "cli", "src", "index.ts"))) {
     return join(extractDir, "cli", "src");
   }

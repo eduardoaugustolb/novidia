@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { createSupervisor, spawnBunCoreProcess, validateCoreModules, type CoreProcess } from "../src/supervisor";
+import { createSupervisor, spawnBunCoreProcess, validateCoreModules, type CoreProcess } from "../backend/supervisor";
 
 function startMockCore(
   tag: string,

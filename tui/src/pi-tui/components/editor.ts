@@ -21,6 +21,7 @@ import {
 	getWordSegmenter,
 	isWhitespaceChar,
 	sliceByColumn,
+	truncateToWidth,
 	visibleWidth,
 } from "../utils.ts";
 import { findWordBackward, findWordForward } from "../word-navigation.ts";
@@ -250,12 +251,17 @@ interface LayoutLine {
 export interface EditorTheme {
 	borderColor: (str: string) => string;
 	selectList: SelectListTheme;
+	placeholderColor?: (str: string) => string;
 }
 
 export interface EditorOptions {
 	paddingX?: number;
 	autocompleteMaxVisible?: number;
 	disablePasteBurst?: boolean;
+	/** Texto exibido quando o buffer está vazio. */
+	placeholder?: string;
+	/** Não desenha as réguas superior/inferior (o host fornece a moldura). */
+	borderless?: boolean;
 	/**
 	 * When true, typing `/` after whitespace mid-input also auto-triggers
 	 * autocomplete, so providers can offer inline completions (e.g. inline
@@ -372,6 +378,9 @@ export class Editor implements Component, Focusable {
 	private pasteBurst = new PasteBurst();
 	private disablePasteBurst: boolean = false;
 	private inlineSlashTrigger: boolean = false;
+	private placeholder: string;
+	private borderless: boolean;
+	private placeholderColor: (str: string) => string;
 
 	// Prompt history for up/down navigation
 	private history: string[] = [];
@@ -430,6 +439,9 @@ export class Editor implements Component, Focusable {
 		this.autocompleteMaxVisible = Number.isFinite(maxVisible) ? Math.max(3, Math.min(20, Math.floor(maxVisible))) : 5;
 		this.disablePasteBurst = options.disablePasteBurst ?? false;
 		this.inlineSlashTrigger = options.inlineSlashTrigger ?? false;
+		this.placeholder = options.placeholder ?? "";
+		this.borderless = options.borderless ?? false;
+		this.placeholderColor = theme.placeholderColor ?? ((text) => `\x1b[2m${text}\x1b[22m`);
 	}
 
 	/** Set of currently valid paste IDs, for marker-aware segmentation. */
@@ -676,7 +688,7 @@ export class Editor implements Component, Focusable {
 		const rightPadding = leftPadding;
 
 		// Render top border (with scroll indicator if scrolled down)
-		result.push(this.renderTopBorder(width, this.scrollOffset));
+		if (!this.borderless) result.push(this.renderTopBorder(width, this.scrollOffset));
 
 		// Render each visible layout line
 		// Emit hardware cursor marker when focused so TUI can position the
@@ -707,10 +719,18 @@ export class Editor implements Component, Focusable {
 					displayText = before + marker + cursor + restAfter;
 					// lineVisibleWidth stays the same - we're replacing, not adding
 				} else {
-					// Cursor is at the end - add highlighted space
+					// Cursor is at the end - add highlighted space. When the buffer
+					// is empty, the host placeholder follows the cursor.
 					const cursor = renderFakeCursor(" ");
-					displayText = before + marker + cursor;
-					lineVisibleWidth = lineVisibleWidth + 1;
+					const placeholderText =
+						this.placeholder && this.getText().length === 0
+							? this.placeholderColor(
+									` ${truncateToWidth(this.placeholder, Math.max(0, contentWidth - 2), "")}`,
+								)
+							: "";
+					displayText = before + marker + cursor + placeholderText;
+					lineVisibleWidth =
+						lineVisibleWidth + 1 + visibleWidth(placeholderText);
 					// If cursor overflows content width into the padding, flag it
 					if (lineVisibleWidth > contentWidth && paddingX > 0) {
 						cursorInPadding = true;
@@ -728,7 +748,7 @@ export class Editor implements Component, Focusable {
 
 		// Render bottom border (with scroll indicator if more content below)
 		const linesBelow = layoutLines.length - (this.scrollOffset + visibleLines.length);
-		result.push(this.renderBottomBorder(width, linesBelow));
+		if (!this.borderless) result.push(this.renderBottomBorder(width, linesBelow));
 
 		// Add autocomplete list if active
 		this.renderedAutocompleteHeight = 0;
@@ -746,7 +766,7 @@ export class Editor implements Component, Focusable {
 	}
 
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-		const autocompleteStartRow = this.renderedVisibleLineCount + 2;
+		const autocompleteStartRow = this.renderedVisibleLineCount + (this.borderless ? 1 : 2);
 		if (
 			this.autocompleteState &&
 			this.autocompleteList &&
