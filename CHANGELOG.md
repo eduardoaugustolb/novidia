@@ -18,6 +18,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- A CLI/TUI mantém as respostas em tempo real na conversa que as originou, mesmo quando outro chat está aberto.
+
 - O backend conecta ao host Rust descoberto depois do start e começa a propagar os eventos de sessão em `/api/events`; a CLI deixa de ficar presa em `Requesting...` quando o backend sobe antes do Desktop. Se o host cair ou reiniciar, a próxima requisição redescobre/relança o host e repete uma vez.
 - `/new` agora limpa o histórico exibido, descarta o estado do turno e volta para a home da nova sessão; antes só criava a sessão no backend e deixava a conversa anterior na tela. `/sessions <id>` também limpa a tela e reidrata até 60 mensagens da sessão escolhida.
 - A gravura da CLI deixou de ser um PNG enviado pelo protocolo Kitty em células de 16×5. O desalinhamento em relação à borda e ao texto desapareceu porque a marca passou a ser braille/texto, com largura calculada pela própria TUI.

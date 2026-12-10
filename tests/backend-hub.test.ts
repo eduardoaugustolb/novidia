@@ -7,6 +7,7 @@ import { createBackendHub, type BackendWsData } from "../backend/backend-hub";
 import { openDashboardState } from "../backend/dashboard-state";
 import { createHandler, createProxy, type Dashboard, type Step } from "../backend/http";
 import { createSupervisor, type CoreProcess } from "../backend/supervisor";
+import { SseFrameParser } from "../tui/src/backend-client";
 
 function makeDashboard(dbPath = ":memory:"): { dashboard: Dashboard; state: ReturnType<typeof openDashboardState> } {
   const state = openDashboardState(dbPath);
@@ -122,8 +123,8 @@ function startFakeRustHost() {
     },
   });
 
-  const pushHostEvent = (id: number, type: string, data: unknown) => {
-    const frame = `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify({ id, type, data })}\n\n`;
+  const pushHostEvent = (id: number, type: string, data: unknown, sessionId?: string) => {
+    const frame = `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify({ id, type, data, sessionId })}\n\n`;
     for (const listener of [...eventSubscribers]) listener(frame);
   };
 
@@ -314,7 +315,7 @@ test("conecta a um host descoberto depois do start e propaga os eventos da sess√
     const decoder = new TextDecoder();
 
     await Bun.sleep(100);
-    fakeHost.pushHostEvent(42, "assistant.delta", { text: "resposta do host" });
+    fakeHost.pushHostEvent(42, "assistant.delta", { text: "resposta do host" }, "sess-2");
 
     let buffer = "";
     const deadline = Date.now() + 1_500;
@@ -327,8 +328,11 @@ test("conecta a um host descoberto depois do start e propaga os eventos da sess√
       if (buffer.includes("assistant.delta")) break;
     }
     abortSse.abort();
-    expect(buffer).toContain("event: assistant.delta");
-    expect(buffer).toContain("resposta do host");
+    expect(new SseFrameParser().feed(buffer)).toContainEqual(expect.objectContaining({
+      type: "assistant.delta",
+      sessionId: "sess-2",
+      data: { text: "resposta do host" },
+    }));
 
     // Host morre e outro assume: a pr√≥xima requisi√ß√£o proxiada redescobre e repete uma vez.
     fakeHost.stop();
