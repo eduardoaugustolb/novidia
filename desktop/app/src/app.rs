@@ -60,9 +60,15 @@ fn classify_toast(message: &str) -> ToastKind {
 fn session_status_from_agent_event(kind: &str) -> Option<&'static str> {
     match kind {
         "agent.started" => Some("running"),
-        "agent.done" | "agent.finished" => Some("idle"),
+        "agent.done" | "agent.finished" | "session.cancelled" => Some("idle"),
         "agent.error" => Some("failed"),
         _ => None,
+    }
+}
+
+fn set_session_status(sessions: &mut [HostSession], id: &str, status: &str) {
+    if let Some(session) = sessions.iter_mut().find(|session| session.id == id) {
+        session.status = status.to_string();
     }
 }
 
@@ -1789,12 +1795,20 @@ impl Playground {
     }
 
     fn handle_global_sse_event(&mut self, event: GlobalSseEvent, cx: &mut Context<Self>) {
-        if let (Some(id), Some(status)) = (
-            event.session_id.as_deref(),
-            session_status_from_agent_event(&event.kind),
-        ) && let Some(session) = self.sessions.iter_mut().find(|session| session.id == id)
-        {
-            session.status = status.to_string();
+        if let Some(status) = session_status_from_agent_event(&event.kind) {
+            if let Some(id) = event.session_id.as_deref() {
+                set_session_status(&mut self.sessions, id, status);
+                if status != "running" {
+                    if let Some(approvals) = &mut self.approvals {
+                        approvals.retain(|approval| approval.session_id.as_deref() != Some(id));
+                    }
+                    if let Some(questions) = &mut self.questions {
+                        questions.retain(|question| question.session_id != id);
+                    }
+                }
+            } else {
+                self.refresh_sessions_async(cx);
+            }
         }
         match event.kind.as_str() {
             "backend.state" => {
@@ -1933,9 +1947,11 @@ impl Playground {
                         approval.session_id = event.session_id.clone();
                     }
                     let target_session = approval.session_id.clone();
-                    if self.active_session.as_deref() == target_session.as_deref()
-                        || target_session.is_none()
-                    {
+                    if target_session.is_none() {
+                        self.refresh_approvals_async(cx);
+                        return;
+                    }
+                    if self.active_session.as_deref() == target_session.as_deref() {
                         self.pending_approval = Some(HostApproval {
                             id: approval.id.clone(),
                             tool: approval.tool.clone(),
@@ -1956,6 +1972,13 @@ impl Playground {
                 }
             }
             "approval.resolved" => {
+                if let Some(id) = event.session_id.as_deref()
+                    && self.sessions.iter().any(|session| {
+                        session.id == id && session.status == "waiting_approval"
+                    })
+                {
+                    set_session_status(&mut self.sessions, id, "running");
+                }
                 let resolved_id = event
                     .data
                     .get("id")
@@ -3465,6 +3488,7 @@ impl Playground {
                 if !app.sessions.iter().any(|existing| existing.id == id) {
                     app.sessions.insert(0, session);
                 }
+                set_session_status(&mut app.sessions, &id, "running");
                 // Abre o stream SSE antes de disparar o POST para não perder deltas iniciais.
                 app.open_stream(id.clone(), cx);
                 cx.notify();
@@ -3493,9 +3517,12 @@ impl Playground {
 
             if let Err(error) = result {
                 let _ = this.update(cx, |app, cx| {
-                    app.sending = false;
-                    app.turn_started_at = None;
-                    app.messages.clear();
+                    set_session_status(&mut app.sessions, &id, "idle");
+                    if app.active_session.as_deref() == Some(id.as_str()) {
+                        app.sending = false;
+                        app.turn_started_at = None;
+                        app.messages.clear();
+                    }
                     restore_pending_images(images);
                     app.draft = trimmed;
                     app.notify_toast(format!("Falha ao enviar: {}", error), cx);
@@ -3593,11 +3620,11 @@ impl Playground {
 
     fn select_session_without_history(&mut self, id: String, cx: &mut Context<Self>) {
         let changed = self.active_session.as_deref() != Some(id.as_str());
-        let session_workspace = self
-            .sessions
-            .iter()
-            .find(|s| s.id == id)
-            .and_then(|s| s.workspace.clone());
+        let session = self.sessions.iter().find(|session| session.id == id);
+        let session_workspace = session.and_then(|session| session.workspace.clone());
+        let session_running = session.is_some_and(|session| {
+            matches!(session.status.as_str(), "running" | "busy" | "waiting_approval")
+        });
         if let Some(ws_raw) = session_workspace {
             let ws_path = std::path::PathBuf::from(&ws_raw);
             if ws_path.is_dir()
@@ -3618,7 +3645,7 @@ impl Playground {
             self.pending_approval = None;
             self.live_text.clear();
             self.tool_events.clear();
-            self.sending = false;
+            self.sending = session_running;
             self.turn_started_at = None;
             self.turn_first_token_at = None;
             self.turn_tool_count = 0;
@@ -4233,6 +4260,7 @@ impl Playground {
         }
         self.chat_scroll.scroll_to_bottom();
         crate::ui::conversation::scroll_to_bottom();
+        set_session_status(&mut self.sessions, &session, "running");
         self.open_stream(session.clone(), cx);
         cx.notify();
 
@@ -4261,6 +4289,7 @@ impl Playground {
                 .await;
             if let Err(error) = result {
                 let _ = this.update(cx, |app, cx| {
+                    set_session_status(&mut app.sessions, &session, "idle");
                     if app.active_session.as_deref() == Some(session.as_str()) {
                         app.sending = false;
                         app.turn_started_at = None;
@@ -4615,10 +4644,27 @@ mod tests {
     }
 
     #[test]
-    fn agent_events_track_background_session_activity() {
-        assert_eq!(session_status_from_agent_event("agent.started"), Some("running"));
-        assert_eq!(session_status_from_agent_event("agent.done"), Some("idle"));
-        assert_eq!(session_status_from_agent_event("agent.error"), Some("failed"));
+    fn agent_events_update_only_the_session_identified_by_the_host() {
+        let mut sessions = ["background", "open"].map(|id| HostSession {
+            id: id.to_string(),
+            status: "idle".to_string(),
+            ..Default::default()
+        });
+        for (kind, status) in [
+            ("agent.started", "running"),
+            ("agent.done", "idle"),
+            ("agent.started", "running"),
+            ("agent.error", "failed"),
+            ("session.cancelled", "idle"),
+        ] {
+            set_session_status(
+                &mut sessions,
+                "background",
+                session_status_from_agent_event(kind).expect("evento de ciclo de vida"),
+            );
+            assert_eq!(sessions[0].status, status);
+            assert_eq!(sessions[1].status, "idle");
+        }
         assert_eq!(session_status_from_agent_event("assistant.delta"), None);
     }
 

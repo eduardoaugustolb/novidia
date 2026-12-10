@@ -61,6 +61,7 @@ const HOP_BY_HOP_AND_BROWSER_ORIGIN = new Set([
 export type RealtimeBusEvent = {
   id: number;
   type: string;
+  sessionId?: string;
   data: unknown;
   at: string;
 };
@@ -270,10 +271,11 @@ export function createBackendHub(options: BackendHubOptions = {}) {
 
   const totalClients = () => sseSubscribers.size + wsClients.size;
 
-  const publish = (type: string, data: unknown): RealtimeBusEvent => {
+  const publish = (type: string, data: unknown, sessionId?: string): RealtimeBusEvent => {
     const event: RealtimeBusEvent = {
       id: ++nextEventId,
       type,
+      ...(sessionId ? { sessionId } : {}),
       data,
       at: new Date().toISOString(),
     };
@@ -713,11 +715,15 @@ export function createBackendHub(options: BackendHubOptions = {}) {
               || (parsedData && typeof parsedData === "object" && typeof (parsedData as Record<string, unknown>).type === "string"
                 ? String((parsedData as Record<string, unknown>).type)
                 : "host.event");
-            const payload = parsedData && typeof parsedData === "object" && "data" in (parsedData as Record<string, unknown>) && parsedType !== "host.event"
-              ? (parsedData as Record<string, unknown>).data
+            const envelope = parsedData && typeof parsedData === "object"
+              ? parsedData as Record<string, unknown>
+              : undefined;
+            const payload = envelope && "data" in envelope && parsedType !== "host.event"
+              ? envelope.data
               : parsedData;
+            const sessionId = envelope?.sessionId ?? envelope?.session_id;
             if (eventId) lastUpstreamEventId = eventId;
-            publish(parsedType, payload);
+            publish(parsedType, payload, typeof sessionId === "string" ? sessionId : undefined);
             eventType = "";
             eventId = "";
             dataLines = [];

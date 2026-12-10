@@ -1416,39 +1416,7 @@ fn session_item(
             }),
         );
 
-    // Dot de execução / sessão ativa
-    row = row.child(
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(10.))
-            .flex_none()
-            .when(attention != SessionAttention::Idle || active, |this| {
-                let (color, pulse) = match attention {
-                    SessionAttention::Waiting => (p.state_warn, true),
-                    SessionAttention::Running => (p.state_business_primary, true),
-                    SessionAttention::Idle => (p.session_active_dot, false),
-                };
-                let dot = div().size(px(6.)).rounded_full().bg(color);
-                if pulse && !app.reduced_motion {
-                    this.child(
-                        dot.with_animation(
-                            SharedString::from(format!("sidebar-attention-{}", session.id)),
-                            Animation::new(DURATION_CURSOR)
-                                .repeat()
-                                .with_easing(ease_out_apple),
-                            move |element, delta| {
-                                let breath = (delta * std::f32::consts::PI * 2.0).cos() * 0.5 + 0.5;
-                                element.opacity(0.35 + 0.65 * breath)
-                            },
-                        ),
-                    )
-                } else {
-                    this.child(dot)
-                }
-            }),
-    );
+    row = row.child(session_indicator(&session.id, attention, active, app.reduced_motion, cx));
 
     row = row.child(
         div()
@@ -1471,11 +1439,7 @@ fn session_item(
             } else {
                 p.label_primary
             })
-            .child(div().min_w_0().truncate().child(title))
-            // Indicador de atividade: pulso de "digitando" junto ao nome.
-            .when(attention == SessionAttention::Running, |this| {
-                this.child(typing_pulse(&session.id, app.reduced_motion))
-            }),
+            .child(div().min_w_0().truncate().child(title)),
     );
 
     // Ações da sessão: um único botão "⋯" que abre o menu de contexto.
@@ -1550,6 +1514,50 @@ fn row_mini_action(
         "Opções da conversa",
         cx,
     )
+}
+
+fn session_indicator(
+    session_id: &str,
+    attention: SessionAttention,
+    active: bool,
+    reduced_motion: bool,
+    cx: &Context<Playground>,
+) -> Stateful<Div> {
+    let p = palette();
+    let id = SharedString::from(format!("session-indicator-{session_id}"));
+    let slot = div()
+        .id(id.clone())
+        .w(px(16.))
+        .h(px(18.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center();
+    let (badge, label) = match attention {
+        SessionAttention::Idle => {
+            return slot.when(active, |slot| {
+                slot.child(div().size(px(5.)).rounded_full().bg(p.session_active_dot))
+            });
+        }
+        SessionAttention::Running => (typing_pulse(session_id, reduced_motion), "Agente em atividade"),
+        SessionAttention::Waiting => (
+            div().flex().items_center().justify_center().size(px(14.))
+                .border_1().border_color(p.state_warn).rounded_full()
+                .bg(p.approval_amber_wash).text_size(px(10.)).line_height(px(12.))
+                .font_weight(FontWeight::BOLD).text_color(p.state_warn).child("!"),
+            "Aguardando sua ação",
+        ),
+    };
+    let badge = if reduced_motion {
+        badge.into_any_element()
+    } else {
+        badge.with_animation(
+            SharedString::from(format!("{id}-{attention:?}")),
+            Animation::new(DURATION_POPOVER).with_easing(ease_out_apple),
+            |badge, progress| badge.opacity(0.35 + 0.65 * progress),
+        ).into_any_element()
+    };
+    crate::ui::widgets::icon_tooltip(slot.child(badge), id, label, cx)
 }
 
 /// Pulso de "digitando" (três pontos) exibido ao lado do nome enquanto a

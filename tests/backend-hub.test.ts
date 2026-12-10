@@ -122,8 +122,8 @@ function startFakeRustHost() {
     },
   });
 
-  const pushHostEvent = (id: number, type: string, data: unknown) => {
-    const frame = `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify({ id, type, data })}\n\n`;
+  const pushHostEvent = (id: number, type: string, data: unknown, sessionId?: string) => {
+    const frame = `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify({ id, type, data, sessionId })}\n\n`;
     for (const listener of [...eventSubscribers]) listener(frame);
   };
 
@@ -417,9 +417,9 @@ test("barramento /api/events reproduz Last-Event-ID, propaga eventos do host Rus
     const reader = sseRes.body!.getReader();
     const decoder = new TextDecoder();
 
-    fakeHost.pushHostEvent(10, "tool.completed", { tool: "edit_file", ok: true });
+    fakeHost.pushHostEvent(10, "tool.completed", { tool: "edit_file", ok: true }, "sess-1");
     await Bun.sleep(100);
-    expect(receivedWs.some(m => m.type === "tool.completed" && m.data?.tool === "edit_file")).toBe(true);
+    expect(receivedWs.some(m => m.type === "tool.completed" && m.sessionId === "sess-1" && m.data?.tool === "edit_file")).toBe(true);
 
     let sseBuffer = "";
     const deadline = Date.now() + 1_500;
@@ -432,6 +432,7 @@ test("barramento /api/events reproduz Last-Event-ID, propaga eventos do host Rus
       if (sseBuffer.includes("tool.completed")) break;
     }
     expect(sseBuffer).toContain("event: tool.completed");
+    expect(sseBuffer).toContain('"sessionId":"sess-1"');
     abortSse.abort();
 
     // 3. Replay via Last-Event-ID no /api/events
