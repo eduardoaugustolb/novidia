@@ -642,7 +642,12 @@ describe("slash commands & autocomplete", () => {
         text: "hello",
         attachments: [{ name: "clipboard-1.png", encoding: "base64", content: png.toString("base64") }],
       }));
-      await waitFor(() => expect(stripAnsi(output)).toContain("❯ hello"));
+      await waitFor(() => {
+        expect(stripAnsi(output)).toContain("  ❯ hello");
+        if (process.stdout.isTTY && !process.env.NO_COLOR) {
+          expect(output).toContain("\x1b[48;2;64;53;42m  \x1b[38;2;242;242;242m❯ hello");
+        }
+      });
       clipboardHasImage = true;
       output = "";
       input("\x16");

@@ -10,7 +10,7 @@ A interface interativa abre em tela cheia, com histórico rolável acima do edit
 
 A tela inicial centraliza a gravura do canivete em braille, a marca, a diretriz *A pocketknife for local AI.* e a saudação *What should we build today?*, com o diretório, a branch, o modelo e o modo abaixo. A gravura é revelada linha a linha na abertura; defina `NO_MOTION=1` para abrir já completa. A marca é texto (não depende do protocolo de imagens do terminal), então acompanha o alinhamento do restante da TUI.
 
-O composer tem moldura arredondada em bronze, placeholder e uma linha de atalhos. As mensagens enviadas aparecem com o rótulo `You` em tom quente. A marca na barra de status tem um brilho periódico, que também respeita `NO_MOTION=1`.
+O composer tem moldura arredondada em bronze, placeholder e uma linha de atalhos. As mensagens enviadas aparecem em blocos com fundo bronze escuro, margens internas e o rótulo `You` em tom quente. A marca na barra de status tem um brilho periódico, que também respeita `NO_MOTION=1`.
 
 `Ctrl+V` cola texto ou adiciona imagens PNG ao rascunho, com limite total de 1 MiB por envio. No Linux, a TUI usa `wl-paste` no Wayland ou `xclip` no X11. A imagem só sai da TUI ao enviar a mensagem, quando segue em base64 para o backend configurado. O host grava os arquivos em `attachments/` no workspace e disponibiliza ao agente o caminho e os metadados.
 

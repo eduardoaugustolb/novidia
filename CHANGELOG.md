@@ -9,7 +9,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 ### Adicionado
 
 - A CLI/TUI ganhou uma tela inicial própria: gravura do canivete em braille, centralizada e alinhada à baseline do terminal, saudação `What should we build today?` e a diretriz `A pocketknife for local AI.` A gravura é revelada linha a linha na abertura como assinatura visual (desativável com `NO_MOTION=1`).
-- O composer tem moldura arredondada em bronze, placeholder e uma linha de atalhos. As mensagens do usuário ganharam o rótulo `You` e a marca na barra de status ganhou um brilho periódico que respeita `NO_MOTION=1`.
+- O composer tem moldura arredondada em bronze, placeholder e uma linha de atalhos. As mensagens do usuário aparecem em blocos com fundo bronze escuro e rótulo `You`, e a marca na barra de status tem um brilho periódico que respeita `NO_MOTION=1`.
 - `Ctrl+V` cola texto ou anexa imagens PNG no composer. `Esc` remove a última imagem do rascunho.
 - O autocomplete do composer cobre arquivos com `@` e skills com `$`.
 - O harness compartilhado carrega skills, servidores MCP, hooks e instruções de `.agents` e `.novidia`, com configuração global e isolamento por workspace.

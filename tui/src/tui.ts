@@ -1033,8 +1033,13 @@ export class NovidiaTui {
     }
   }
 
-  private formatUserMessage(text: string): string {
-    return `${bold(fg("warm", "You", this.color), this.color)}\n${fg("warm", "❯ ", this.color)}${text}`;
+  private userMessage(text: string): Text {
+    const color = this.color;
+    const label = bold(fg("warm", "You", color), color);
+    const body = fg("ink", `❯ ${text}`, color);
+    return new Text(`${label}\n${body}`, 2, 1, color
+      ? (line) => `\x1b[48;2;64;53;42m${line}\x1b[49m`
+      : undefined);
   }
 
   private syncAutocomplete(): void {
@@ -1130,7 +1135,7 @@ export class NovidiaTui {
         const text = (message.text ?? "").trim();
         if (!text) continue;
         if (message.role === "user") {
-          transcript.addChild(new Text(this.formatUserMessage(text), 0, 0));
+          transcript.addChild(this.userMessage(text));
         } else if (message.role === "assistant") {
           transcript.addChild(
             new Text(formatMarkdownHighlights(text, { color: this.color }), 0, 0),
@@ -1854,7 +1859,12 @@ export class NovidiaTui {
     const sessionId = this.session.id;
     const images = this.draftImages.splice(0);
     const attachmentLabel = images.length ? `[${images.length} PNG]` : "";
-    this.writeLogLine(this.formatUserMessage([text, attachmentLabel].filter(Boolean).join(" ")));
+    const message = [text, attachmentLabel].filter(Boolean).join(" ");
+    if (this.piTranscript) {
+      this.piTranscript.addChild(this.userMessage(message));
+    } else {
+      this.writeLogLine(`You\n❯ ${message}`);
+    }
     this.running = true;
     this.turnDiffs = [];
     this.streamingReasoning = false;
