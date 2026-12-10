@@ -279,15 +279,20 @@ async function defaultSpawn(
   return { exitCode, stdout, stderr };
 }
 
+function looksLikeRepoRoot(dir: string): boolean {
+  return existsSync(join(dir, "backend", "cli.ts")) && existsSync(join(dir, "package.json"));
+}
+
 async function findExtractedRoot(extractDir: string): Promise<string | null> {
-  if (existsSync(join(extractDir, "src", "cli.ts")) && existsSync(join(extractDir, "package.json"))) {
+  // Novo layout (backend/) com fallback para o layout legado (src/).
+  if (looksLikeRepoRoot(extractDir) || (existsSync(join(extractDir, "src", "cli.ts")) && existsSync(join(extractDir, "package.json")))) {
     return extractDir;
   }
   const entries = await readdir(extractDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const candidate = join(extractDir, entry.name);
-    if (existsSync(join(candidate, "src", "cli.ts")) && existsSync(join(candidate, "package.json"))) {
+    if (looksLikeRepoRoot(candidate) || (existsSync(join(candidate, "src", "cli.ts")) && existsSync(join(candidate, "package.json")))) {
       return candidate;
     }
   }

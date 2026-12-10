@@ -10,7 +10,7 @@ import {
   fetchLatestRelease,
   isValidReleaseTag,
   parseVersion,
-} from "../src/updater";
+} from "../backend/updater";
 
 const tempDirs: string[] = [];
 

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { BrowserContext } from "playwright";
-import { createHandler, parseKeysFile, planKeySync, warmPage, type Dashboard, type KeyInventory, type NvidiaApiSource, type Step } from "../src/http";
-import { adapters } from "../src/models";
-import { identityVariant, resetIdentityVariant } from "../src/identity";
+import { createHandler, parseKeysFile, planKeySync, warmPage, type Dashboard, type KeyInventory, type NvidiaApiSource, type Step } from "../backend/http";
+import { adapters } from "../backend/models";
+import { identityVariant, resetIdentityVariant } from "../backend/identity";
 
 const model = "minimaxai/minimax-m3.1-flash";
 

@@ -191,6 +191,8 @@ Interactive Keys:
   Alt+M                   Open model picker (Ctrl+M with extended keyboard support)
   Ctrl+C                  Cancel active turn or exit
   Ctrl+L                  Redraw screen
+  Ctrl+V                  Paste clipboard text or attach a PNG
+  Esc                     Remove the last attached image from the draft
   Shift+Enter             Insert newline (or Alt+Enter / Ctrl+J)
 
 Slash Commands:
