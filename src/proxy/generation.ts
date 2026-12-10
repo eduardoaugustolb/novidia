@@ -2,6 +2,7 @@ import type { openDashboardState } from "../dashboard-state";
 import type { AnyModel, Model } from "../models";
 import { analyzeRequest, classifyName, estimateTokens, scaleToMeasured, type ItemKind, type NamedItem } from "../telemetry";
 import { GLM_DEFAULT_MIN_OUTPUT_TOKENS } from "./config";
+import { estimateMessagesTokens } from "./context";
 import { abortError, isClientValidationMessage, ModelCircuitError, OrchestratorTimeoutError, OutputBudgetError, UpstreamError, classify, defaults, retryDelay, sleep, type Failure } from "./failures";
 import type { Gate, GateLease } from "./gate";
 import type { LiveChatStore } from "./live-chats";
@@ -120,6 +121,7 @@ export function createRunner({ accountId, gate, liveChats, log, pendingCalls, po
         const circuitError = gate.circuitError?.(model, lease.recoveryProbe ? "probe" : "active");
         if (circuitError) throw circuitError;
         const dispatchedAt = Date.now();
+        let firstOutputMs: number | undefined;
         revision = gate.revision?.(index);
         const { steps } = await upstream(index, model, payload, signal);
         for await (const step of steps) {
@@ -141,6 +143,13 @@ export function createRunner({ accountId, gate, liveChats, log, pendingCalls, po
             firstEventTtftMs = firstEventAt - started;
             attemptTtftMs = Math.max(1, firstEventAt - dispatchedAt);
             runOptions?.onFirstEvent?.(firstEventTtftMs);
+          }
+          if (firstOutputMs === undefined && event?.choices?.some(({ delta, message }: Json) => {
+            const output = delta ?? message;
+            return output?.content || output?.tool_calls?.length || output?.refusal
+              || (reasoningVisible && output?.reasoning_content);
+          })) {
+            firstOutputMs = Date.now() - dispatchedAt;
           }
           completion.apply(event);
           if (chatId) liveChats?.pushEvent(chatId, event);
@@ -273,7 +282,8 @@ export function createRunner({ accountId, gate, liveChats, log, pendingCalls, po
             log("error", "Falha ao registrar telemetria", account, model);
             console.error("Falha ao registrar telemetria:", error);
           }
-          log("info", "Geração concluída em " + (elapsed / 1000).toFixed(1) + " s", account, model);
+          const promptTokens = measuredInput ?? estimateMessagesTokens(payload.messages ?? [], payload.tools);
+          log("info", `Geração concluída em ${(elapsed / 1000).toFixed(1)} s (${activeTransport}, entrada ${promptTokens} tokens ${measuredInput === undefined ? "estimados" : "medidos"}, fila ${totalQueueMs ?? "?"} ms, primeiro evento ${attemptTtftMs ?? "?"} ms, primeira saída ${firstOutputMs ?? "?"} ms após despacho)`, account, model);
         }
         if (chatId) {
           liveChats?.finish(chatId, "completed", {

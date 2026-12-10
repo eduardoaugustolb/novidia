@@ -122,7 +122,7 @@ export function createModelMetadataLookup(options: { fetch?: typeof fetch } = {}
     value?: ModelMetadata;
   }>();
 
-  return function metadata(playground: string, opts?: { force?: boolean }): Promise<ModelMetadata> {
+  function metadata(playground: string, opts?: { force?: boolean }): Promise<ModelMetadata> {
     const url = playground.replace(/\/playground$/, "");
     const previous = cache.get(url);
     if (!opts?.force && previous && Date.now() < previous.until) return previous.lookup;
@@ -150,5 +150,8 @@ export function createModelMetadataLookup(options: { fetch?: typeof fetch } = {}
     };
     cache.set(url, entry);
     return entry.lookup;
-  };
+  }
+  return Object.assign(metadata, {
+    cached: (playground: string) => cache.get(playground.replace(/\/playground$/, ""))?.value,
+  });
 }

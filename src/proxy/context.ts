@@ -37,7 +37,7 @@ export type ContextOptimizationReport = {
 };
 
 export const DEFAULT_CONTEXT_POLICY: ContextPolicy = {
-  softBudgetTokens: 48_000,
+  softBudgetTokens: 32_000,
   hardBudgetTokens: 84_000,
   keepRecentToolResults: 6,
   keepRecentMessages: 8,
@@ -50,12 +50,15 @@ export const DEFAULT_CONTEXT_POLICY: ContextPolicy = {
  * Deriva o orçamento de contexto adaptado à janela do modelo alvo, mantendo
  * um teto de eficiência para preservar TTFT baixo e evitar context rot.
  */
-export function policyForModel(modelContextLength?: number | null): ContextPolicy {
+export function policyForModel(modelContextLength?: number | null, requestedOutput?: number): ContextPolicy {
   if (!modelContextLength || modelContextLength <= 0) {
     return DEFAULT_CONTEXT_POLICY;
   }
-  const hard = Math.max(8_000, Math.min(Math.floor(modelContextLength * 0.78), 96_000));
-  const soft = Math.max(4_000, Math.min(Math.floor(modelContextLength * 0.50), 56_000, hard));
+  const reserve = requestedOutput !== undefined && Number.isSafeInteger(requestedOutput) && requestedOutput > 0
+    ? requestedOutput
+    : Math.min(4_096, Math.ceil(modelContextLength * 0.1));
+  const hard = Math.max(1, modelContextLength - reserve);
+  const soft = Math.min(DEFAULT_CONTEXT_POLICY.softBudgetTokens, hard);
   return {
     ...DEFAULT_CONTEXT_POLICY,
     softBudgetTokens: soft,
@@ -198,9 +201,10 @@ export function optimizeContextMessages(
     tools?: unknown;
     policy?: Partial<ContextPolicy>;
     modelContextLength?: number | null;
+    requestedOutput?: number;
   },
 ): ContextOptimizationReport {
-  const basePolicy = policyForModel(options?.modelContextLength);
+  const basePolicy = policyForModel(options?.modelContextLength, options?.requestedOutput);
   const policy: ContextPolicy = { ...basePolicy, ...options?.policy };
   const toolsTokens = Array.isArray(options?.tools) && options.tools.length > 0
     ? estimateTokens(options.tools)
@@ -269,19 +273,24 @@ export function optimizeContextMessages(
   }
   const protectedTools = Math.min(policy.keepRecentToolResults, toolMessageIndices.length);
   const maskUntil = toolMessageIndices.length - protectedTools;
-  for (let k = 0; k < maskUntil; k++) {
+  let tokensAfter = estimateMessagesTokens(working) + toolsTokens;
+  for (let k = 0; k < maskUntil && tokensAfter > policy.softBudgetTokens; k++) {
     const idx = toolMessageIndices[k];
     const chars = contentCharLength(working[idx].content);
-    if (chars > policy.minMaskChars) {
+    const text = contentToText(working[idx].content);
+    if (chars > policy.minMaskChars && !text.startsWith("<skill_content ") && !/\berro\b|\bfailed\b|exit code: [1-9]/i.test(text.slice(-300))) {
+      const spillReference = text.match(/^\.\.\. \[output spilled: [^\n]+$/m)?.[0];
+      if (spillReference === text) continue;
+      const before = estimateMessageTokens(working[idx]);
       working[idx] = {
         ...working[idx],
-        content: `[Observação anterior omitida para acelerar o contexto (~${chars} chars). Releia se necessário.]`,
+        content: spillReference ?? `[Observação anterior omitida para acelerar o contexto (~${chars} chars). Releia se necessário.]`,
       };
+      tokensAfter -= before - estimateMessageTokens(working[idx]);
       maskedObservations++;
     }
   }
 
-  let tokensAfter = estimateMessagesTokens(working) + toolsTokens;
   if (tokensAfter <= policy.hardBudgetTokens) {
     return {
       messages: working,
@@ -350,9 +359,11 @@ export function optimizeContextMessages(
   // Se ainda estiver acima do hardBudgetTokens, avança `tailStart` em blocos atômicos até caber (mantendo pelo menos 2 mensagens na cauda).
   const minTail = Math.min(2, working.length - prefixEnd);
   const maxTailStart = Math.max(prefixEnd, working.length - minTail);
+  const keepMiddleMessage = (msg: Json) => ["system", "developer", "user"].includes(msg.role);
   while (tailStart < maxTailStart) {
     const candidate = [
       ...working.slice(0, prefixEnd),
+      ...working.slice(prefixEnd, tailStart).filter(keepMiddleMessage),
       { role: "system", content: `[... ${tailStart - prefixEnd} mensagens intermediárias omitidas pelo orçamento de contexto ...]` },
       ...working.slice(tailStart),
     ];
@@ -360,28 +371,34 @@ export function optimizeContextMessages(
       break;
     }
     let next = tailStart + 1;
-    while (next < maxTailStart && working[next]?.role === "tool") {
+    while (working[next]?.role === "tool") {
       next++;
     }
+    if (next > maxTailStart) break;
     tailStart = next;
   }
 
   if (tailStart > prefixEnd) {
-    droppedMessages = tailStart - prefixEnd;
-    working = [
-      ...working.slice(0, prefixEnd),
-      {
-        role: "system",
-        content: `[... ${droppedMessages} mensagens intermediárias omitidas pelo orçamento de contexto ...]`,
-      },
-      ...working.slice(tailStart),
-    ];
+    const middle = working.slice(prefixEnd, tailStart);
+    const kept = middle.filter(keepMiddleMessage);
+    droppedMessages = middle.length - kept.length;
+    if (droppedMessages > 0) {
+      working = [
+        ...working.slice(0, prefixEnd),
+        ...kept,
+        {
+          role: "system",
+          content: `[... ${droppedMessages} mensagens intermediárias omitidas pelo orçamento de contexto ...]`,
+        },
+        ...working.slice(tailStart),
+      ];
+    }
   }
 
   tokensAfter = estimateMessagesTokens(working) + toolsTokens;
   return {
     messages: working,
-    compacted: true,
+    compacted: maskedObservations + prunedObservations + droppedMessages + omittedImages > 0,
     stage,
     tokensBefore,
     tokensAfter,

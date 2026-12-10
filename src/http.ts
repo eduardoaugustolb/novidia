@@ -424,6 +424,30 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
     return meta;
   }
   async function applyVisionIfNeeded(model: Model, basePayload: Json, signal: AbortSignal): Promise<Json> {
+    const payload = await bridgeVisionIfNeeded(model, basePayload, signal);
+    if (!Array.isArray(payload.messages)) return payload;
+    const contextReport = optimizeContextMessages(sanitizeToolMessages(payload.messages), {
+      tools: payload.tools,
+      modelContextLength: metadataLookup.cached(adapters[model].page)?.contextLength,
+      requestedOutput: Math.max(payload.max_tokens ?? 0, payload.max_completion_tokens ?? 0),
+    });
+    if (contextReport.compacted) {
+      log(
+        "info",
+        `Contexto otimizado (${contextReport.stage}): ${contextReport.tokensBefore} -> ${contextReport.tokensAfter} tokens`
+          + (contextReport.droppedMessages ? `, ${contextReport.droppedMessages} mensagens antigas omitidas` : ""),
+        undefined,
+        model,
+      );
+    }
+    return {
+      ...payload,
+      messages: contextReport.droppedMessages > 0
+        ? sanitizeToolMessages(contextReport.messages)
+        : contextReport.messages,
+    };
+  }
+  async function bridgeVisionIfNeeded(model: Model, basePayload: Json, signal: AbortSignal): Promise<Json> {
     if (!hasImagesInMessages(basePayload.messages)) return basePayload;
     if (!visionManager.getConfig().enabled) return basePayload;
     let supportsVision = resolveSupportsVision(model);
@@ -451,24 +475,6 @@ function buildProxy(sources: ContextSource[], predict: Predict, options: Handler
   };
   const prepareModelPayload = (baseInput: Json, model: Model): Json => {
     const payload: Json = { ...baseInput, model, stream: true };
-    if (Array.isArray(payload.messages)) {
-      const contextReport = optimizeContextMessages(payload.messages, {
-        tools: payload.tools,
-      });
-      if (contextReport.compacted) {
-        payload.messages = contextReport.messages;
-        log(
-          "info",
-          `Contexto otimizado (${contextReport.stage}): ${contextReport.tokensBefore} -> ${contextReport.tokensAfter} tokens`
-            + (contextReport.maskedObservations ? `, ${contextReport.maskedObservations} observações mascaradas` : "")
-            + (contextReport.omittedImages ? `, ${contextReport.omittedImages} imagens antigas omitidas` : "")
-            + (contextReport.droppedMessages ? `, ${contextReport.droppedMessages} mensagens antigas resumidas` : ""),
-          undefined,
-          model,
-        );
-      }
-      payload.messages = sanitizeToolMessages(payload.messages);
-    }
     if (model === "minimaxai/minimax-m3.1-flash") {
       if (Array.isArray(payload.messages)) payload.messages = moveToolImagesToUser(payload.messages);
       let excessImages = countImagesInMessages(payload.messages) - 8;

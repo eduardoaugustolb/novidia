@@ -10,9 +10,8 @@
 //!    no registro de comandos do runtime por [`build_command_registry`] e
 //!    executado por [`CompactCommandHandler`], que substitui o histórico
 //!    persistido da sessão pelo histórico compactado.
-//! 3. **Compactação automática por pressão.** O mesmo sink dispara a
-//!    compactação quando o orçamento de tokens do contexto estoura, antes de
-//!    cada passo do agente.
+//! 3. **Mascaramento sob pressão.** O sink reduz observações antigas na
+//!    cópia enviada ao modelo, preservando o histórico persistido.
 //!
 //! Nenhuma API é inventada aqui: a poda, a compactação e o comando chegam
 //! prontos do crate `novidia-compaction`; o runtime só fornece o modelo
@@ -40,7 +39,7 @@ use novidia_session::{CreateSessionOptions, SessionStore};
 use novidia_team::context::HeuristicTokenCounter;
 use thiserror::Error;
 
-/// Orçamento padrão de tokens do contexto antes de acionar compactação.
+/// Alvo de tokens do histórico antes de mascarar observações antigas.
 pub const DEFAULT_MAX_CONTEXT_TOKENS: usize = 32_000;
 
 /// Quantidade padrão de resultados de ferramenta recentes preservados na íntegra
@@ -487,40 +486,12 @@ impl ContextCompactionSink {
 impl SessionSink for ContextCompactionSink {
     async fn history(&self) -> Result<Vec<ChatMessage>, SessionError> {
         let stored = self.inner.history().await?;
-        let (mut working, mut report) = prune_history(&stored, &self.pruner);
-
-        // Estágio 1 (Observation Masking — JetBrains "The Complexity Trap"):
-        // Se ainda estiver acima do orçamento, mascara observações antigas mantendo
-        // as `DEFAULT_KEEP_RECENT_OBSERVATIONS` mais recentes intactas antes de
-        // recorrer à sumarização por LLM.
+        let (mut working, report) = prune_history(&stored, &self.pruner);
         if self.over_budget(&working) {
             mask_older_tool_results(&mut working, DEFAULT_KEEP_RECENT_OBSERVATIONS);
         }
-
-        // Estágio 2 (LLM Compaction): só resume se mesmo após poda + mascaramento
-        // o histórico ainda ultrapassar o orçamento.
-        let history = if self.over_budget(&working) {
-            match self.service.compact_and_persist(&stored).await {
-                Ok(result) => {
-                    let (pruned_after, report_after) = prune_history(&result.messages, &self.pruner);
-                    report = report_after;
-                    pruned_after
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        session = %self.service.session_id(),
-                        %error,
-                        "não foi possível compactar o histórico automaticamente"
-                    );
-                    working
-                }
-            }
-        } else {
-            working
-        };
-
         self.publish_pruned(&report).await;
-        Ok(history)
+        Ok(working)
     }
 
     async fn append(&self, message: ChatMessage) -> Result<(), SessionError> {
@@ -670,13 +641,21 @@ pub fn mask_older_tool_results(messages: &mut [ChatMessage], keep_recent: usize)
         if let Some(ContentBlock::ToolResult { result }) =
             messages[msg_idx].content.get_mut(block_idx)
         {
-            let chars = result.text().chars().count();
-            if chars > 200 {
-                let status = if result.is_error { "erro" } else { "ok" };
-                result.content = vec![ContentBlock::text(format!(
-                    "[Observação anterior omitida para economizar contexto (call_id: {}, ~{} chars, status: {}). Use read_file/search se precisar reler.]",
-                    result.call_id, chars, status
-                ))];
+            let text = result.text();
+            let chars = text.chars().count();
+            if chars > 200 && !result.is_error && !text.starts_with("<skill_content ") {
+                let replacement = text
+                    .lines()
+                    .find(|line| line.starts_with("... [output spilled: "))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!(
+                        "[Observação anterior omitida para economizar contexto (call_id: {}, ~{} chars). Use os argumentos da chamada para localizar o resultado se necessário.]",
+                        result.call_id, chars
+                    ));
+                if replacement == text {
+                    continue;
+                }
+                result.content = vec![ContentBlock::text(replacement)];
                 masked += 1;
             }
         }

@@ -15,6 +15,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- O proxy usa a janela conhecida do modelo e reserva espaço para a saída. O runtime reduz observações antigas na cópia do prompt e preserva o histórico salvo até o usuário solicitar `/compact`. Os logs de geração separam o primeiro evento da primeira saída.
+- O agente identifica rodadas sem progresso mesmo quando variam os argumentos ou IDs das chamadas. O harness orienta a recuperação, interrompe ciclos persistentes e permite verificar novamente após uma edição.
+- O agente recebe os resumos das skills invocáveis no início do turno e carrega suas instruções sob demanda. Skills com invocação pelo modelo desabilitada ficam fora desse catálogo.
+
 - O backend conecta ao host Rust descoberto depois do start e começa a propagar os eventos de sessão em `/api/events`; a CLI deixa de ficar presa em `Requesting...` quando o backend sobe antes do Desktop. Se o host cair ou reiniciar, a próxima requisição redescobre/relança o host e repete uma vez.
 - O canivete do Novidia é renderizado dentro da borda do cabeçalho da CLI.
 

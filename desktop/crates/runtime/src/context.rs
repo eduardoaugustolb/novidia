@@ -24,17 +24,19 @@ pub struct ContextSessionSink {
     context: Arc<ContextRuntime>,
     static_prefix: tokio::sync::OnceCell<Vec<ChatMessage>>,
     config_roots: Vec<PathBuf>,
+    skill_catalog: Option<String>,
 }
 
 /// Diretriz concisa de engenharia (ACI / SWE-agent) para orientar modelos de
 /// todos os portes no fluxo `buscar -> ler -> editar -> verificar`.
 const CODING_HARNESS_GUIDANCE: &str = "\
 Coding workflow & tool discipline:
-1. Locate before reading: use `search_files` or `list_directory` to find exact paths; never guess file paths.
+1. Locate before reading: use `glob` or `list_directory` for paths and `search` for content. Use the names and parameters in the supplied tool schemas.
 2. Read before editing: inspect the target region with `read_file` (use `offset`/`limit` on large files) and copy exact lines and indentation into `edit_file`.
 3. Minimal, focused edits: prefer `edit_file` over overwriting whole files; keep unrelated code and comments intact.
 4. Verify after changes: run the relevant tests, type-checker, or build with `run_command` after editing and report only observed results.
-5. Recover cleanly: if a tool returns an error, read the error and schema hint carefully and adjust your arguments instead of repeating the exact same call.";
+5. Recover cleanly: use the observed result to choose the next action. After a failure, change the inputs or approach based on the error. Recheck the same inputs only if relevant state changed or the failure was transient.
+6. Finish when the requested outcome is evidenced. Continue through recoverable failures using available tools and permissions. If a requirement remains unresolved, report the specific blocker and the checks actually run.";
 
 impl ContextSessionSink {
     pub fn new(inner: Arc<dyn SessionSink>, context: Arc<ContextRuntime>) -> Self {
@@ -43,11 +45,20 @@ impl ContextSessionSink {
             context,
             static_prefix: tokio::sync::OnceCell::new(),
             config_roots: Vec::new(),
+            skill_catalog: None,
         }
     }
 
     pub(crate) fn with_config_roots(mut self, roots: Vec<PathBuf>) -> Self {
         self.config_roots = roots;
+        self
+    }
+
+    pub(crate) fn with_skill_catalog(mut self, catalog: &novidia_skill::SkillCatalog) -> Self {
+        let skills = crate::skills::model_skills(catalog);
+        if !skills.is_empty() {
+            self.skill_catalog = Some(novidia_skill::render_catalog_system_prompt(&skills));
+        }
         self
     }
 
@@ -82,6 +93,9 @@ impl ContextSessionSink {
                         .filter(|block| !block.content.trim().is_empty())
                         .map(|block| ChatMessage::system(block.content)),
                 );
+                if let Some(catalog) = &self.skill_catalog {
+                    messages.push(ChatMessage::system(catalog.clone()));
+                }
                 messages
             })
             .await
@@ -131,4 +145,49 @@ pub fn blocks_to_messages(blocks: Vec<ContextBlock>) -> Vec<ChatMessage> {
 /// Cria o contexto do sistema para o workspace da sessão.
 pub fn context_runtime(workspace: &std::path::Path) -> Arc<ContextRuntime> {
     Arc::new(ContextRuntime::new(workspace.to_path_buf()).with_session_started_at(Local::now()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use novidia_agent::{MemorySession, Tool, ToolContext, CancellationToken};
+    use novidia_skill::{SkillCatalog, SkillScope, parse_skill_str};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn model_discovers_skills_before_loading_their_instructions() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let make_skill = |name: &str, disabled: bool| {
+            parse_skill_str(
+                &format!("---\nname: {name}\ndescription: Review changes\ndisable-model-invocation: {disabled}\n---\nDetailed review instructions."),
+                workspace.path().join(name).join("SKILL.md"),
+                SkillScope::Global,
+            )
+            .expect("skill")
+        };
+        let catalog = Arc::new(SkillCatalog::from_skills([
+            make_skill("review", false),
+            make_skill("manual-review", true),
+        ]));
+        let sink = ContextSessionSink::new(
+            Arc::new(MemorySession::new()),
+            context_runtime(workspace.path()),
+        )
+        .with_skill_catalog(&catalog);
+        let history = sink.history().await.expect("history");
+        let prompt = history.iter().map(ChatMessage::text).collect::<Vec<_>>().join("\n");
+        assert!(prompt.contains("- `review`: Review changes"));
+        assert!(!prompt.contains("manual-review"));
+        assert!(!prompt.contains("Detailed review instructions."));
+
+        let tool = crate::skills::SkillTool::new(catalog);
+        let context = || ToolContext::new("call", CancellationToken::new());
+        let output = tool.execute(json!({"action": "load", "name": "review"}), context())
+            .await.expect("load review");
+        assert!(output.content.iter().any(|block| matches!(
+            block, novidia_agent::ContentBlock::Text { text } if text.contains("Detailed review instructions.")
+        )));
+        assert!(tool.execute(json!({"action": "load", "name": "manual-review"}), context())
+            .await.is_err());
+    }
 }

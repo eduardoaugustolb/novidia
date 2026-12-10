@@ -164,6 +164,8 @@ impl AgentLoop {
         let max_iterations = self.config.max_iterations.max(1);
         let mut tool_attempts = HashMap::new();
         let mut blocked_rounds = 0;
+        let mut observations = std::collections::HashSet::new();
+        let mut stalled_rounds = 0;
 
         for iteration in 1..=max_iterations {
             if self.cancellation.is_cancelled() {
@@ -182,6 +184,11 @@ impl AgentLoop {
             }
 
             let mut history = self.session.history().await?;
+            if stalled_rounds >= 2 {
+                history.push(ChatMessage::system(
+                    "As últimas rodadas de ferramentas repetiram observações ou falharam sem progresso. Use a evidência já obtida. Se ainda faltar algo, escolha uma ação materialmente diferente ou explique o bloqueio específico. Não declare trabalho ou verificações que não ocorreram.",
+                ));
+            }
             if self.config.plan_mode {
                 history.push(ChatMessage::system(
                     "Plan mode: investigate with read-only actions and propose a concrete implementation plan. Do not modify files or other state.",
@@ -224,6 +231,8 @@ impl AgentLoop {
             }
 
             let mut all_blocked = true;
+            let mut made_progress = false;
+            let mut round_calls = std::collections::HashSet::new();
             for call in tool_calls {
                 if self.cancellation.is_cancelled() {
                     self.emit_finished(FinishReason::Cancelled).await?;
@@ -249,17 +258,31 @@ impl AgentLoop {
                     ),
                     _ => (call.name.as_str(), arguments.to_string()),
                 };
-                let attempts = tool_attempts.entry((key.0.to_owned(), key.1)).or_insert(0);
-                let blocked = *attempts >= 2;
+                let signature = (key.0.to_owned(), key.1);
+                let attempts = tool_attempts.entry(signature.clone()).or_insert(0);
+                let blocked = *attempts >= 2 || !round_calls.insert(signature);
                 if !blocked {
                     *attempts += 1;
                     all_blocked = false;
                 }
-                self.execute_tool_call(&call, blocked).await?;
+                let result = self.execute_tool_call(&call, blocked).await?;
+                if result.is_error {
+                    continue;
+                }
+                if matches!(call.name.as_str(), "write_file" | "edit_file" | "move_file" | "delete_file" | "create_directory") {
+                    tool_attempts.retain(|(name, _), _| !is_observation_tool(name));
+                    observations.clear();
+                    made_progress = true;
+                } else if is_observation_tool(key.0) {
+                    made_progress |= observations.insert((key.0.to_owned(), result.text()));
+                } else {
+                    made_progress = true;
+                }
             }
             blocked_rounds = if all_blocked { blocked_rounds + 1 } else { 0 };
-            if blocked_rounds >= 2 {
-                let text = "Turno encerrado pelo harness porque o modelo continuou repetindo chamadas de ferramenta já executadas.";
+            stalled_rounds = if made_progress { 0 } else { stalled_rounds + 1 };
+            if blocked_rounds >= 2 || stalled_rounds >= 4 {
+                let text = "Turno interrompido pelo harness após chamadas repetidas ou falhas sem progresso. A tarefa ficou incompleta.";
                 let message = ChatMessage::assistant(text);
                 self.session.append(message.clone()).await?;
                 self.session
@@ -427,7 +450,7 @@ impl AgentLoop {
         Ok(Some((text, tool_calls)))
     }
 
-    async fn execute_tool_call(&self, call: &ToolCall, blocked: bool) -> Result<(), AgentError> {
+    async fn execute_tool_call(&self, call: &ToolCall, blocked: bool) -> Result<ToolCallResult, AgentError> {
         self.session
             .emit(SessionEvent::ToolCall { call: call.clone() })
             .await?;
@@ -456,9 +479,9 @@ impl AgentLoop {
             })
             .await?;
         self.session
-            .append(ChatMessage::tool_result(result))
+            .append(ChatMessage::tool_result(result.clone()))
             .await?;
-        Ok(())
+        Ok(result)
     }
 
     /// Resolves and executes one tool call, returning its structured result.
@@ -505,6 +528,12 @@ impl AgentLoop {
         match tool.execute(arguments, context).await {
             Ok(output) => {
                 let mut result = ToolCallResult::success(call.id.clone(), output.content);
+                if matches!(call.name.as_str(), "bash" | "run_command") {
+                    result.is_error = output.metadata.get("data")
+                        .and_then(|data| data.get("exitCode"))
+                        .and_then(Value::as_i64)
+                        .is_some_and(|code| code != 0);
+                }
                 result.metadata = output.metadata;
                 Ok(result)
             }
@@ -597,6 +626,10 @@ enum ProviderFailureClass {
     Transient,
     ContextOverflow,
     Fatal,
+}
+
+fn is_observation_tool(name: &str) -> bool {
+    matches!(name, "run_command" | "bash" | "read_file" | "list_directory" | "search_files" | "search" | "glob" | "skill")
 }
 
 fn classify_provider_error(error: &ProviderError) -> ProviderFailureClass {

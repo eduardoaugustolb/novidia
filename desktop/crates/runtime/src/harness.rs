@@ -1177,9 +1177,9 @@ impl AgentLauncher for RuntimeAgentLauncher {
             {
                 tracing::warn!(%error, "não foi possível registrar as tools de agendamento");
             }
-            if let Err(error) =
-                crate::session_extras::register_skill_tools(&tools, Arc::clone(&skills))
-            {
+            let skill_registration =
+                crate::session_extras::register_skill_tools(&tools, Arc::clone(&skills));
+            if let Err(error) = &skill_registration {
                 tracing::warn!(%error, "não foi possível registrar a tool de skills");
             }
             let scoped_mcp = match scoped_mcp_home {
@@ -1324,12 +1324,15 @@ impl AgentLauncher for RuntimeAgentLauncher {
                 Arc::clone(&compaction_service),
                 DEFAULT_MAX_CONTEXT_TOKENS,
             ));
-            let context_sink = Arc::new(crate::context::ContextSessionSink::new(
+            let mut context_sink = crate::context::ContextSessionSink::new(
                 compaction_sink,
                 crate::context::context_runtime(&workspace_root),
-            ).with_config_roots(config_roots));
+            ).with_config_roots(config_roots);
+            if skill_registration.is_ok() {
+                context_sink = context_sink.with_skill_catalog(&skills);
+            }
             let loop_instance = AgentLoop::new(
-                context_sink,
+                Arc::new(context_sink),
                 provider,
                 tools,
                 ApprovalPolicy::Dynamic(approval_mode),

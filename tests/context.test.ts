@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { optimizeContextMessages, sanitizeToolMessages } from "../src/proxy/context";
+import { optimizeContextMessages, policyForModel, sanitizeToolMessages } from "../src/proxy/context";
 
 describe("sanitizeToolMessages", () => {
   test("converte tool órfã, sem tool_calls antes, em resultado de usuário", () => {
@@ -52,6 +52,25 @@ describe("sanitizeToolMessages", () => {
 });
 
 describe("optimizeContextMessages", () => {
+  test("reserva a saída e preserva entrada importante acima do alvo em modelos de janela longa", () => {
+    const messages = [
+      { role: "user", content: "Objetivo" },
+      { role: "assistant", content: "a".repeat(100_000) },
+      { role: "user", content: "Restrição nova: preserve a configuração." },
+      { role: "assistant", content: "b".repeat(80_000) },
+      { role: "user", content: "Valide o resultado." },
+    ];
+    expect(policyForModel(200_000, 8_000).hardBudgetTokens).toBe(192_000);
+    expect(optimizeContextMessages(messages, { modelContextLength: 200_000 }).messages).toEqual(messages);
+    const smaller = optimizeContextMessages(messages, {
+      modelContextLength: 40_000, requestedOutput: 8_000, policy: { keepRecentMessages: 2 },
+    });
+    expect(smaller.droppedMessages).toBe(1);
+    expect(smaller.messages.filter(message => message.role === "user")).toEqual(
+      messages.filter(message => message.role === "user"),
+    );
+    expect(smaller.tokensAfter).toBeLessThan(32_000);
+  });
   test("mantém mensagens intactas abaixo do softBudgetTokens (preserva prefix cache)", () => {
     const messages = [
       { role: "system", content: "Você é um assistente." },
@@ -74,7 +93,7 @@ describe("optimizeContextMessages", () => {
       { role: "assistant", content: "", tool_calls: [{ id: "1", type: "function", function: { name: "read_file", arguments: "{}" } }] },
       { role: "tool", tool_call_id: "1", content: bigToolOutput },
       { role: "assistant", content: "", tool_calls: [{ id: "2", type: "function", function: { name: "read_file", arguments: "{}" } }] },
-      { role: "tool", tool_call_id: "2", content: bigToolOutput },
+      { role: "tool", tool_call_id: "2", content: "... [output spilled: 9000 bytes saved to /tmp/output.txt] ...\n" + bigToolOutput },
       { role: "assistant", content: "", tool_calls: [{ id: "3", type: "function", function: { name: "read_file", arguments: "{}" } }] },
       { role: "tool", tool_call_id: "3", content: "resultado recente intacto" },
     ];
@@ -92,7 +111,7 @@ describe("optimizeContextMessages", () => {
     expect(report.stage).toBe("observation_masking");
     expect(report.maskedObservations).toBe(2);
     expect(String(report.messages[3].content)).toContain("Observação anterior omitida");
-    expect(String(report.messages[5].content)).toContain("Observação anterior omitida");
+    expect(report.messages[5].content).toBe("... [output spilled: 9000 bytes saved to /tmp/output.txt] ...");
     expect(report.messages[7].content).toBe("resultado recente intacto");
     expect(report.tokensAfter).toBeLessThan(report.tokensBefore);
   });
