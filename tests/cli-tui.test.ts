@@ -51,7 +51,7 @@ interface MockBackendState {
     sessionId: string;
   }>;
   approvalOutcomes: Array<{ id: string; decision: string; approved: boolean }>;
-  sentMessages: Array<{ sessionId: string; text: string; model?: string; planMode?: boolean }>;
+  sentMessages: Array<{ sessionId: string; text: string; model?: string; planMode?: boolean; attachments?: unknown[] }>;
   cancelledSessions: string[];
   lastEventIdHeaders: Array<string | null>;
 }
@@ -194,8 +194,8 @@ function createMockBackend() {
       const msgMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/messages$/);
       if (msgMatch && req.method === "POST") {
         const sessionId = decodeURIComponent(msgMatch[1]!);
-        const body = (await req.json()) as { text: string; model?: string; planMode?: boolean };
-        state.sentMessages.push({ sessionId, text: body.text, model: body.model, planMode: body.planMode });
+        const body = (await req.json()) as Omit<MockBackendState["sentMessages"][number], "sessionId">;
+        state.sentMessages.push({ ...body, sessionId });
         const sess = state.sessions.get(sessionId);
         if (sess) {
           sess.messages.push({
@@ -603,14 +603,17 @@ async function waitFor(assertion: () => void): Promise<void> {
 }
 
 describe("slash commands & autocomplete", () => {
-  test("/new clears the transcript and restores the home", async () => {
+  test("Ctrl+V attaches PNGs and /new clears the transcript and draft", async () => {
     const mock = createMockBackend();
     const client = new NovidiaBackendClient({ baseUrl: mock.url });
     const cwd = await mkdtemp(join(tmpdir(), "novidia-new-"));
     const session = await client.createSession({ title: "Initial", workspace: cwd });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0f8AAAAASUVORK5CYII=", "base64");
+    let clipboardHasImage = true;
     const tui = new NovidiaTui({
       client, session, cwd, gitBranch: "main",
       model: "orchestrator", approvalMode: "normal",
+      readClipboard: async (format) => format === "image/png" ? (clipboardHasImage ? png : null) : "hello",
     });
     let input: (data: string) => void = () => {};
     const ready = Promise.withResolvers<void>();
@@ -628,10 +631,22 @@ describe("slash commands & autocomplete", () => {
     try {
       await Promise.race([run, ready.promise]);
       await waitFor(() => expect(stripAnsi(output)).toContain("What should we build today?"));
-      for (const char of "hello") input(char);
+      input("\x16");
+      await waitFor(() => expect(stripAnsi(output)).toContain("1 PNG · Esc remover"));
+      clipboardHasImage = false;
+      output = "";
+      input("\x16");
+      await waitFor(() => expect(stripAnsi(output)).toContain("hello"));
       input("\r");
-      await waitFor(() => expect(mock.state.sentMessages.at(-1)?.text).toBe("hello"));
+      await waitFor(() => expect(mock.state.sentMessages.at(-1)).toMatchObject({
+        text: "hello",
+        attachments: [{ name: "clipboard-1.png", encoding: "base64", content: png.toString("base64") }],
+      }));
       await waitFor(() => expect(stripAnsi(output)).toContain("❯ hello"));
+      clipboardHasImage = true;
+      output = "";
+      input("\x16");
+      await waitFor(() => expect(stripAnsi(output)).toContain("1 PNG · Esc remover"));
       output = "";
       for (const char of "/new") input(char);
       input("\r");
@@ -639,6 +654,7 @@ describe("slash commands & autocomplete", () => {
       const frame = stripAnsi(output);
       expect(frame).toContain("What should we build today?");
       expect(frame).not.toContain("❯ hello");
+      expect(frame).not.toContain("1 PNG · Esc remover");
     } finally {
       tui.close();
       await run;

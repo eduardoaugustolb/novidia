@@ -19,6 +19,7 @@ import {
   type TUI,
 } from "./pi-tui/index.ts";
 import { HomeView, renderComposerHints, renderHomeScreen } from "./home";
+import { MAX_CLIPBOARD_IMAGE_BYTES, readClipboard } from "./clipboard";
 import { bold, dim as dimAnsi, fg } from "./palette";
 import { fetchBackendUpdateStatus } from "./update";
 import {
@@ -452,6 +453,7 @@ export interface StatusHeaderData {
   planMode?: boolean;
   color?: boolean;
   width?: number;
+  shineColumn?: number;
 }
 
 function visibleCellWidth(text: string): number {
@@ -497,7 +499,12 @@ export function renderStatusHeader(data: StatusHeaderData): string {
         ? fg("muted", "◐", useColor)
         : fg("dim", "○", useColor);
 
-  const brand = bold(fg("ink", "Novidia", useColor), useColor);
+  const brand = bold(
+    [..."Novidia"].map((letter, index) =>
+      fg(index === data.shineColumn ? "ink" : "warm", letter, useColor),
+    ).join(""),
+    useColor,
+  );
   const project = bold(fg("ink", data.projectName, useColor), useColor);
   const branch = data.gitBranch ? fg("dim", ` (${data.gitBranch})`, useColor) : "";
   const model = fg("muted", formatModelLabel(data.model), useColor);
@@ -533,6 +540,7 @@ export function renderModelPicker(
 }
 
 export interface NovidiaTuiOptions {
+  readClipboard?: typeof readClipboard;
   client: NovidiaBackendClient;
   session: SessionDetail;
   cwd: string;
@@ -543,6 +551,11 @@ export interface NovidiaTuiOptions {
 }
 
 export class NovidiaTui {
+  private readonly readClipboard: typeof readClipboard;
+  private clipboardRead?: Promise<void>;
+  private draftImages: Buffer[] = [];
+  private shineTimer?: ReturnType<typeof setInterval>;
+  private shineColumn?: number;
   private readonly client: NovidiaBackendClient;
   private readonly cwd: string;
   private session: SessionDetail;
@@ -594,6 +607,7 @@ export class NovidiaTui {
   private readonly onResizeBound: () => void;
 
   constructor(options: NovidiaTuiOptions) {
+    this.readClipboard = options.readClipboard ?? readClipboard;
     this.client = options.client;
     this.session = options.session;
     this.cwd = options.cwd;
@@ -703,7 +717,11 @@ export class NovidiaTui {
     );
     editor.onSubmit = async (rawValue: string) => {
       const value = rawValue.trim();
-      if (!value) return;
+      if (this.clipboardRead) {
+        editor.setText(rawValue);
+        return;
+      }
+      if (!value && !this.draftImages.length) return;
       await this.submitUserLine(value);
     };
 
@@ -718,8 +736,7 @@ export class NovidiaTui {
     const composerBox = new Box({
       border: true,
       borderStyle: "rounded",
-      borderColor: (t) =>
-        this.running ? fg("accent", t, this.color) : fg("line", t, this.color),
+      borderColor: (t) => fg(this.running ? "accent" : "bronze", t, this.color),
       padding: { left: 1, right: 1 },
     });
     const composerHints = new Text("", 0, 0);
@@ -770,6 +787,19 @@ export class NovidiaTui {
           return { consume: true };
         }
       }
+      if (matchesKey(data, Key.ctrl("v"))) {
+        if (!this.clipboardRead) {
+          this.clipboardRead = this.pasteIntoComposer(editor).finally(() => {
+            this.clipboardRead = undefined;
+          });
+        }
+        return { consume: true };
+      }
+      if (this.draftImages.length && matchesKey(data, Key.escape)) {
+        this.draftImages.pop();
+        this.redrawPrompt();
+        return { consume: true };
+      }
       if (matchesKey(data, Key.shift("tab"))) {
         void this.cycleApprovalModeAction();
         return { consume: true };
@@ -794,6 +824,17 @@ export class NovidiaTui {
 
     this.syncPiStatus();
     tui.start();
+    if (this.color && !reducedMotion) {
+      let frame = 7;
+      this.shineTimer = setInterval(() => {
+        frame = (frame + 1) % 40;
+        if (frame > 7) return;
+        this.shineColumn = frame;
+        this.syncStatusHeader(tui.terminal.columns || this.termWidth());
+        tui.requestRender();
+      }, 100);
+      this.shineTimer.unref?.();
+    }
     void this.checkUpdateNotice();
     if (this.pendingApproval) {
       this.writeLogLine(formatApprovalPrompt(this.pendingApproval, { color: this.color, width: this.termWidth() }));
@@ -864,6 +905,7 @@ export class NovidiaTui {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    clearInterval(this.shineTimer);
     this.piHome?.stop();
     this.stopSpinner();
     this.piLoader?.stop();
@@ -924,24 +966,12 @@ export class NovidiaTui {
         model: this.model,
         approvalMode: this.approvalMode,
         running: this.running,
+        imageCount: this.draftImages.length,
         width: Math.max(1, columns - 4),
         color: this.color,
       }),
     );
-    this.piStatusBar.setText(
-      renderStatusHeader({
-        projectName: basename(this.cwd) || this.cwd,
-        gitBranch: this.gitBranch,
-        model: this.model,
-        approvalMode: this.approvalMode,
-        sseStatus: this.sseStatus,
-        running: this.running,
-        statusLabel: this.currentStatusLabel(),
-        planMode: this.planMode,
-        color: this.color,
-        width: columns,
-      }),
-    );
+    this.syncStatusHeader(columns);
     if (this.running && !this.piLoader) {
       this.piLoader = new Loader(
         this.piTui,
@@ -958,6 +988,53 @@ export class NovidiaTui {
     } else if (this.piLoader) {
       this.piLoader.setMessage(this.streamingReasoning ? "Thinking..." : "Requesting...");
     }
+  }
+
+  private syncStatusHeader(width: number): void {
+    this.piStatusBar?.setText(renderStatusHeader({
+      projectName: basename(this.cwd) || this.cwd,
+      gitBranch: this.gitBranch,
+      model: this.model,
+      approvalMode: this.approvalMode,
+      sseStatus: this.sseStatus,
+      running: this.running,
+      planMode: this.planMode,
+      color: this.color,
+      shineColumn: this.shineColumn,
+      width,
+    }));
+  }
+
+  private async pasteIntoComposer(editor: Editor): Promise<void> {
+    const sessionId = this.session.id;
+    try {
+      const content = await this.readClipboard("image/png");
+      if (this.closed || this.session.id !== sessionId || this.modelPickerOpen) return;
+      if (content instanceof Uint8Array && content.length) {
+        const image = Buffer.from(content);
+        if (image.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {
+          throw new Error("Clipboard image must be PNG.");
+        }
+        const size = this.draftImages.reduce((total, item) => total + item.length, image.length);
+        if (size > MAX_CLIPBOARD_IMAGE_BYTES) throw new Error("Draft images exceed 1 MiB in total.");
+        this.draftImages.push(image);
+        this.redrawPrompt();
+        return;
+      }
+      const text = await this.readClipboard("text/plain");
+      if (!this.closed && this.session.id === sessionId && !this.modelPickerOpen && typeof text === "string") {
+        editor.handleInput(`\x1b[200~${text.replace(/\x1b/g, "")}\x1b[201~`);
+        this.piTui?.requestRender();
+      }
+    } catch (error) {
+      if (!this.closed && this.session.id === sessionId) {
+        this.writeLogLine(fg("warm", error instanceof Error ? error.message : String(error), this.color));
+      }
+    }
+  }
+
+  private formatUserMessage(text: string): string {
+    return `${bold(fg("warm", "You", this.color), this.color)}\n${fg("warm", "❯ ", this.color)}${text}`;
   }
 
   private syncAutocomplete(): void {
@@ -1027,6 +1104,12 @@ export class NovidiaTui {
     this.piHome?.stop();
     this.piHome = null;
     transcript.clear();
+    this.piAssistantText = null;
+    this.streamingAssistantText = "";
+    this.streamingReasoning = false;
+    this.draftImages = [];
+    this.running = next?.state === "running" || next?.state === "waiting_approval";
+    if (!this.running) this.stopSpinner();
 
     const history = this.piHistory;
     if (history) history.clear();
@@ -1047,7 +1130,7 @@ export class NovidiaTui {
         const text = (message.text ?? "").trim();
         if (!text) continue;
         if (message.role === "user") {
-          transcript.addChild(new Text(fg("ink", "❯ ", this.color) + text, 0, 0));
+          transcript.addChild(new Text(this.formatUserMessage(text), 0, 0));
         } else if (message.role === "assistant") {
           transcript.addChild(
             new Text(formatMarkdownHighlights(text, { color: this.color }), 0, 0),
@@ -1057,6 +1140,7 @@ export class NovidiaTui {
     }
 
     this.piScroll?.scrollTo(0);
+    this.redrawPrompt();
     this.piTui?.requestRender(true);
   }
 
@@ -1767,7 +1851,10 @@ export class NovidiaTui {
       return;
     }
 
-    this.writeLogLine(this.color ? `\x1b[1;${ACCENT}m❯\x1b[22;39m ${text}` : `❯ ${text}`);
+    const sessionId = this.session.id;
+    const images = this.draftImages.splice(0);
+    const attachmentLabel = images.length ? `[${images.length} PNG]` : "";
+    this.writeLogLine(this.formatUserMessage([text, attachmentLabel].filter(Boolean).join(" ")));
     this.running = true;
     this.turnDiffs = [];
     this.streamingReasoning = false;
@@ -1776,13 +1863,23 @@ export class NovidiaTui {
     this.redrawPrompt();
 
     try {
-      await this.client.sendMessage(this.session.id, {
+      await this.client.sendMessage(sessionId, {
         text,
         model: this.model,
         planMode: this.planMode,
+        attachments: images.map((image, index) => ({
+          name: `clipboard-${index + 1}.png`,
+          encoding: "base64",
+          content: image.toString("base64"),
+        })),
       });
     } catch (error) {
+      if (this.session.id !== sessionId) return;
       this.running = false;
+      if (images.length) {
+        this.draftImages.unshift(...images);
+        if (!this.piEditor?.getText()) this.piEditor?.setText(text);
+      }
       this.writeLogLine(
         this.color
           ? `\x1b[31mSend failed:\x1b[39m ${error instanceof Error ? error.message : String(error)}`

@@ -1,6 +1,6 @@
 /**
  * Paleta única da TUI, alinhada ao DESIGN.md e ao brand/README.md.
- * A tela usa apenas cinzas; estados são identificados por rótulo e ícone.
+ * O tom quente destaca marca e autoria sobre a base neutra.
  */
 export const PALETTE = {
   ink: "#f2f2f2",
@@ -11,6 +11,7 @@ export const PALETTE = {
   canvas: "#171717",
   surface: "#202020",
   warm: "#f2e4cb",
+  bronze: "#9e8264",
 } as const;
 
 export type PaletteColor = keyof typeof PALETTE;

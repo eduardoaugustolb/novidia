@@ -92,7 +92,7 @@ export function renderHomeScreen(options: HomeScreenOptions): string[] {
   const art = artFor(width, rows);
   const reveal = options.reveal ?? art?.rows ?? 0;
   const ink = (text: string) => fg("ink", text, color);
-  const accent = (text: string) => fg("accent", text, color);
+  const accent = (text: string) => fg("warm", text, color);
   const muted = (text: string) => fg("muted", text, color);
   const subtle = (text: string) => dim(fg("dim", text, color), color);
 
@@ -102,7 +102,7 @@ export function renderHomeScreen(options: HomeScreenOptions): string[] {
     art.lines.forEach((line, index) => {
       if (index < reveal) {
         const edge = index === reveal - 1 && reveal < art.rows;
-        lines.push(center(edge ? accent(line) : muted(line), width));
+        lines.push(center(edge ? bold(accent(line), color) : accent(line), width));
       } else {
         lines.push("");
       }
@@ -110,7 +110,7 @@ export function renderHomeScreen(options: HomeScreenOptions): string[] {
     lines.push("");
   }
 
-  const wordmark = bold(ink("Novidia"), color);
+  const wordmark = bold(accent("Novidia"), color);
   const tagline = muted("A pocketknife for local AI.");
   const greeting = ink("What should we build today?");
   const branch = options.gitBranch ? ` (${options.gitBranch})` : "";
@@ -194,18 +194,20 @@ export function renderComposerHints(options: {
   model: string;
   approvalMode: ApprovalMode;
   running: boolean;
+  imageCount?: number;
   width: number;
   color?: boolean;
 }): string {
   const color = options.color ?? false;
   const width = Math.max(1, options.width);
-  const left = `${formatModelLabel(options.model)}  ·  ${approvalLabel(options.approvalMode)}`;
+  const images = options.imageCount ? `${options.imageCount} PNG · Esc remover` : "";
+  const left = images || `${formatModelLabel(options.model)}  ·  ${approvalLabel(options.approvalMode)}`;
   const right = options.running ? "Esc cancela  ·  aguarde" : "⏎ enviar  ·  ⇧⏎ nova linha";
   const plainLeft = left;
   const plainRight = right;
   if (plainLeft.length + plainRight.length + 2 > width) {
-    return fg("dim", truncateWidth(plainLeft, width), color);
+    return fg(images ? "warm" : "muted", truncateWidth(plainLeft, width), color);
   }
   const gap = " ".repeat(width - plainLeft.length - plainRight.length);
-  return `${fg("muted", plainLeft, color)}${gap}${fg("dim", plainRight, color)}`;
+  return `${fg(images ? "warm" : "muted", plainLeft, color)}${gap}${fg("dim", plainRight, color)}`;
 }
