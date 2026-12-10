@@ -8,7 +8,11 @@ Inspirada na experiência de terminal do `MoonshotAI/kimi-code`, a CLI (`cli/src
 
 A interface interativa abre em tela cheia, com histórico rolável acima do editor. A CLI e o Desktop são clientes do [harness compartilhado do Novidia](architecture.md#harness-rust-compartilhado-novidia-host--novidia-runtime), que controla as sessões, monta o contexto e executa o loop do agente.
 
-O cabeçalho mostra a gravura oficial do canivete em terminais compatíveis com o protocolo de imagens Kitty. Em outros terminais, mostra o nome do Novidia.
+A tela inicial centraliza a gravura do canivete em braille, a marca, a diretriz *A pocketknife for local AI.* e a saudação *What should we build today?*, com o diretório, a branch, o modelo e o modo abaixo. A gravura é revelada linha a linha na abertura; defina `NO_MOTION=1` para abrir já completa. A marca é texto (não depende do protocolo de imagens do terminal), então acompanha o alinhamento do restante da TUI.
+
+O composer tem moldura arredondada, placeholder e uma linha de atalhos com o modelo, o modo de aprovação e a ação de envio. O status inferior usa a paleta de cinzas do design system.
+
+`/new` limpa o histórico exibido e volta para a home da nova sessão. `/sessions <id>` faz o mesmo e reidrata as mensagens da sessão escolhida.
 
 ### Opções de linha de comando
 

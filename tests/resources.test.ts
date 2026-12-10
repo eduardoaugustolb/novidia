@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   classifyProcess, createResourceMonitor, parseCpuStat, parseMemInfo,
   parseProcStat, parseProcStatus, parseSmapsRollup, type RuntimePoolSnapshot,
-} from "../src/resources";
+} from "../backend/resources";
 
 test("parseProcStat lê processos com espaços e parênteses no nome", () => {
   const line = "4210 (Web (Content) 1) S 4200 4200 4200 0 -1 4194304 100 0 0 0 250 35 0 0 20 0 14 0 12345 1048576 5120 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0";

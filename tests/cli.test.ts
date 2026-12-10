@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
-import { adapters, ask, playgroundSignedIn } from "../src/cli";
-import { openDashboardState } from "../src/dashboard-state";
-import { GenerationNotStartedError, submitPrompt } from "../src/playground/page";
-import { playgroundStateDir } from "../src/proxy/config";
+import { adapters, ask, playgroundSignedIn } from "../backend/cli";
+import { openDashboardState } from "../backend/dashboard-state";
+import { GenerationNotStartedError, submitPrompt } from "../backend/playground/page";
+import { playgroundStateDir } from "../backend/proxy/config";
 
 const repoRoot = resolve(import.meta.dir, "..");
-const cliPath = join(repoRoot, "src", "cli.ts");
+const cliPath = join(repoRoot, "backend", "cli.ts");
 
 test("logout só remove o perfil selecionado e recusa um perfil ativo", async () => {
   const state = await mkdtemp("/tmp/playground-logout-");
