@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-appimage-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-appimage:
     name: Build AppImage (Linux x86_64)
@@ -45,7 +49,7 @@ jobs:
       - name: Cache Cargo (desktop)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop -> desktop/target
+          workspaces: desktop -> target
 
       - name: Compilar e empacotar AppImage
         run: ./build-appimage.sh --out-dir dist

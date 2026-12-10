@@ -97,7 +97,7 @@ jobs:
       - name: Cache Cargo (desktop)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop -> desktop/target
+          workspaces: desktop -> target
 
       - name: Build and package AppImage
         env:
