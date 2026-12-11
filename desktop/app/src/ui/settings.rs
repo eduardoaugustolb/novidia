@@ -787,7 +787,7 @@ fn proxy_section(app: &Playground, cx: &mut Context<Playground>) -> Div {
                 if app.online {
                     "O proxy responde às consultas de estado e modelos."
                 } else {
-                    "O proxy não respondeu. Inicie com `bun run playground serve`."
+                    "O proxy não respondeu. Inicie com `novidia-backend serve`."
                 },
                 Some(
                     status_row(if app.online { "Online" } else { "Offline" }, app.online)

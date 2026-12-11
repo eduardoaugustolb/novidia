@@ -1,8 +1,8 @@
 //! Port de `tui/src/update.ts`.
 //!
-//! Backend: endpoints idênticos. GitHub: check idêntico; o apply do TS copia
-//! a árvore-fonte TS — o equivalente Rust baixa o tarball da release,
-//! compila `tui-rust` em release e substitui o executável atual.
+//! Backend: endpoints idênticos. GitHub: check idêntico; o apply baixa o
+//! asset `novidia-cli-<tag>-x86_64.tar.gz` da release e substitui o
+//! executável atual pelo `bin/novidia` contido nele.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -186,8 +186,10 @@ pub fn apply_cli_update(
     }
     let agent = crate::backend_client_test_agent(Duration::from_secs(60));
     let url = format!(
-        "https://github.com/{}/archive/refs/tags/{}.tar.gz",
-        repo, tag
+        "https://github.com/{}/releases/download/{}/{}",
+        repo,
+        tag,
+        cli_asset_name(tag)
     );
     let mut req = agent.get(&url).header("User-Agent", "novidia-cli-updater");
     if let Some(token) = github_token() {
@@ -253,33 +255,10 @@ pub fn apply_cli_update(
             if stderr.is_empty() { stdout } else { stderr }
         ));
     }
-    let Some(crate_dir) = find_extracted_crate(&extract_dir) else {
+    let Some(built) = find_extracted_binary(&extract_dir) else {
         cleanup(&tmp_root);
-        return fail("Invalid archive: tui-rust/Cargo.toml not found.".to_string());
+        return fail("Invalid archive: bin/novidia not found.".to_string());
     };
-    // Compila release e substitui o executável.
-    let manifest = crate_dir.join("Cargo.toml");
-    let build = std::process::Command::new("cargo")
-        .arg("build")
-        .arg("--release")
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .output();
-    let build_output = match build {
-        Ok(o) => o,
-        Err(e) => {
-            cleanup(&tmp_root);
-            return fail(format!("Failed to run cargo: {}", e));
-        }
-    };
-    if !build_output.status.success() {
-        let stderr = String::from_utf8_lossy(&build_output.stderr).into_owned();
-        cleanup(&tmp_root);
-        return fail(format!("Build failed: {}", truncate_tail(&stderr, 4000)));
-    }
-    let built = crate_dir.join("target/release/novidia-tui-rust");
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => {
@@ -323,41 +302,28 @@ pub fn apply_cli_update(
     }
 }
 
-fn find_extracted_crate(extract_dir: &Path) -> Option<PathBuf> {
-    let is_crate = |dir: &Path| -> bool {
-        let manifest = dir.join("Cargo.toml");
-        let Ok(text) = std::fs::read_to_string(&manifest) else {
-            return false;
-        };
-        text.contains("novidia-tui-rust") || text.contains("novidia_tui_rust")
-    };
-    if is_crate(&extract_dir.join("tui-rust")) {
-        return Some(extract_dir.join("tui-rust"));
-    }
-    if is_crate(extract_dir) {
-        return Some(extract_dir.to_path_buf());
+/// Nome do asset de release da CLI para uma tag (ex.: `v0.2.0`).
+pub fn cli_asset_name(tag: &str) -> String {
+    format!("novidia-cli-{}-x86_64.tar.gz", tag.trim())
+}
+
+fn find_extracted_binary(extract_dir: &Path) -> Option<PathBuf> {
+    let candidate = extract_dir.join("bin").join("novidia");
+    if candidate.is_file() {
+        return Some(candidate);
     }
     if let Ok(entries) = std::fs::read_dir(extract_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                if is_crate(&path.join("tui-rust")) {
-                    return Some(path.join("tui-rust"));
-                }
-                if is_crate(&path) {
-                    return Some(path);
+                let candidate = path.join("bin").join("novidia");
+                if candidate.is_file() {
+                    return Some(candidate);
                 }
             }
         }
     }
     None
-}
-
-fn truncate_tail(s: &str, max: usize) -> String {
-    if s.len() <= max {
-        return s.to_string();
-    }
-    s[s.len() - max..].to_string()
 }
 
 fn iso_now() -> String {
@@ -491,6 +457,17 @@ pub fn apply_backend_update_via_api(backend_url: &str, tag: Option<&str>) -> Bac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asset_e_binario_extraido() {
+        assert_eq!(cli_asset_name("v0.2.0"), "novidia-cli-v0.2.0-x86_64.tar.gz");
+        let dir = std::env::temp_dir().join(format!("novidia-cli-upd-test-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("novidia"), b"fake").unwrap();
+        assert_eq!(find_extracted_binary(&dir), Some(bin.join("novidia")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn versions() {

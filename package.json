@@ -3,12 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "playground": "bun backend/cli.ts",
-    "novidia": "bun backend/cli.ts",
-    "backend": "bun backend/cli.ts serve",
-    "cli": "bun tui/src/index.ts",
+    "playground": "cargo run --quiet --manifest-path backend-rust/Cargo.toml --",
+    "novidia": "cargo run --quiet --manifest-path backend-rust/Cargo.toml --",
+    "backend": "cargo run --quiet --manifest-path backend-rust/Cargo.toml -- serve",
+    "cli": "cargo run --quiet --manifest-path tui-rust/Cargo.toml --",
     "dashboard:build": "bun --bun vite build dashboard",
-    "quality": "bun run quality:docs && bun test ./.harness/docs.test.ts ./.harness/scope.test.ts && bun test && bun run dashboard:build",
+    "quality": "bun run quality:docs && bun test ./.harness/docs.test.ts ./.harness/scope.test.ts ./tests/notice.test.ts ./tests/release-version.test.ts && cargo test --manifest-path backend-rust/Cargo.toml && cargo test --manifest-path tui-rust/Cargo.toml && bun run dashboard:build",
     "quality:scope": "bun .harness/scope.ts range",
     "quality:docs": "bun .harness/docs.ts"
   },

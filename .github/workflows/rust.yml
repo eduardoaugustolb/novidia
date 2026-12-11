@@ -1,0 +1,69 @@
+name: Rust modules
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-modules-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-rust:
+    name: Build e testes do backend (Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configurar Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo (backend-rust)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend-rust -> target
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Instalar Chromium para os testes CDP
+        run: |
+          bun install --frozen-lockfile
+          bunx --bun playwright install --with-deps chromium
+
+      - name: Testar backend-rust
+        run: cargo test --manifest-path backend-rust/Cargo.toml
+
+      - name: Compilar backend-rust (release)
+        run: cargo build --release --manifest-path backend-rust/Cargo.toml
+
+  tui-rust:
+    name: Build e testes da TUI (Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configurar Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo (tui-rust)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tui-rust -> target
+
+      - name: Testar tui-rust
+        run: cargo test --manifest-path tui-rust/Cargo.toml
+
+      - name: Compilar tui-rust (release)
+        run: cargo build --release --manifest-path tui-rust/Cargo.toml

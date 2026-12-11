@@ -97,6 +97,18 @@ impl CoreProcess {
     }
 }
 
+fn which_bun() -> Option<PathBuf> {
+    if let Ok(v) = std::env::var("BUN_BIN") {
+        let p = PathBuf::from(v);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path).map(|d| d.join("bun")).find(|c| c.is_file())
+    })
+}
+
 fn kill_pid(pid: i64, signal: i32) {
     #[cfg(unix)]
     unsafe {
@@ -109,6 +121,20 @@ fn kill_pid(pid: i64, signal: i32) {
 }
 
 pub async fn run_dashboard_build(cwd: &Path) -> Result<(), String> {
+    // Layout instalado (binário + dist pré-compilado): sem fonte do dashboard
+    // ou sem Bun, o dist existente é servido como está — nada a reconstruir.
+    let dist = cwd.join("dashboard").join("dist").join("index.html");
+    let has_source = cwd.join("dashboard").join("index.html").exists();
+    let has_bun = which_bun().is_some();
+    if !has_source || !has_bun {
+        if dist.exists() {
+            return Ok(());
+        }
+        if !has_source {
+            return Err("dashboard/dist ausente e fonte do dashboard não encontrada.".to_string());
+        }
+        return Err("Bun não encontrado para compilar o dashboard.".to_string());
+    }
     let output = Command::new("bun")
         .args(["run", "dashboard:build"])
         .current_dir(cwd)

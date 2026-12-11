@@ -1,8 +1,9 @@
-# tui-rust — reconstrução da TUI em Rust
+# tui-rust — TUI Novidia em Rust
 
-Pasta separada, somente para a reconstrução em Rust da TUI que hoje vive em
-`tui/` (TypeScript/Bun, baseada na `pi-tui` do projeto pi). Nada aqui altera o
-comportamento de `tui/`; o backend continua sendo o mesmo serviço HTTP+SSE.
+A CLI/TUI interativa do Novidia em Rust (baseada na `pi-tui` do projeto pi).
+Port completo da antiga TUI TypeScript em `tui/`, que foi removida — esta é
+agora a única CLI e o padrão de produção. O backend continua sendo o mesmo
+serviço HTTP+SSE do `backend-rust/`.
 
 Objetivo: paridade visual e de teclado com a TUI em TypeScript — mesmo layout
 em alt-screen, viewport com scroll e busca, editor multilinha, seletores,
@@ -19,7 +20,7 @@ cargo test --manifest-path tui-rust/Cargo.toml
 
 | TypeScript (`tui/src/`) | Rust (`tui-rust/src/`) |
 | --- | --- |
-| `index.ts` | `main.rs` + `cli.rs` |
+| `index.ts` (antigo `tui/src/`) | `main.rs` + `cli.rs` |
 | `tui.ts` | `app.rs` |
 | `home.ts` | `home.rs` |
 | `commands.ts` | `commands.rs` |

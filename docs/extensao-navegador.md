@@ -4,7 +4,7 @@
 
 ## Summary
 
-It is technically possible to create an auxiliary extension, but it **is neither a simple replacement nor necessarily faster** than the Chromium controlled by Playwright. Generation requires an authenticated Playground document and a fresh hCaptcha token per request. A background extension, by itself, does not eliminate these requirements.
+It is technically possible to create an auxiliary extension, but it **is neither a simple replacement nor necessarily faster** than the Chromium controlled by the backend over CDP. Generation requires an authenticated Playground document and a fresh hCaptcha token per request. A background extension, by itself, does not eliminate these requirements.
 
 The recommended option remains the current dedicated profile. If reusing the main browser is indispensable, an extension can be evaluated as a separate experiment, with a fallback to the current mode.
 
@@ -46,7 +46,7 @@ The extension must not read other tabs, change navigation or send cookies to the
 - reconnection and queue in the proxy, without multiple simultaneous generations;
 - a button to disconnect and erase the integration's local state;
 - explicit failure when the dedicated tab does not exist or there is an interactive captcha;
-- automatic fallback to the dedicated Playwright profile;
+- automatic fallback to the dedicated backend-controlled Chromium profile;
 - no cookie or token persisted by the extension.
 
 ## Decision

@@ -104,16 +104,26 @@ mkdir -p "$NOVIDIA_HOME"
 
 if [[ $UI_ONLY -eq 0 ]]; then
   if ! http_ok "$PROXY_URL/v1/models"; then
-    if command -v bun >/dev/null 2>&1; then
+    BACKEND_BIN="$REPO_DIR/backend-rust/target/debug/novidia-backend-rust"
+    if [[ ! -x "$BACKEND_BIN" ]]; then
+      BACKEND_BIN=""
+      if command -v cargo >/dev/null 2>&1; then
+        echo "Compilando backend Rust (debug)..."
+        if cargo build --manifest-path "$REPO_DIR/backend-rust/Cargo.toml" >/dev/null 2>&1; then
+          BACKEND_BIN="$REPO_DIR/backend-rust/target/debug/novidia-backend-rust"
+        fi
+      fi
+    fi
+    if [[ -x "$BACKEND_BIN" ]]; then
       echo "Iniciando proxy NVIDIA em $PROXY_URL (log: $NOVIDIA_HOME/proxy.log)..."
       (
         cd "$REPO_DIR"
-        PLAYGROUND_PORT="$PROXY_PORT" bun run playground serve
+        PLAYGROUND_PORT="$PROXY_PORT" "$BACKEND_BIN" serve
       ) >"$NOVIDIA_HOME/proxy.log" 2>&1 &
       STARTED_PIDS+=($!)
       wait_for_http "$PROXY_URL/v1/models" "proxy NVIDIA" || true
     else
-      echo "Aviso: 'bun' não encontrado no PATH; pulando início automático do proxy." >&2
+      echo "Aviso: binário do backend Rust não encontrado e 'cargo' indisponível; pulando início automático do proxy." >&2
     fi
   else
     echo "Proxy NVIDIA já ativo em $PROXY_URL."

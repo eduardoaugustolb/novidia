@@ -15,7 +15,7 @@ Um workspace local-first para modelos NVIDIA: proxy compatível com OpenAI e Ant
 
 [Início rápido](#início-rápido) · [Documentação](docs/installation.pt-BR.md) · [Arquitetura](docs/architecture.pt-BR.md) · [English](README.md)
 
-[![Bun](https://img.shields.io/badge/Bun-1.4.2-262626?style=flat-square&logo=bun&logoColor=F2F2F2)](package.json) [![Rust](https://img.shields.io/badge/Rust-1.85%2B-262626?style=flat-square&logo=rust&logoColor=F2F2F2)](desktop/README.pt-BR.md) [![TypeScript](https://img.shields.io/badge/TypeScript-262626?style=flat-square&logo=typescript&logoColor=F2F2F2)](tui/src/index.ts) [![Linux](https://img.shields.io/badge/Linux-x86__64-262626?style=flat-square&logo=linux&logoColor=F2F2F2)](install-desktop.sh) [![MIT](https://img.shields.io/badge/licença-MIT-262626?style=flat-square)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-262626?style=flat-square&logo=rust&logoColor=F2F2F2)](backend-rust/Cargo.toml) [![Linux](https://img.shields.io/badge/Linux-x86__64-262626?style=flat-square&logo=linux&logoColor=F2F2F2)](install-desktop.sh) [![MIT](https://img.shields.io/badge/licença-MIT-262626?style=flat-square)](LICENSE)
 
 </div>
 
@@ -72,11 +72,13 @@ O backend mantém um único processo do Chromium com um `BrowserContext` isolado
 ```sh
 git clone https://github.com/eduardoaugustolb/novidia.git
 cd novidia
-bun install --frozen-lockfile
+cargo build --release --manifest-path backend-rust/Cargo.toml
+cargo build --release --manifest-path tui-rust/Cargo.toml
+bun install --frozen-lockfile   # só é necessário para compilar o dashboard web
 bunx --bun playwright install chromium
 ```
 
-Requer [Bun](https://bun.sh/) `1.4.2`, Chromium (do sistema ou gerenciado pelo Playwright) e uma conta autorizada no NVIDIA Playground e/ou chaves `NVIDIA_API_KEY*`.
+Requer Rust 1.85+ (backend e TUI em Rust), [Bun](https://bun.sh/) `1.4.2` para o build do dashboard e os scripts de conveniência `bun run`, Chromium (do sistema ou gerenciado pelo Playwright) e uma conta autorizada no NVIDIA Playground e/ou chaves `NVIDIA_API_KEY*`.
 
 ### 2. Autentique e suba o backend
 
@@ -165,7 +167,7 @@ Também: [Design system](DESIGN.pt-BR.md) · [Workspace Rust](desktop/README.pt-
 ## Desenvolvimento
 
 ```sh
-bun run quality       # gate de docs, testes do harness, testes Bun e build do dashboard
+bun run quality       # gate de docs, testes do harness, testes Rust (backend + TUI) e build do dashboard
 bun run quality:docs  # apenas validação de documentação e links
 ```
 

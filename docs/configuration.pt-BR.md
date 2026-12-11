@@ -136,7 +136,7 @@ Em **Origens para novas requisições** (`transportMode`) e **Prioridade de tran
 
 ## Gerações compartilhadas (In-Flight Reuse)
 
-Como a fila da NVIDIA no Playground pode demorar dezenas de segundos antes do primeiro evento, o proxy deduplica pedidos idênticos (`src/proxy/flights.ts`):
+Como a fila da NVIDIA no Playground pode demorar dezenas de segundos antes do primeiro evento, o proxy deduplica pedidos idênticos (`backend-rust/src/proxy/flights.rs`):
 
 - Se o cliente estourar o timeout e repetir exatamente o mesmo pedido (mesmo modelo e corpo), a segunda tentativa se conecta à geração já em voo sem abrir uma nova página nem voltar ao fim da fila.
 - Se todos os clientes desconectarem, a geração continua viva por `PLAYGROUND_FLIGHT_ABANDON` ms (`120.000` ms por padrão) antes de ser cancelada.

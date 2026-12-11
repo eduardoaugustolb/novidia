@@ -148,7 +148,7 @@ pub async fn run_update(args: &super::UpdateArgs) -> Result<i32, String> {
     }
     println!("Atualizado de v{} para v{}.", result.from, result.to);
     if result.restart_required {
-        println!("Reinicie o proxy para carregar a nova versão (ex.: bun run novidia restart).");
+        println!("Reinicie o proxy para carregar a nova versão (ex.: novidia-backend restart).");
     }
     Ok(0)
 }
@@ -171,7 +171,7 @@ pub async fn run_parsed(parsed: &super::ParsedArgs) -> Result<i32, String> {
         "logout" => {
             if parsed.selected_accounts.len() != 1 {
                 return Err(format!(
-                    "Informe uma conta com --account.\nConsulte bun run playground logout --help."
+                    "Informe uma conta com --account.\nConsulte novidia-backend logout --help."
                 ));
             }
             let name = parsed.selected_accounts[0].clone();
@@ -301,7 +301,7 @@ async fn run_ask(parsed: &super::ParsedArgs, root: &Path, db_path: &Path) -> Res
         let detail = if !available.is_empty() {
             format!("Use --account NOME para selecionar uma conta salva ({}).", available.join(", "))
         } else {
-            format!("Use bun playground login --account {} para autenticar.", parsed.account)
+            format!("Use novidia-backend login --account {} para autenticar.", parsed.account)
         };
         return Err(format!("A conta \"{}\" não tem sessão local. {}", parsed.account, detail));
     }
@@ -355,7 +355,7 @@ async fn ask_with_browser(
         {
             if e.starts_with("Timeout") {
                 return Err(format!(
-                    "O Playground não confirmou a sessão de \"{}\". Use bun playground login --account {}.",
+                    "O Playground não confirmou a sessão de \"{}\". Use novidia-backend login --account {}.",
                     parsed.account, parsed.account
                 ));
             }
@@ -379,7 +379,7 @@ async fn ask_with_browser(
 }
 
 async fn run_serve(parsed: &super::ParsedArgs, root: &Path, db_path: &Path) -> Result<i32, String> {
-    let help_hint = "Consulte bun run playground serve --help.";
+    let help_hint = "Consulte novidia-backend serve --help.";
     if parsed.all_accounts && !parsed.selected_accounts.is_empty() {
         return Err(format!("Use --all-accounts ou --account, uma opção por vez.\n{help_hint}"));
     }
@@ -410,7 +410,7 @@ async fn run_serve(parsed: &super::ParsedArgs, root: &Path, db_path: &Path) -> R
         if has_local_account(root, name)? {
             found.push(name.clone());
         } else if !parsed.all_accounts && (!parsed.selected_accounts.is_empty() || env_accounts_set) {
-            return Err(format!("Perfil não encontrado. Execute bun playground login --account {name}."));
+            return Err(format!("Perfil não encontrado. Execute novidia-backend login --account {name}."));
         }
     }
 

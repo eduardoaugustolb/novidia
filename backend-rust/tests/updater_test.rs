@@ -184,6 +184,71 @@ async fn apply_recusa_tag_invalida_e_checkout_git() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn apply_baixa_asset_e_troca_o_backend_preservando_playground() {
+    // Monta um asset de release real: bin/novidia-backend + dashboard/dist.
+    let scratch = std::env::temp_dir().join(format!("novidia-apply-src-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let root = scratch.join("pkg");
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::fs::create_dir_all(root.join("dashboard").join("dist")).unwrap();
+    std::fs::write(root.join("bin").join("novidia-backend"), b"fake-bin").unwrap();
+    std::fs::write(root.join("dashboard").join("dist").join("index.html"), "<html>novo</html>").unwrap();
+    let tarball = scratch.join("asset.tar.gz");
+    let status = std::process::Command::new("tar")
+        .args(["-czf", tarball.to_str().unwrap(), "-C", root.to_str().unwrap(), "."])
+        .status()
+        .expect("tar");
+    assert!(status.success());
+    let bytes = std::fs::read(&tarball).unwrap();
+
+    let backend_dir = scratch.join("backend");
+    std::fs::create_dir_all(backend_dir.join(".playground")).unwrap();
+    std::fs::write(backend_dir.join(".playground").join("keep.txt"), "sessão").unwrap();
+    std::fs::write(backend_dir.join("bin-old.txt"), "velho").unwrap();
+
+    let fetch = FakeFetch { status: 200, body: bytes, seen_auth: Mutex::new(None), seen_url: Mutex::new(None) };
+    let result = apply_backend_update(
+        &fetch,
+        &ProcessSpawn,
+        &ApplyOptions {
+            tag: "v0.2.0",
+            repo: None,
+            backend_dir: Some(backend_dir.to_str().unwrap()),
+            novidia_home: None,
+            current_version: Some("0.1.0"),
+            token: None,
+            now_ms: Some(1_767_225_600_000),
+        },
+        &env(&[]),
+    )
+    .await;
+    assert!(result.ok, "erro: {:?}", result.error);
+    assert_eq!(result.from, "0.1.0");
+    assert_eq!(result.to, "0.2.0");
+    assert!(result.restart_required);
+    let seen = fetch.seen_url.lock().unwrap().clone().unwrap_or_default();
+    assert!(
+        seen.ends_with("/releases/download/v0.2.0/novidia-backend-v0.2.0-x86_64.tar.gz"),
+        "url inesperada: {seen}"
+    );
+    assert_eq!(std::fs::read(backend_dir.join("bin").join("novidia-backend")).unwrap(), b"fake-bin");
+    assert_eq!(
+        std::fs::read_to_string(backend_dir.join("dashboard").join("dist").join("index.html")).unwrap(),
+        "<html>novo</html>"
+    );
+    assert_eq!(
+        std::fs::read_to_string(backend_dir.join(".playground").join("keep.txt")).unwrap(),
+        "sessão"
+    );
+    assert!(!backend_dir.join("bin-old.txt").exists());
+    let version: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(backend_dir.join("version.json")).unwrap()).unwrap();
+    assert_eq!(version["version"], "0.2.0");
+    assert_eq!(backend_asset_name("v0.2.0"), "novidia-backend-v0.2.0-x86_64.tar.gz");
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 #[test]
 fn versao_atual_le_arquivos_e_env() {
     let dir = std::env::temp_dir().join(format!("novidia-ver-rs-{}", std::process::id()));

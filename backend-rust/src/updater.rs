@@ -139,12 +139,24 @@ pub fn resolve_novidia_home(override_: Option<&str>, env: &std::collections::Has
     }
 }
 
-/// Raiz do repo: o TS usa dois níveis acima de `backend/updater.ts`. Aqui
-/// subimos a partir do CWD até achar `backend/cli.ts` (fallback: CWD).
+/// Raiz do backend: no layout instalado é `NOVIDIA_BACKEND_DIR`; no repo,
+/// subimos a partir do CWD até achar `backend-rust/Cargo.toml` (dev) ou
+/// `bin/novidia-backend` (layout instalado). Fallback: o CWD.
 pub fn repo_root_from_cwd() -> PathBuf {
+    if let Ok(v) = std::env::var("NOVIDIA_BACKEND_DIR") {
+        let v = v.trim();
+        if !v.is_empty() {
+            let p = PathBuf::from(v);
+            if p.is_absolute() {
+                return p;
+            }
+        }
+    }
     let mut dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     loop {
-        if dir.join("backend").join("cli.ts").exists() {
+        if dir.join("backend-rust").join("Cargo.toml").exists()
+            || dir.join("bin").join("novidia-backend").exists()
+        {
             return dir;
         }
         if !dir.pop() {
@@ -402,24 +414,18 @@ pub async fn check_for_update<F: FetchLike>(
     }
 }
 
-fn looks_like_repo_root(dir: &Path) -> bool {
-    dir.join("backend").join("cli.ts").exists() && dir.join("package.json").exists()
+/// Nome do asset de release do backend para uma tag (ex.: `v0.2.0`).
+pub fn backend_asset_name(tag: &str) -> String {
+    format!("novidia-backend-{}-x86_64.tar.gz", tag.trim())
 }
 
-fn looks_like_rust_root(dir: &Path) -> bool {
-    dir.join("backend-rust").join("Cargo.toml").exists() && dir.join("package.json").exists()
+fn looks_like_installed_backend(dir: &Path) -> bool {
+    dir.join("bin").join("novidia-backend").is_file()
 }
 
 fn find_extracted_root(extract_dir: &Path) -> Option<PathBuf> {
-    // Novo layout (backend/) com fallback para o layout legado (src/).
-    let candidates = [extract_dir.to_path_buf()];
-    for cand in candidates {
-        if looks_like_repo_root(&cand)
-            || (cand.join("src").join("cli.ts").exists() && cand.join("package.json").exists())
-            || looks_like_rust_root(&cand)
-        {
-            return Some(cand);
-        }
+    if looks_like_installed_backend(extract_dir) {
+        return Some(extract_dir.to_path_buf());
     }
     if let Ok(entries) = std::fs::read_dir(extract_dir) {
         for entry in entries.flatten() {
@@ -427,10 +433,7 @@ fn find_extracted_root(extract_dir: &Path) -> Option<PathBuf> {
                 continue;
             }
             let cand = entry.path();
-            if looks_like_repo_root(&cand)
-                || (cand.join("src").join("cli.ts").exists() && cand.join("package.json").exists())
-                || looks_like_rust_root(&cand)
-            {
+            if looks_like_installed_backend(&cand) {
                 return Some(cand);
             }
         }
@@ -522,7 +525,8 @@ pub async fn apply_backend_update<F: FetchLike, S: SpawnLike>(
     let backup_dir = PathBuf::from(format!("{}.backup.{}", backend_dir.display(), now_ms));
 
     let result: Result<(), String> = (async {
-        let tarball_url = format!("https://github.com/{repo}/archive/refs/tags/{tag}.tar.gz");
+        let asset = backend_asset_name(&tag);
+        let tarball_url = format!("https://github.com/{repo}/releases/download/{tag}/{asset}");
         let mut headers = vec![("User-Agent".to_string(), "novidia-updater".to_string())];
         if let Some(t) = &token {
             headers.push(("Authorization".to_string(), format!("Bearer {t}")));
@@ -541,21 +545,15 @@ pub async fn apply_backend_update<F: FetchLike, S: SpawnLike>(
             return Err(format!("Falha ao extrair tarball: {}", if !tar_res.stderr.is_empty() { tar_res.stderr } else { tar_res.stdout }));
         }
         let extracted_root = find_extracted_root(&extract_dir)
-            .ok_or_else(|| "Tarball inválido: src/cli.ts ou package.json ausente.".to_string())?;
+            .ok_or_else(|| "Tarball inválido: bin/novidia-backend ausente.".to_string())?;
 
         copy_dir_all(&extracted_root, &staging_dir).map_err(|e| e.to_string())?;
 
-        let env_pairs: Vec<(String, String)> = Vec::new();
-        let mut install_res = spawn_impl.spawn(&["bun", "install", "--frozen-lockfile"], &staging_dir, &env_pairs);
-        if install_res.exit_code != 0 {
-            install_res = spawn_impl.spawn(&["bun", "install"], &staging_dir, &env_pairs);
-            if install_res.exit_code != 0 {
-                return Err(format!("Falha no bun install: {}", if !install_res.stderr.is_empty() { install_res.stderr } else { install_res.stdout }));
-            }
-        }
-        let build_res = spawn_impl.spawn(&["bun", "run", "dashboard:build"], &staging_dir, &env_pairs);
-        if build_res.exit_code != 0 {
-            return Err(format!("Falha no dashboard:build: {}", if !build_res.stderr.is_empty() { build_res.stderr } else { build_res.stdout }));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = staging_dir.join("bin").join("novidia-backend");
+            let _ = std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755));
         }
 
         let playground_dir = backend_dir.join(".playground");

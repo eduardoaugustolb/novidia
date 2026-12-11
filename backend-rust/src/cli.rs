@@ -38,7 +38,7 @@ pub fn show_help(command: Option<&str>) {
         None => Vec::new(),
     };
     print_configuration("ajuda", &config);
-    let usage = "bun run playground";
+    let usage = "novidia-backend";
     if let Some(cmd) = known {
         println!("Uso\n  {usage} {}", command_help(cmd).unwrap());
         return;
@@ -86,7 +86,7 @@ pub fn parse_args(argv: &[String]) -> Result<ParseOutcome, String> {
         return Ok(ParseOutcome::Help(help_cmd));
     }
     let help_hint = format!(
-        "Consulte bun run playground {}--help.",
+        "Consulte novidia-backend {}--help.",
         if command_help(command).is_some() { format!("{command} ") } else { String::new() }
     );
     if command_help(command).is_none() {
@@ -219,7 +219,7 @@ pub struct UpdateArgs {
 }
 
 pub fn parse_update_args(args: &[String]) -> Result<UpdateArgs, String> {
-    let help_hint = "Consulte bun run playground update --help.";
+    let help_hint = "Consulte novidia-backend update --help.";
     let mut out = UpdateArgs::default();
     let mut i = 0;
     while i < args.len() {

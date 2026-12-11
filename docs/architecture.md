@@ -2,7 +2,7 @@
 
 <sub><b>English</b> · <a href="architecture.pt-BR.md">Português (BR)</a></sub>
 
-**Novidia** runs on a **local-first** architecture with **no cloud of its own**: all session, profile, telemetry, approval, and terminal state stays on your machine, and only inference traffic is sent to the NVIDIA transports you authorize (Playground via Chromium/Playwright or the official NVIDIA API).
+**Novidia** runs on a **local-first** architecture with **no cloud of its own**: all session, profile, telemetry, approval, and terminal state stays on your machine, and only inference traffic is sent to the NVIDIA transports you authorize (Playground via Chromium over CDP or the official NVIDIA API).
 
 ## Overview
 
@@ -16,7 +16,7 @@
                                        ▼
              ┌───────────────────────────────────────────────────┐
              │  Unified Local Backend (http://127.0.0.1:8788)    │
-             │  Supervisor + Bun core (backend/http.ts + hub)    │
+             │  Supervisor + Rust core (backend-rust + hub)      │
              │  ~/.novidia/backend.json                          │
              └───────────┬───────────────────────────┬───────────┘
                          │                           │
@@ -30,15 +30,15 @@
 
 ## Unified local backend (`http://127.0.0.1:8788`)
 
-When you start `bun run backend` (or `bun run playground serve` / `bun run novidia serve`), Novidia brings up a local supervisor on `127.0.0.1:8788` in front of the HTTP core and the synchronization hub (`backend/backend-hub.ts`).
+When you start `bun run backend` (or `bun run playground serve` / `bun run novidia serve`), Novidia brings up a local supervisor on `127.0.0.1:8788` in front of the HTTP core and the synchronization hub (`backend-rust/src/backend_hub/`).
 
 - **No cloud of its own:** the server listens exclusively on loopback (`127.0.0.1`) and validates the `Host`, `Origin`, and `Sec-Fetch-Site` headers against DNS rebinding and cross-site requests.
 - **Local discovery (`~/.novidia/backend.json`):** written atomically with `0600` permission at `$NOVIDIA_HOME/backend.json` (default `~/.novidia/backend.json`). It contains `url`, `pid`, `host_url`, `host_connected`, `version`, and `started_at`, allowing the gpUI desktop app, the TUI CLI, and external clients to automatically discover the active instance.
-- **Restart without downtime (`restart`):** the supervisor validates the modules and rebuilds the dashboard before touching traffic. With `bun run playground restart` (or `SIGUSR2` / the **Reiniciar** (Restart) menu), it drains active requests, holds new requests in the queue without rejecting them, shuts down the old core (Chromium/Playwright/SQLite), and hands pending connections to the new core. With `--dashboard-only`, only the web interface is rebuilt and reloaded on the spot.
+- **Restart without downtime (`restart`):** the supervisor validates the modules and rebuilds the dashboard before touching traffic. With `bun run playground restart` (or `SIGUSR2` / the **Reiniciar** (Restart) menu), it drains active requests, holds new requests in the queue without rejecting them, shuts down the old core (Chromium/SQLite), and hands pending connections to the new core. With `--dashboard-only`, only the web interface is rebuilt and reloaded on the spot.
 
 ## Real-time synchronization (SSE + WebSocket)
 
-Inspired by OpenCode's real-time event architecture, the hub (`backend/backend-hub.ts`) connects multiple simultaneous clients (TUI CLI, gpUI desktop, and web dashboard) to the same state:
+Inspired by OpenCode's real-time event architecture, the hub (`backend-rust/src/backend_hub/`) connects multiple simultaneous clients (TUI CLI, gpUI desktop, and web dashboard) to the same state:
 
 - **SSE bus (`GET /api/events`):** keeps a circular buffer of up to `1024` events with lossless reconnection support via `Last-Event-ID` (or the `?lastEventId=` / `?last_event_id=` query) and a keepalive every `15s`. It emits differential snapshots every `2s` (`backend.state`, `backend.resources`, `backend.telemetry`, `backend.orchestrator`, `backend.logs`), project events (`project.changed`), and events forwarded from the Rust harness, such as `agent.*`, `session.*`, `approval.*`, `question.*`, and `schedule.*`. When the host identifies the conversation, the envelope includes `sessionId` in both SSE and WebSocket.
 - **WebSocket (`ws://127.0.0.1:8788/api/ws`):** receives the same real-time snapshots, answers `ping`/`pong`, and manages interactive PTY terminal sessions (`terminal.subscribe`, `terminal.unsubscribe`, `terminal.input`, `terminal.resize`, receiving `terminal.output`, `terminal.ack`, and `terminal.error`).
@@ -61,7 +61,7 @@ The agent engine, sessions, workspace tools, approvals, PTY terminals, MCP, comp
 
 Inference calls arrive through OpenAI-compatible (`/v1/chat/completions`) and Anthropic-compatible (`/v1/messages`) endpoints and are served by two interchangeable transports:
 
-1. **Playground profiles (Playwright + Chromium):** all accounts run in a single shared `chrome-headless-shell` process, with each profile isolated in its own `BrowserContext` (its own cookies, storage, proxy, and device mask). A pool of pre-hydrated pages reduces navigation latency.
+1. **Playground profiles (Chromium via CDP):** all accounts run in a single shared Chromium process, with each profile isolated in its own browser context (its own cookies, storage, proxy, and device mask). A pool of pre-hydrated pages reduces navigation latency.
 2. **Official NVIDIA API (`--nvidia-api`):** uses `NVIDIA_API_KEY*` keys exported or read from `.playground/keys.env` against `integrate.api.nvidia.com` and `ai.api.nvidia.com`.
 
 To learn more:

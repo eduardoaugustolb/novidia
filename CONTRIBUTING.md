@@ -14,8 +14,8 @@ Do not send cookies, tokens, Chromium profiles, captures with personal data or p
 
 Requirements:
 
-- Bun 1.4.2, the same version used in CI.
-- Rust 1.85+ (edition 2024) to build and test the workspace in `desktop/`.
+- Rust 1.85+ (edition 2024) to build and test `backend-rust/`, `tui-rust/` and the workspace in `desktop/`.
+- Bun 1.4.2, the same version used in CI (dashboard build and `bun run` scripts).
 - Chromium installed on the system or through Playwright.
 - Authorized access to the [NVIDIA Playground](https://build.nvidia.com/) for integration tests.
 
@@ -26,6 +26,8 @@ git clone https://github.com/eduardoaugustolb/novidia.git
 cd novidia
 bun install --frozen-lockfile
 bunx --bun playwright install chromium
+cargo build --manifest-path backend-rust/Cargo.toml
+cargo build --manifest-path tui-rust/Cargo.toml
 ```
 
 ## Workflow
@@ -51,7 +53,7 @@ For documentation-only changes, run `bun run quality:docs`. The gate checks loca
 
 Use [README.md](README.md) for an overview and the guides in [docs/](docs/architecture.md) for technical details, [CHANGELOG.md](CHANGELOG.md) for noticeable changes and `AGENTS.md` for the rules that apply to work in the repository. Keep specialized steps in the skills and cite the shared rule in its source file.
 
-For desktop changes, also follow `desktop/AGENTS.md` and report the Rust checks for the affected crates in the PR. The Bun workflow covers the CLI, the unified proxy/backend and the dashboard.
+For desktop changes, also follow `desktop/AGENTS.md` and report the Rust checks for the affected crates in the PR. The `bun run quality` gate covers the docs, the harness tests, the Rust backend/TUI tests and the dashboard build; CI also has the dedicated Rust modules workflow (`.github/workflows/rust.yml`).
 
 ## Documentation
 
@@ -59,18 +61,18 @@ English is the default language for the README and the guides in `docs/`. Every 
 
 ## Code organization
 
-- `backend/cli.ts` parses commands and assembles the backend/proxy (`bun run backend`, `bun run novidia`, `bun run playground`). `backend/playground/session.ts` manages profiles, login and the worker. Interaction with the page lives in `backend/playground/page.ts`.
-- `backend/http.ts` registers HTTP/dashboard routes and integrates `backend/backend-hub.ts` (unified local hub, SSE `/api/events`, WebSocket `/api/ws` and the bridge to the Rust host). `backend/models.ts` defines the models accepted by the CLI, by the transports and by the vision system.
-- `backend/proxy/protocol.ts` translates OpenAI and Anthropic requests and responses. `backend/proxy/orchestrator.ts` implements the **Smart Waiter** and failover through EWMA/circuit-breaker. `backend/proxy/generation.ts` runs generations and retries, `backend/proxy/gate.ts` controls the queue per account and `backend/proxy/flights.ts` shares generations between identical requests.
-- `backend/proxy/transports/` contains the Playground and NVIDIA API clients. Both deliver incremental events defined in `backend/proxy/types.ts`. Key synchronization lives in `backend/proxy/keys.ts`.
-- `tui/src/` contains the interactive TUI CLI in TypeScript (`bun run cli`), with a backend client, `/slash` commands and keyboard shortcuts.
+- `backend-rust/src/cli.rs` parses commands and assembles the backend/proxy (`bun run backend`, `bun run novidia`, `bun run playground` — all cargo scripts). `backend-rust/src/playground/session.rs` manages profiles, login and the worker. Interaction with the page lives in `backend-rust/src/playground/page.rs` over CDP.
+- `backend-rust/src/http/` registers HTTP/dashboard routes and integrates `backend-rust/src/backend_hub/` (unified local hub, SSE `/api/events`, WebSocket `/api/ws` and the bridge to the Rust host). `backend-rust/src/models.rs` defines the models accepted by the CLI, by the transports and by the vision system.
+- `backend-rust/src/proxy/protocol/` translates OpenAI and Anthropic requests and responses. `backend-rust/src/proxy/orchestrator/` implements the **Smart Waiter** and failover through EWMA/circuit-breaker. `backend-rust/src/proxy/generation.rs` runs generations and retries, `backend-rust/src/proxy/gate.rs` controls the queue per account and `backend-rust/src/proxy/flights.rs` shares generations between identical requests.
+- `backend-rust/src/proxy/transports/` contains the Playground and NVIDIA API clients. Both deliver incremental events defined in `backend-rust/src/proxy/types.rs`. Key synchronization lives in `backend-rust/src/proxy/keys.rs`.
+- `tui-rust/src/` contains the interactive TUI CLI in Rust (`bun run cli`), with a backend client, `/slash` commands and keyboard shortcuts. See `tui-rust/PARITY.md` for the porting record.
 - `desktop/` contains the Rust workspace (`crates/*` harness + native gpUI application in `desktop/app`).
 
-To test the HTTP flow, inject a generator into `createHandler` or provide a test NVIDIA source, as in `tests/account-pool.test.ts`. Page interaction tests use Chromium with simulated responses, as in `tests/streaming.test.ts`.
+To test the HTTP flow, inject a fake predict function into `ProxyCore::build` or provide a test NVIDIA source, as in `backend-rust/tests/http_test.rs`. Page interaction tests use a real Chromium over CDP with local pages, as in `backend-rust/tests/cdp_test.rs` and `backend-rust/tests/shared_browser_test.rs`.
 
 ## Style
 
-- Use TypeScript and native ECMAScript modules.
+- Use Rust following the existing module layout (one file per responsibility, hexagonal core/ports/adapters in `backend-rust/`); TypeScript remains only for the dashboard frontend, the harness gates and the release scripts.
 - Follow the names, organization and patterns already present in the code.
 - Avoid new dependencies when the current implementation is sufficient.
 - Prefer clear and actionable error messages.

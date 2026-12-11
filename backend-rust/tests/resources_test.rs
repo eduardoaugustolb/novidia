@@ -57,7 +57,7 @@ fn parsers_convertem_unidades() {
 #[test]
 fn classify_separa_componentes() {
     let c = |pid, root, comm, cmd| classify_process(pid, root, comm, cmd, 0);
-    assert_eq!(c(100, 100, "bun", "bun src/cli.ts serve"), ClassifiedProcess { component: ComponentId::Proxy, role: "Proxy HTTP (Bun)".into() });
+    assert_eq!(c(100, 100, "bun", "bun src/cli.ts serve"), ClassifiedProcess { component: ComponentId::Proxy, role: "Proxy HTTP (Rust)".into() });
     assert_eq!(
         c(101, 100, "node", "node /app/node_modules/playwright-core/cli.js run-driver"),
         ClassifiedProcess { component: ComponentId::Playwright, role: "Driver Playwright".into() }
@@ -88,7 +88,7 @@ fn classify_separa_componentes() {
     );
     // supervisor tem papel próprio
     let sup = classify_process(999, 100, "bun", "bun supervisor", 999);
-    assert_eq!(sup.role, "Supervisor HTTP (Bun)");
+    assert_eq!(sup.role, "Supervisor HTTP (Rust)");
 }
 
 #[test]

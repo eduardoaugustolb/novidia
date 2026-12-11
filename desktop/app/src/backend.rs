@@ -108,7 +108,7 @@ impl Default for BackendConfig {
             proxy_base_url: discover_origin(),
             model,
             host_bin,
-            auto_start_unified: !auto_start_disabled && find_unified_cli_script().is_some(),
+            auto_start_unified: !auto_start_disabled && find_unified_backend_binary().is_some(),
         }
     }
 }
@@ -234,7 +234,7 @@ impl BackendManager {
     /// 2. Filho `--internal-host` já gerenciado vivo;
     /// 3. Backend unificado local (`127.0.0.1:8788` / `backend.json` / `supervisor.json`);
     /// 4. Host local em `$NOVIDIA_HOME/host.json`;
-    /// 5. Auto-start de `bun src/cli.ts serve` (quando habilitado e disponível);
+    /// 5. Auto-start do binário do backend Rust (`novidia-backend serve`, quando habilitado e disponível);
     /// 6. Fallback limpo para `--internal-host` gerenciado.
     pub fn ensure_connected(&self) -> Result<(Endpoint, BackendOwnership, HostIdentity), String> {
         if let Ok(url) = std::env::var("NOVIDIA_HOST_URL")
@@ -423,8 +423,7 @@ impl BackendManager {
     }
 
     fn try_autostart_unified_backend(&self) -> Option<(Endpoint, BackendOwnership, HostIdentity)> {
-        let (cli_script, repo_root) = find_unified_cli_script()?;
-        let bun = find_bun_binary()?;
+        let (backend_bin, repo_root) = find_unified_backend_binary()?;
         let log_path = self.config.home.join("unified-backend.log");
         let stdout_file = OpenOptions::new()
             .create(true)
@@ -433,10 +432,8 @@ impl BackendManager {
             .ok();
         let stderr_file = stdout_file.as_ref().and_then(|f| f.try_clone().ok());
 
-        let mut command = Command::new(&bun);
-        command
-            .arg(&cli_script)
-            .arg("serve");
+        let mut command = Command::new(&backend_bin);
+        command.arg("serve");
         // O desktop deve usar todos os perfis locais e chaves de API já
         // configurados, como no backend de desenvolvimento. Pode ser desligado
         // com NOVIDIA_BACKEND_ALL_ACCOUNTS=0 / NOVIDIA_BACKEND_NVIDIA_API=0.
@@ -449,6 +446,7 @@ impl BackendManager {
         command
             .current_dir(&repo_root)
             .env("NOVIDIA_HOME", &self.config.home)
+            .env("NOVIDIA_BACKEND_DIR", &repo_root)
             .stdin(Stdio::null());
         if let Some(out) = stdout_file {
             command.stdout(Stdio::from(out));
@@ -688,7 +686,37 @@ fn env_flag(name: &str, default: bool) -> bool {
     }
 }
 
-fn find_unified_cli_script() -> Option<(PathBuf, PathBuf)> {
+/// Binário do backend unificado (Rust) dentro de uma raiz conhecida:
+/// layout instalado (`bin/novidia-backend`) ou build local do repo
+/// (`backend-rust/target/{debug,release}/novidia-backend-rust`).
+fn backend_binary_in(root: &Path) -> Option<PathBuf> {
+    for candidate in [
+        root.join("bin").join("novidia-backend"),
+        root.join("backend-rust")
+            .join("target")
+            .join("debug")
+            .join("novidia-backend-rust"),
+        root.join("backend-rust")
+            .join("target")
+            .join("release")
+            .join("novidia-backend-rust"),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn find_unified_backend_binary() -> Option<(PathBuf, PathBuf)> {
+    if let Some(path) = std::env::var_os("NOVIDIA_BACKEND_BIN").filter(|v| !v.is_empty()) {
+        let candidate = PathBuf::from(path);
+        if candidate.is_file() {
+            let workdir = backend_workdir_for(&candidate);
+            return Some((candidate, workdir));
+        }
+    }
+
     let mut roots = Vec::new();
     if let Some(dir) = std::env::var_os("NOVIDIA_BACKEND_DIR").filter(|v| !v.is_empty()) {
         roots.push(PathBuf::from(dir));
@@ -720,36 +748,46 @@ fn find_unified_cli_script() -> Option<(PathBuf, PathBuf)> {
         );
     }
     for root in roots {
-        let cli = root.join("src").join("cli.ts");
-        if cli.is_file() && root.join("package.json").is_file() {
-            return Some((cli, root));
+        if let Some(binary) = backend_binary_in(&root) {
+            return Some((binary, root));
+        }
+    }
+
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in ["novidia-backend", "novidia-backend-rust"] {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    let workdir = backend_workdir_for(&candidate);
+                    return Some((candidate, workdir));
+                }
+            }
         }
     }
     None
 }
 
-fn find_bun_binary() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("BUN_BIN").filter(|v| !v.is_empty()) {
-        let candidate = PathBuf::from(path);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        let home_bun = PathBuf::from(home).join(".bun").join("bin").join("bun");
-        if home_bun.is_file() {
-            return Some(home_bun);
-        }
-    }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join("bun");
-            if candidate.is_file() {
-                return Some(candidate);
+/// Diretório de trabalho do backend a partir do caminho do binário:
+/// `…/bin/novidia-backend` → `…`; `…/backend-rust/target/<perfil>/…` → raiz
+/// do repo; demais casos → `NOVIDIA_BACKEND_DIR` ou o cwd atual.
+fn backend_workdir_for(binary: &Path) -> PathBuf {
+    if let Some(parent) = binary.parent() {
+        if let Some(grandparent) = parent.parent() {
+            if parent.file_name().is_some_and(|n| n == "bin") {
+                return grandparent.to_path_buf();
+            }
+            // target/debug|release/<bin> → backend-rust/ → raiz do repo
+            if grandparent.file_name().is_some_and(|n| n == "target") {
+                if let Some(repo) = grandparent.parent().and_then(|p| p.parent()) {
+                    return repo.to_path_buf();
+                }
             }
         }
     }
-    None
+    if let Some(dir) = std::env::var_os("NOVIDIA_BACKEND_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 fn spawn_stderr_drain(
@@ -898,6 +936,27 @@ fn acquire_host_lock(home: &Path) -> Result<HostLockGuard, String> {
 mod tests {
     use super::*;
     use novidia_host::{Host, HostConfig, HostDependencies};
+
+    #[test]
+    fn descobre_binario_rust_no_layout_instalado_e_no_build_local() {
+        let dir = std::env::temp_dir().join(format!("novidia-backend-bin-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).expect("cria bin");
+        std::fs::write(dir.join("bin").join("novidia-backend"), b"fake").expect("escreve binário");
+        assert_eq!(backend_binary_in(&dir), Some(dir.join("bin").join("novidia-backend")));
+        assert_eq!(backend_workdir_for(&dir.join("bin").join("novidia-backend")), dir);
+
+        let repo = dir.join("repo");
+        let debug = repo.join("backend-rust").join("target").join("debug");
+        std::fs::create_dir_all(&debug).expect("cria target debug");
+        std::fs::write(debug.join("novidia-backend-rust"), b"fake").expect("escreve binário");
+        assert_eq!(
+            backend_binary_in(&repo),
+            Some(repo.join("backend-rust").join("target").join("debug").join("novidia-backend-rust"))
+        );
+        assert_eq!(backend_workdir_for(&debug.join("novidia-backend-rust")), repo);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_ready_line_with_full_endpoint_file() {

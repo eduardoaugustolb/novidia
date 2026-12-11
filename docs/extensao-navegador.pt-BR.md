@@ -4,7 +4,7 @@
 
 ## Resumo
 
-É tecnicamente possível criar uma extensão auxiliar, mas ela **não é uma substituição simples nem necessariamente mais rápida** para o Chromium controlado pelo Playwright. A geração precisa de um documento do Playground autenticado e de um token hCaptcha novo por requisição. Uma extensão em segundo plano, por si só, não elimina esses requisitos.
+É tecnicamente possível criar uma extensão auxiliar, mas ela **não é uma substituição simples nem necessariamente mais rápida** para o Chromium controlado pelo backend via CDP. A geração precisa de um documento do Playground autenticado e de um token hCaptcha novo por requisição. Uma extensão em segundo plano, por si só, não elimina esses requisitos.
 
 A opção recomendada continua sendo o perfil dedicado atual. Se for indispensável reutilizar o navegador principal, uma extensão pode ser avaliada como experimento separado, com fallback para o modo atual.
 
@@ -46,7 +46,7 @@ A extensão não deve ler outras abas, alterar a navegação ou enviar cookies a
 - reconexão e fila no proxy, sem múltiplas gerações simultâneas;
 - botão para desconectar e apagar o estado local da integração;
 - falha explícita quando a aba dedicada não existir ou houver captcha interativo;
-- fallback automático para o perfil Playwright dedicado;
+- fallback automático para o perfil Chromium dedicado controlado pelo backend;
 - nenhum cookie ou token persistido pela extensão.
 
 ## Decisão

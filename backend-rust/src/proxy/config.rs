@@ -205,13 +205,14 @@ pub fn playground_state_dir() -> PathBuf {
             return p;
         }
     }
-    // O TS resolve a partir da raiz do repositório (dois níveis acima de
-    // backend/proxy). Sem `import.meta.dir` equivalente confiável neste port,
-    // subimos a partir do CWD até encontrar a raiz do repo (package.json com
-    // "novidia"/bun playground) ou usamos o próprio CWD.
+    // No repo, subimos do CWD até a raiz (marcada por backend-rust/Cargo.toml);
+    // no layout instalado, caímos no CWD — o wrapper instala com cwd na
+    // pasta do backend, então `.playground` fica ao lado do binário.
     let mut dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     loop {
-        if dir.join("backend").join("cli.ts").exists() {
+        if dir.join("backend-rust").join("Cargo.toml").exists()
+            || dir.join("bin").join("novidia-backend").exists()
+        {
             return dir.join(".playground");
         }
         if !dir.pop() {

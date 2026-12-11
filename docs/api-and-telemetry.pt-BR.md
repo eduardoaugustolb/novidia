@@ -99,7 +99,7 @@ curl -X POST http://127.0.0.1:8788/dashboard/telemetry \
 2. **Classificação da requisição:** identifica nomes de tools (`mcp__servidor__ferramenta` → MCP, `skill__nome` → skill), blocos de skill e tamanho das definições/resultados.
 3. **Tempo observado:** mede o intervalo entre a chamada de ferramenta emitida pelo modelo e o resultado recebido no turno seguinte.
 
-A aba **Recursos** (`GET /dashboard/resources`) detalha CPU (total e por núcleo lógico) e RAM (PSS, RSS, memória privada, compartilhada e swap) da máquina e da árvore de processos do proxy: **Proxy HTTP em Bun**, **Driver Playwright**, **Chromium principal**, **Renderers/Abas**, **GPU** e serviços de **Rede/Armazenamento**.
+A aba **Recursos** (`GET /dashboard/resources`) detalha CPU (total e por núcleo lógico) e RAM (PSS, RSS, memória privada, compartilhada e swap) da máquina e da árvore de processos do proxy: **Proxy HTTP em Rust**, **Driver CDP**, **Chromium principal**, **Renderers/Abas**, **GPU** e serviços de **Rede/Armazenamento**.
 
 ## Privacidade e segurança
 

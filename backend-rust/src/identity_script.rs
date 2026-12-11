@@ -87,7 +87,8 @@ pub fn device_script_for(identity: &DeviceIdentity, native_viewport: bool) -> St
     };
     data.insert("clientHints".to_string(), client_hints);
     let data_json = serde_json::to_string(&Value::Object(data)).unwrap_or_default();
-    TEMPLATE.replace("__DATA_JSON__", &data_json)
+    // O template em disco termina com \n; o template literal do TS não.
+    TEMPLATE.replace("__DATA_JSON__", &data_json).trim_end_matches('\n').to_string()
 }
 
 /// Script para a conta, com a identidade e o ambiente atuais do processo.

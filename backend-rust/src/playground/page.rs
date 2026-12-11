@@ -241,7 +241,7 @@ pub async fn ask(
         let url = adapter(model.as_str()).map(|a| a.page).unwrap_or("");
         page.goto(url, 30_000).await.map_err(|e| AskError::Other(format!("Falha ao preparar o chat. {e}")))?;
     }
-    let hint = "Para interagir com a página, use bun run playground ask --headed com o mesmo prompt.";
+    let hint = "Para interagir com a página, use novidia-backend ask --headed com o mesmo prompt.";
     let stage = Arc::new(Mutex::new("preparar o chat".to_string()));
     let stage2 = stage.clone();
     let page2 = page.clone();

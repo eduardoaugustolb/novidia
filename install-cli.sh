@@ -5,9 +5,11 @@ DEFAULT_REPO="eduardoaugustolb/novidia"
 REPO="${NOVIDIA_GITHUB_REPO:-$DEFAULT_REPO}"
 TAG=""
 BRANCH="${NOVIDIA_BRANCH:-main}"
+BRANCH_SET=0
 FROM_REPO=""
 SKIP_BACKEND=0
 SKIP_CHROMIUM=0
+SKIP_CHECKSUM=0
 UPDATE_BACKEND=0
 UNINSTALL=0
 UNINSTALL_ALL=0
@@ -22,7 +24,10 @@ usage() {
 Uso: ./install-cli.sh [opções]
 
 Instala o cliente CLI interativo (TUI) do Novidia em ~/.local/bin/novidia.
-Antes de instalar a CLI, verifica se o backend local compartilhado
+O padrão é o backend e a CLI em Rust: quando disponível, baixa os assets da
+release mais recente (novidia-backend-<tag>-x86_64.tar.gz e
+novidia-cli-<tag>-x86_64.tar.gz); com --branch/--from-repo compila a fonte
+com cargo. Antes de instalar a CLI, verifica se o backend local compartilhado
 (~/.local/share/novidia/backend) já está instalado; caso não esteja, baixa e
 configura o backend automaticamente.
 
@@ -31,15 +36,16 @@ Também pode ser executado diretamente via curl:
 
 Opções:
   --repo <owner/repo>     Repositório GitHub (padrão: eduardoaugustolb/novidia)
-  --tag <tag>             Tag específica (padrão: branch main)
-  --branch <branch>       Branch usada ao baixar os arquivos (padrão: main)
+  --tag <tag>             Tag específica da release (padrão: release mais recente)
+  --branch <branch>       Branch usada ao compilar a fonte (padrão: main; implica build)
   --bin-dir <dir>         Pasta dos comandos instalados (padrão: ~/.local/bin)
   --backend-dir <dir>     Pasta do backend compartilhado (padrão: ~/.local/share/novidia/backend)
   --cli-dir <dir>         Pasta dos arquivos da CLI (padrão: ~/.local/share/novidia/cli)
-  --from-repo <dir>       Instala a partir de um repositório local em vez de baixar
+  --from-repo <dir>       Instala a partir de um repositório local (build com cargo)
   --update-backend        Força reinstalação/atualização do backend compartilhado
   --skip-backend          Não verifica nem baixa o backend compartilhado
-  --skip-chromium         Não executa 'playwright install chromium' ao instalar o backend
+  --skip-chromium         Não baixa o Chromium do Playwright ao instalar o backend
+  --skip-checksum         Pula a verificação SHA-256 dos assets
   --uninstall             Remove apenas o cliente CLI (preserva o backend compartilhado)
   --uninstall-all         Remove o cliente CLI e o backend compartilhado
   -h, --help              Exibe esta ajuda
@@ -61,6 +67,7 @@ while [[ $# -gt 0 ]]; do
     --branch)
       [[ $# -ge 2 ]] || { echo "Falta valor para --branch" >&2; exit 2; }
       BRANCH="$2"
+      BRANCH_SET=1
       shift 2
       ;;
     --bin-dir)
@@ -93,6 +100,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-chromium)
       SKIP_CHROMIUM=1
+      shift
+      ;;
+    --skip-checksum)
+      SKIP_CHECKSUM=1
       shift
       ;;
     --uninstall)
@@ -144,6 +155,22 @@ download_file() {
   fi
 }
 
+find_cargo() {
+  if [[ -n "${CARGO_BIN:-}" && -x "${CARGO_BIN}" ]]; then
+    printf '%s\n' "$CARGO_BIN"
+    return 0
+  fi
+  if command -v cargo >/dev/null 2>&1; then
+    command -v cargo
+    return 0
+  fi
+  if [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+    printf '%s\n' "$HOME/.cargo/bin/cargo"
+    return 0
+  fi
+  return 1
+}
+
 find_bun() {
   if [[ -n "${BUN_BIN:-}" && -x "${BUN_BIN}" ]]; then
     printf '%s\n' "$BUN_BIN"
@@ -160,9 +187,10 @@ find_bun() {
   return 1
 }
 
-if ! BUN_BIN="$(find_bun)"; then
-  echo "Bun não encontrado. Instale o Bun primeiro: curl -fsSL https://bun.sh/install | bash" >&2
-  exit 1
+# Modo de instalação: "asset" (release) ou "source" (build com cargo).
+INSTALL_MODE="asset"
+if [[ -n "$FROM_REPO" || $BRANCH_SET -eq 1 ]]; then
+  INSTALL_MODE="source"
 fi
 
 TMP_DIR="$(mktemp -d)"
@@ -178,13 +206,13 @@ ensure_repo_tree() {
   fi
   SRC_TREE="$TMP_DIR/repo"
   if [[ -n "$FROM_REPO" ]]; then
-    [[ -d "$FROM_REPO" && -f "$FROM_REPO/tui/src/index.ts" ]] || {
+    [[ -d "$FROM_REPO" && -f "$FROM_REPO/backend-rust/Cargo.toml" ]] || {
       echo "Repositório local inválido em --from-repo: $FROM_REPO" >&2
       exit 1
     }
     echo "Usando repositório local: $FROM_REPO"
     mkdir -p "$SRC_TREE"
-    tar --exclude='.git' --exclude='node_modules' --exclude='.playground' --exclude='desktop/target*' -C "$FROM_REPO" -cf - . | tar -C "$SRC_TREE" -xf -
+    tar --exclude='.git' --exclude='node_modules' --exclude='.playground' --exclude='*/target' -C "$FROM_REPO" -cf - . | tar -C "$SRC_TREE" -xf -
     return 0
   fi
 
@@ -201,18 +229,65 @@ ensure_repo_tree() {
   tar -xzf "$archive_file" -C "$SRC_TREE" --strip-components=1
 }
 
-backend_is_installed() {
-  [[ -f "$BACKEND_DIR/package.json" && -d "$BACKEND_DIR/node_modules" ]] || return 1
-  [[ -f "$BACKEND_DIR/backend/cli.ts" || -f "$BACKEND_DIR/src/cli.ts" ]]
+RESOLVED_TAG=""
+resolve_release_tag() {
+  if [[ -n "$RESOLVED_TAG" ]]; then
+    printf '%s\n' "$RESOLVED_TAG"
+    return 0
+  fi
+  if [[ -n "$TAG" ]]; then
+    RESOLVED_TAG="$TAG"
+    printf '%s\n' "$RESOLVED_TAG"
+    return 0
+  fi
+  local api="https://api.github.com/repos/$REPO/releases/latest"
+  local json=""
+  if command -v curl >/dev/null 2>&1; then
+    json="$(curl -fsSL --max-time 15 "$api" 2>/dev/null || true)"
+  elif command -v wget >/dev/null 2>&1; then
+    json="$(wget -qO- --timeout=15 "$api" 2>/dev/null || true)"
+  fi
+  local tag
+  tag="$(printf '%s\n' "$json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  if [[ -z "$tag" ]]; then
+    return 1
+  fi
+  RESOLVED_TAG="$tag"
+  printf '%s\n' "$tag"
 }
 
-# Entrada do servidor no layout instalado (novo: backend/cli.ts; legado: src/cli.ts).
-backend_entry() {
-  if [[ -f "$BACKEND_DIR/backend/cli.ts" ]]; then
-    printf 'backend/cli.ts\n'
-  else
-    printf 'src/cli.ts\n'
+backend_asset_name() {
+  printf 'novidia-backend-%s-x86_64.tar.gz\n' "$1"
+}
+
+cli_asset_name() {
+  printf 'novidia-cli-%s-x86_64.tar.gz\n' "$1"
+}
+
+# Baixa um asset da release e verifica o SHA-256 (salvo --skip-checksum).
+download_release_asset() {
+  local tag="$1"
+  local name="$2"
+  local dest="$3"
+  local url="https://github.com/$REPO/releases/download/$tag/$name"
+  echo "Baixando $name de $url..."
+  download_file "$url" "$dest"
+  if [[ $SKIP_CHECKSUM -eq 0 ]]; then
+    local sha_file="$dest.sha256"
+    download_file "$url.sha256" "$sha_file"
+    local expected actual
+    expected="$(awk '{print $1}' "$sha_file" | head -n 1)"
+    actual="$(sha256sum "$dest" | awk '{print $1}')"
+    if [[ -z "$expected" || "$expected" != "$actual" ]]; then
+      echo "Falha na verificação SHA-256 de $name! Esperado: $expected, obtido: $actual" >&2
+      exit 1
+    fi
+    rm -f "$sha_file"
   fi
+}
+
+backend_is_installed() {
+  [[ -x "$BACKEND_DIR/bin/novidia-backend" && -f "$BACKEND_DIR/dashboard/dist/index.html" ]]
 }
 
 backend_revision_file() {
@@ -220,9 +295,6 @@ backend_revision_file() {
 }
 
 # Identifica a revisão que seria instalada sem baixar o código inteiro.
-# - --from-repo: commit do clone local (com sufixo -dirty se houver mudanças)
-# - --tag: nome da tag
-# - branch: SHA do HEAD da branch na API do GitHub
 source_revision() {
   if [[ -n "$FROM_REPO" ]]; then
     local sha
@@ -234,6 +306,15 @@ source_revision() {
     else
       printf '%s\n' "$sha"
     fi
+    return 0
+  fi
+  if [[ "$INSTALL_MODE" == "asset" ]]; then
+    local tag
+    if tag="$(resolve_release_tag 2>/dev/null)"; then
+      printf 'tag:%s\n' "$tag"
+      return 0
+    fi
+    printf 'unknown\n'
     return 0
   fi
   if [[ -n "$TAG" ]]; then
@@ -271,18 +352,120 @@ write_backend_wrapper() {
 #!/usr/bin/env bash
 set -euo pipefail
 export NOVIDIA_BACKEND_DIR="$BACKEND_DIR"
-BUN_EXEC="\${BUN_BIN:-$BUN_BIN}"
-if [[ ! -x "\$BUN_EXEC" ]]; then
-  BUN_EXEC="\$(command -v bun || echo "\$HOME/.bun/bin/bun")"
-fi
 cd "$BACKEND_DIR"
-BACKEND_ENTRY="$(backend_entry)"
 if [[ \$# -eq 0 ]]; then
-  exec "\$BUN_EXEC" "\$BACKEND_ENTRY" serve --all-accounts
+  exec "$BACKEND_DIR/bin/novidia-backend" serve --all-accounts
 fi
-exec "\$BUN_EXEC" "\$BACKEND_ENTRY" "\$@"
+exec "$BACKEND_DIR/bin/novidia-backend" "\$@"
 EOF
   chmod +x "$BACKEND_WRAPPER"
+}
+
+swap_backend_stage() {
+  local stage_dir="$1"
+  local desired_revision="$2"
+  [[ -n "$stage_dir" && -x "$stage_dir/bin/novidia-backend" ]] || {
+    echo "Stage do backend inválido ($stage_dir); instalação abortada sem tocar em $BACKEND_DIR." >&2
+    exit 1
+  }
+  mkdir -p "$(dirname "$BACKEND_DIR")"
+  if [[ -d "$BACKEND_DIR/.playground" && ! -d "$stage_dir/.playground" ]]; then
+    mv "$BACKEND_DIR/.playground" "$stage_dir/.playground"
+  fi
+  rm -rf "$BACKEND_DIR"
+  mv "$stage_dir" "$BACKEND_DIR"
+  printf '%s\n' "$desired_revision" > "$(backend_revision_file)"
+  write_backend_wrapper
+}
+
+ensure_chromium() {
+  if [[ $SKIP_CHROMIUM -eq 1 ]]; then
+    return 0
+  fi
+  if [[ -n "${CHROMIUM_PATH:-}" ]] && [[ -x "${CHROMIUM_PATH}" ]]; then
+    return 0
+  fi
+  if command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1 || command -v google-chrome >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ -d "$HOME/.cache/ms-playwright" ]]; then
+    return 0
+  fi
+  local bun_bin=""
+  if bun_bin="$(find_bun)"; then
+    echo "Chromium não encontrado no PATH; baixando via Playwright (cache do usuário)..."
+    (cd "$TMP_DIR" && "$bun_bin" x --bun playwright install chromium) || \
+      echo "Aviso: não foi possível baixar o Chromium do Playwright. Instale o Chromium do sistema ou defina CHROMIUM_PATH." >&2
+  else
+    echo "Aviso: Chromium não encontrado no PATH e Bun indisponível para o Playwright. Instale o Chromium do sistema ou defina CHROMIUM_PATH." >&2
+  fi
+}
+
+CARGO_TARGET_DIR_CACHE=""
+cargo_release_binary() {
+  # $1 = manifesto, $2 = nome do binário de saída em target/release.
+  # Imprime o caminho absoluto do binário compilado.
+  local manifest="$1"
+  local name="$2"
+  local cargo_bin
+  cargo_bin="$(find_cargo)" || {
+    echo "Cargo não encontrado. Instale o Rust: https://rustup.rs" >&2
+    exit 1
+  }
+  if [[ -z "$CARGO_TARGET_DIR_CACHE" ]]; then
+    CARGO_TARGET_DIR_CACHE="$TMP_DIR/cargo-target"
+  fi
+  echo "Compilando $name (release) com cargo..." >&2
+  CARGO_TARGET_DIR="$CARGO_TARGET_DIR_CACHE" "$cargo_bin" build --release --manifest-path "$manifest" --quiet
+  printf '%s/release/%s\n' "$CARGO_TARGET_DIR_CACHE" "$name"
+}
+
+build_dashboard_into() {
+  # $1 = árvore-fonte, $2 = stage do backend. Best-effort: sem Bun ou sem
+  # fonte, reaproveita dashboard/dist existente na fonte.
+  local src="$1"
+  local stage="$2"
+  local bun_bin=""
+  if bun_bin="$(find_bun)" && [[ -f "$src/package.json" && -d "$src/dashboard" ]]; then
+    echo "Compilando painel web do backend..."
+    local dash_stage="$TMP_DIR/dashboard-build"
+    mkdir -p "$dash_stage"
+    cp "$src/package.json" "$dash_stage/package.json"
+    if [[ -f "$src/bun.lock" ]]; then
+      cp "$src/bun.lock" "$dash_stage/bun.lock"
+    fi
+    cp -R "$src/dashboard" "$dash_stage/dashboard"
+    if [[ -f "$dash_stage/bun.lock" ]]; then
+      (cd "$dash_stage" && "$bun_bin" install --frozen-lockfile)
+    else
+      (cd "$dash_stage" && "$bun_bin" install)
+    fi
+    (cd "$dash_stage" && "$bun_bin" run dashboard:build)
+    mkdir -p "$stage/dashboard"
+    cp -R "$dash_stage/dashboard/dist" "$stage/dashboard/dist"
+    return 0
+  fi
+  if [[ -f "$src/dashboard/dist/index.html" ]]; then
+    mkdir -p "$stage/dashboard"
+    cp -R "$src/dashboard/dist" "$stage/dashboard/dist"
+    return 0
+  fi
+  echo "Aviso: painel web não compilado (Bun ou fonte ausentes); o backend servirá apenas a API." >&2
+}
+
+BACKEND_STAGE_DIR=""
+build_backend_from_source() {
+  local stage_dir="$TMP_DIR/backend-stage"
+  mkdir -p "$stage_dir/bin"
+  local backend_bin
+  backend_bin="$(cargo_release_binary "$SRC_TREE/backend-rust/Cargo.toml" novidia-backend-rust)"
+  cp "$backend_bin" "$stage_dir/bin/novidia-backend"
+  chmod +x "$stage_dir/bin/novidia-backend"
+  build_dashboard_into "$SRC_TREE" "$stage_dir"
+  if [[ -d "$SRC_TREE/brand" ]]; then
+    cp -R "$SRC_TREE/brand" "$stage_dir/brand"
+  fi
+  BACKEND_STAGE_DIR="$stage_dir"
 }
 
 ensure_backend() {
@@ -293,9 +476,7 @@ ensure_backend() {
 
   if [[ $UPDATE_BACKEND -eq 0 ]] && backend_is_current; then
     echo "Backend compartilhado já atualizado em $BACKEND_DIR (reutilizando)."
-    if [[ ! -x "$BACKEND_WRAPPER" ]]; then
-      write_backend_wrapper
-    fi
+    write_backend_wrapper
     return 0
   fi
 
@@ -310,78 +491,97 @@ ensure_backend() {
     echo "Backend compartilhado não encontrado. Baixando e instalando em $BACKEND_DIR..."
   fi
 
-  ensure_repo_tree
-  # Novo layout: backend/ + tui/; legado: src/.
-  if [[ -f "$SRC_TREE/backend/cli.ts" ]]; then
-    BACKEND_SRC_DIR="backend"
-  elif [[ -f "$SRC_TREE/src/cli.ts" ]]; then
-    BACKEND_SRC_DIR="src"
-  else
-    echo "Arquivos do backend ausentes na fonte baixada." >&2
-    exit 1
+  local stage_dir=""
+  if [[ "$INSTALL_MODE" == "asset" ]]; then
+    local tag=""
+    if tag="$(resolve_release_tag 2>/dev/null)"; then
+      desired_revision="tag:$tag"
+      local asset="$TMP_DIR/$(backend_asset_name "$tag")"
+      download_release_asset "$tag" "$(backend_asset_name "$tag")" "$asset"
+      stage_dir="$TMP_DIR/backend-stage"
+      mkdir -p "$stage_dir"
+      tar -xzf "$asset" -C "$stage_dir"
+      # tolera um diretório de topo único dentro do tarball
+      if [[ ! -x "$stage_dir/bin/novidia-backend" ]]; then
+        local inner
+        inner="$(find "$stage_dir" -maxdepth 2 -path '*/bin/novidia-backend' -type f | head -n 1 || true)"
+        if [[ -n "$inner" ]]; then
+          local inner_root
+          inner_root="$(dirname "$(dirname "$inner")")"
+          local moved="$TMP_DIR/backend-stage-inner"
+          mv "$inner_root" "$moved"
+          rm -rf "$stage_dir"
+          mv "$moved" "$stage_dir"
+        fi
+      fi
+      [[ -x "$stage_dir/bin/novidia-backend" ]] || {
+        echo "Asset do backend inválido: bin/novidia-backend ausente." >&2
+        exit 1
+      }
+    else
+      echo "Não foi possível determinar a release mais recente; compilando a fonte (branch $BRANCH) com cargo..."
+      INSTALL_MODE="source"
+    fi
   fi
 
-  local stage_dir="$TMP_DIR/backend-stage"
-  mkdir -p "$stage_dir"
-  cp "$SRC_TREE/package.json" "$stage_dir/package.json"
-  if [[ -f "$SRC_TREE/bun.lock" ]]; then
-    cp "$SRC_TREE/bun.lock" "$stage_dir/bun.lock"
-  fi
-  cp -R "$SRC_TREE/$BACKEND_SRC_DIR" "$stage_dir/$BACKEND_SRC_DIR"
-  if [[ -d "$SRC_TREE/tui" ]]; then
-    cp -R "$SRC_TREE/tui" "$stage_dir/tui"
-  fi
-  if [[ -d "$SRC_TREE/dashboard" ]]; then
-    cp -R "$SRC_TREE/dashboard" "$stage_dir/dashboard"
-  fi
-  if [[ -d "$SRC_TREE/brand" ]]; then
-    cp -R "$SRC_TREE/brand" "$stage_dir/brand"
+  if [[ "$INSTALL_MODE" == "source" ]]; then
+    ensure_repo_tree
+    [[ -f "$SRC_TREE/backend-rust/Cargo.toml" ]] || {
+      echo "Arquivos do backend Rust ausentes na fonte." >&2
+      exit 1
+    }
+    build_backend_from_source
+    stage_dir="$BACKEND_STAGE_DIR"
+    if [[ -z "$desired_revision" || "$desired_revision" == "unknown" ]]; then
+      desired_revision="source:$BRANCH"
+    fi
   fi
 
-  echo "Instalando dependências do backend com Bun..."
-  if [[ -f "$stage_dir/bun.lock" ]]; then
-    (cd "$stage_dir" && "$BUN_BIN" install --frozen-lockfile)
-  else
-    (cd "$stage_dir" && "$BUN_BIN" install)
-  fi
-
-  if [[ -d "$stage_dir/dashboard" ]]; then
-    echo "Compilando painel web do backend..."
-    (cd "$stage_dir" && "$BUN_BIN" run dashboard:build)
-  fi
-
-  if [[ $SKIP_CHROMIUM -eq 0 && -z "${CHROMIUM_PATH:-}" ]]; then
-    echo "Garantindo Chromium do Playwright..."
-    (cd "$stage_dir" && "$BUN_BIN" x --bun playwright install chromium)
-  fi
-
-  mkdir -p "$(dirname "$BACKEND_DIR")"
-  if [[ -d "$BACKEND_DIR/.playground" && ! -d "$stage_dir/.playground" ]]; then
-    mv "$BACKEND_DIR/.playground" "$stage_dir/.playground"
-  fi
-  rm -rf "$BACKEND_DIR"
-  mv "$stage_dir" "$BACKEND_DIR"
-  printf '%s\n' "$desired_revision" > "$(backend_revision_file)"
-  write_backend_wrapper
+  ensure_chromium
+  swap_backend_stage "$stage_dir" "$desired_revision"
   echo "Backend instalado em $BACKEND_DIR (comando: $BACKEND_WRAPPER)."
 }
 
 ensure_backend
 
-ensure_repo_tree
-[[ -f "$SRC_TREE/tui/src/index.ts" ]] || {
-  echo "Arquivos da CLI ausentes na fonte baixada." >&2
-  exit 1
-}
+CLI_STAGE="$TMP_DIR/cli-stage"
+mkdir -p "$CLI_STAGE/bin"
+
+if [[ "$INSTALL_MODE" == "asset" && $SKIP_BACKEND -eq 0 ]]; then
+  # Reaproveita a tag já resolvida para o backend.
+  tag="$(resolve_release_tag 2>/dev/null || true)"
+  if [[ -n "${tag:-}" ]]; then
+    asset="$TMP_DIR/$(cli_asset_name "$tag")"
+    download_release_asset "$tag" "$(cli_asset_name "$tag")" "$asset"
+    mkdir -p "$CLI_STAGE/extract"
+    tar -xzf "$asset" -C "$CLI_STAGE/extract"
+    cli_bin_path="$(find "$CLI_STAGE/extract" -path '*/bin/novidia' -type f | head -n 1 || true)"
+    [[ -n "$cli_bin_path" ]] || {
+      echo "Asset da CLI inválido: bin/novidia ausente." >&2
+      exit 1
+    }
+    cp "$cli_bin_path" "$CLI_STAGE/bin/novidia"
+    chmod +x "$CLI_STAGE/bin/novidia"
+  else
+    INSTALL_MODE="source"
+  fi
+fi
+
+if [[ "$INSTALL_MODE" == "source" || $SKIP_BACKEND -eq 1 ]]; then
+  ensure_repo_tree
+  [[ -f "$SRC_TREE/tui-rust/Cargo.toml" ]] || {
+    echo "Arquivos da CLI Rust ausentes na fonte." >&2
+    exit 1
+  }
+  cli_bin_built="$(cargo_release_binary "$SRC_TREE/tui-rust/Cargo.toml" novidia-tui-rust)"
+  cp "$cli_bin_built" "$CLI_STAGE/bin/novidia"
+  chmod +x "$CLI_STAGE/bin/novidia"
+  if [[ -d "$SRC_TREE/brand" ]]; then
+    cp -R "$SRC_TREE/brand" "$CLI_STAGE/brand"
+  fi
+fi
 
 echo "Instalando cliente CLI em $CLI_DIR..."
-CLI_STAGE="$TMP_DIR/cli-stage"
-mkdir -p "$CLI_STAGE"
-cp -R "$SRC_TREE/tui/src" "$CLI_STAGE/src"
-if [[ -f "$SRC_TREE/brand/engraving.png" ]]; then
-  mkdir -p "$CLI_STAGE/src/brand"
-  cp "$SRC_TREE/brand/engraving.png" "$CLI_STAGE/src/brand/engraving.png"
-fi
 mkdir -p "$(dirname "$CLI_DIR")"
 rm -rf "$CLI_DIR"
 mv "$CLI_STAGE" "$CLI_DIR"
@@ -391,11 +591,8 @@ cat <<EOF > "$CLI_BIN"
 #!/usr/bin/env bash
 set -euo pipefail
 export NOVIDIA_BACKEND_DIR="\${NOVIDIA_BACKEND_DIR:-$BACKEND_DIR}"
-BUN_EXEC="\${BUN_BIN:-$BUN_BIN}"
-if [[ ! -x "\$BUN_EXEC" ]]; then
-  BUN_EXEC="\$(command -v bun || echo "\$HOME/.bun/bin/bun")"
-fi
-exec "\$BUN_EXEC" "$CLI_DIR/src/index.ts" "\$@"
+export NOVIDIA_CLI_DIR="\${NOVIDIA_CLI_DIR:-$CLI_DIR}"
+exec "$CLI_DIR/bin/novidia" "\$@"
 EOF
 chmod +x "$CLI_BIN"
 ln -sf "$CLI_BIN" "$CLI_ALIAS"

@@ -13,7 +13,7 @@ A local-first workspace for NVIDIA models: an OpenAI- and Anthropic-compatible p
 
 [Quick start](#quick-start) · [Documentation](docs/installation.md) · [Architecture](docs/architecture.md) · [Português (BR)](README.pt-BR.md)
 
-[![Bun](https://img.shields.io/badge/Bun-1.4.2-262626?style=flat-square&logo=bun&logoColor=F2F2F2)](package.json) [![Rust](https://img.shields.io/badge/Rust-1.85%2B-262626?style=flat-square&logo=rust&logoColor=F2F2F2)](desktop/README.md) [![TypeScript](https://img.shields.io/badge/TypeScript-262626?style=flat-square&logo=typescript&logoColor=F2F2F2)](tui/src/index.ts) [![Linux](https://img.shields.io/badge/Linux-x86__64-262626?style=flat-square&logo=linux&logoColor=F2F2F2)](install-desktop.sh) [![MIT](https://img.shields.io/badge/license-MIT-262626?style=flat-square)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-262626?style=flat-square&logo=rust&logoColor=F2F2F2)](backend-rust/Cargo.toml) [![Linux](https://img.shields.io/badge/Linux-x86__64-262626?style=flat-square&logo=linux&logoColor=F2F2F2)](install-desktop.sh) [![MIT](https://img.shields.io/badge/license-MIT-262626?style=flat-square)](LICENSE)
 
 </div>
 
@@ -70,11 +70,13 @@ The backend runs one shared Chromium process with one isolated `BrowserContext` 
 ```sh
 git clone https://github.com/eduardoaugustolb/novidia.git
 cd novidia
-bun install --frozen-lockfile
+cargo build --release --manifest-path backend-rust/Cargo.toml
+cargo build --release --manifest-path tui-rust/Cargo.toml
+bun install --frozen-lockfile   # only needed to build the web dashboard
 bunx --bun playwright install chromium
 ```
 
-Requires [Bun](https://bun.sh/) `1.4.2`, Chromium (system-installed or Playwright-managed) and an authorized NVIDIA Playground account and/or `NVIDIA_API_KEY*` keys.
+Requires Rust 1.85+ (backend and TUI are Rust), [Bun](https://bun.sh/) `1.4.2` for the dashboard build and the `bun run` convenience scripts, Chromium (system-installed or Playwright-managed) and an authorized NVIDIA Playground account and/or `NVIDIA_API_KEY*` keys.
 
 ### 2. Sign in and start the backend
 
@@ -163,7 +165,7 @@ Also: [Design system](DESIGN.md) · [Rust workspace](desktop/README.md) · [Cont
 ## Development
 
 ```sh
-bun run quality       # docs gate, harness tests, Bun tests and dashboard build
+bun run quality       # docs gate, harness tests, Rust tests (backend + TUI) and dashboard build
 bun run quality:docs  # documentation and link validation only
 ```
 

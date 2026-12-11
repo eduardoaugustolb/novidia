@@ -6,9 +6,10 @@ This guide covers the requirements, installing from source, authenticating in th
 
 ## Requirements
 
-- **[Bun](https://bun.sh/) `1.4.2`** (same version used in CI).
-- **Chromium** installed on the system (via `CHROMIUM_PATH`) or managed by Playwright (`chrome-headless-shell` in headless mode).
-- **Rust `1.85+` (edition 2024)** and a **Linux session with Wayland** (`XDG_RUNTIME_DIR` set) if you want to compile the native gpUI application (`novidia-app`) or the `novidia` binary.
+- **Rust `1.85+`** — the backend (`backend-rust/`), the TUI (`tui-rust/`) and the desktop workspace are Rust. Required to build from source; not required for the prebuilt installers.
+- **[Bun](https://bun.sh/) `1.4.2`** (same version used in CI) — only to build the web dashboard and run the `bun run` convenience scripts.
+- **Chromium** installed on the system (via `CHROMIUM_PATH`, `PATH`, or the Playwright cache). The Rust backend drives it over CDP directly.
+- A **Linux session with Wayland** (`XDG_RUNTIME_DIR` set) if you want to compile or run the native gpUI application (`novidia-app`).
 - An account with authorized access to [NVIDIA Playground](https://build.nvidia.com/) and/or `NVIDIA_API_KEY*` keys.
 
 ## Repository installation
@@ -16,7 +17,9 @@ This guide covers the requirements, installing from source, authenticating in th
 ```sh
 git clone https://github.com/eduardoaugustolb/novidia.git
 cd novidia
-bun install --frozen-lockfile
+cargo build --release --manifest-path backend-rust/Cargo.toml
+cargo build --release --manifest-path tui-rust/Cargo.toml
+bun install --frozen-lockfile   # dashboard build only
 bunx --bun playwright install chromium
 ```
 
@@ -81,7 +84,7 @@ Novidia offers two independent scripts — [`install-cli.sh`](../install-cli.sh)
 Before installing the chosen client, **both scripts automatically check** whether the shared backend already exists in `~/.local/share/novidia/backend` (`$NOVIDIA_BACKEND_DIR`):
 
 - If the backend **is already installed at the same revision** (commit, tag, or branch SHA), the script reuses it without downloading again.
-- If it **is not installed yet or is out of date**, the script downloads the backend source code from GitHub, installs the dependencies with Bun, builds the web dashboard, ensures Playwright's Chromium (except with `--skip-chromium`), and creates the helper command `~/.local/bin/novidia-backend`. The previous installation is replaced in place and the `.playground/` directory is preserved.
+- If it **is not installed yet or is out of date**, the script downloads the Rust backend from the latest GitHub release (`novidia-backend-<tag>-x86_64.tar.gz`, SHA-256 verified unless `--skip-checksum`), builds the web dashboard when compiling from source, ensures a Chromium binary is available (except with `--skip-chromium`), and creates the helper command `~/.local/bin/novidia-backend`. With `--branch` or `--from-repo`, the backend is compiled from source with cargo instead. The previous installation is replaced in place and the `.playground/` directory is preserved.
 
 ### Installing the CLI client (`install-cli.sh`)
 
@@ -95,8 +98,11 @@ Useful options:
 
 - `--update-backend`: forces an update of the shared backend even when the installed revision is already the latest.
 - `--skip-backend`: installs only the CLI client without checking or downloading the backend.
-- `--skip-chromium`: does not run `playwright install chromium` during the backend setup.
-- `--from-repo <dir>`: installs from a local clone instead of downloading from GitHub.
+- `--skip-chromium`: does not download Playwright's Chromium during the backend setup.
+- `--tag <tag>`: installs the assets of a specific release.
+- `--branch <branch>`: compiles the backend/CLI from that branch with cargo.
+- `--skip-checksum`: skips the SHA-256 verification of the release assets.
+- `--from-repo <dir>`: installs from a local clone (compiles with cargo) instead of downloading from GitHub.
 - `--uninstall` / `--uninstall-all`: removes only the CLI (keeping the backend for the Desktop) or removes CLI + shared backend.
 
 ### Installing the Desktop client (`install-desktop.sh`)
@@ -130,7 +136,7 @@ bun run cli
 If the local backend (`http://127.0.0.1:8788`) is not running yet, the CLI can start it automatically in the background from the repository or from `~/.local/share/novidia/backend` (use `--no-spawn` to require an already active instance). It also supports direct (one-shot) execution:
 
 ```sh
-bun run cli --prompt "Summarize the files in backend/" --model orchestrator
+bun run cli --prompt "Summarize the files in backend-rust/" --model orchestrator
 ```
 
 See all shortcuts and `/slash` commands in [CLI TUI and Desktop App](cli-and-desktop.md).

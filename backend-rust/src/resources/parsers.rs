@@ -238,12 +238,12 @@ pub fn classify_process(
 ) -> ClassifiedProcess {
     let classified = |component: ComponentId, role: &str| ClassifiedProcess { component, role: role.to_string() };
     if supervisor_pid != 0 && pid == supervisor_pid {
-        return classified(ComponentId::Proxy, "Supervisor HTTP (Bun)");
+        return classified(ComponentId::Proxy, "Supervisor HTTP (Rust)");
     }
     if pid == root_pid {
         return classified(
             ComponentId::Proxy,
-            if supervisor_pid != 0 { "Core HTTP (Bun)" } else { "Proxy HTTP (Bun)" },
+            if supervisor_pid != 0 { "Core HTTP (Rust)" } else { "Proxy HTTP (Rust)" },
         );
     }
 

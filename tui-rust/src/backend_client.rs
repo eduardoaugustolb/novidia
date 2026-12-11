@@ -641,14 +641,51 @@ pub struct DiscoveredBackend {
     pub spawned: bool,
 }
 
+/// Binário do backend Rust numa raiz conhecida: layout instalado
+/// (`bin/novidia-backend`) ou build local (`backend-rust/target/<perfil>/…`).
+fn backend_binary_in(root: &Path) -> Option<PathBuf> {
+    for candidate in [
+        root.join("bin").join("novidia-backend"),
+        root.join("backend-rust")
+            .join("target")
+            .join("debug")
+            .join("novidia-backend-rust"),
+        root.join("backend-rust")
+            .join("target")
+            .join("release")
+            .join("novidia-backend-rust"),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn is_backend_root(dir: &Path) -> bool {
+    backend_binary_in(dir).is_some() || dir.join("backend-rust").join("Cargo.toml").exists()
+}
+
 fn default_spawn_backend(repo_root: &Path) {
-    let (script, args): (PathBuf, Vec<String>) = if repo_root.join("src/cli.ts").exists() {
-        (repo_root.join("src/cli.ts"), vec!["serve".to_string()])
-    } else {
-        (repo_root.join("backend/cli.ts"), vec!["serve".to_string()])
+    let binary = std::env::var_os("NOVIDIA_BACKEND_BIN")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| backend_binary_in(repo_root))
+        .or_else(|| {
+            std::env::var_os("PATH").and_then(|path| {
+                std::env::split_paths(&path)
+                    .map(|d| d.join("novidia-backend"))
+                    .find(|c| c.is_file())
+            })
+        });
+    let Some(binary) = binary else {
+        return;
     };
-    let mut cmd = std::process::Command::new("bun");
-    cmd.arg(&script).args(&args).current_dir(repo_root);
+    let mut cmd = std::process::Command::new(binary);
+    cmd.arg("serve")
+        .current_dir(repo_root)
+        .env("NOVIDIA_BACKEND_DIR", repo_root);
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -662,7 +699,7 @@ pub fn resolve_backend_repo_root(override_root: Option<&Path>) -> PathBuf {
     if let Ok(env_dir) = std::env::var("NOVIDIA_BACKEND_DIR") {
         if !env_dir.trim().is_empty() {
             let dir = PathBuf::from(env_dir.trim());
-            if dir.join("src/cli.ts").exists() || dir.join("backend/cli.ts").exists() {
+            if is_backend_root(&dir) {
                 return dir;
             }
         }
@@ -681,7 +718,7 @@ pub fn resolve_backend_repo_root(override_root: Option<&Path>) -> PathBuf {
         let mut dir: Option<&Path> = Some(start.as_path());
         for _ in 0..6 {
             let Some(d) = dir else { break };
-            if d.join("src/cli.ts").exists() || d.join("backend/cli.ts").exists() {
+            if is_backend_root(d) {
                 return d.to_path_buf();
             }
             dir = d.parent();
@@ -691,7 +728,7 @@ pub fn resolve_backend_repo_root(override_root: Option<&Path>) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir().join(".local/share"));
     let xdg_backend = xdg.join("novidia/backend");
-    if xdg_backend.join("src/cli.ts").exists() || xdg_backend.join("backend/cli.ts").exists() {
+    if is_backend_root(&xdg_backend) {
         return xdg_backend;
     }
     candidates

@@ -136,7 +136,7 @@ In **Origens para novas requisições** (Origins for new requests, `transportMod
 
 ## Shared generations (in-flight reuse)
 
-Since the NVIDIA queue in the Playground can take tens of seconds before the first event, the proxy deduplicates identical requests (`backend/proxy/flights.ts`):
+Since the NVIDIA queue in the Playground can take tens of seconds before the first event, the proxy deduplicates identical requests (`backend-rust/src/proxy/flights.rs`):
 
 - If the client hits the timeout and repeats exactly the same request (same model and body), the second attempt connects to the generation already in flight without opening a new page or going back to the end of the queue.
 - If all clients disconnect, the generation stays alive for `PLAYGROUND_FLIGHT_ABANDON` ms (`120,000` ms by default) before being canceled.

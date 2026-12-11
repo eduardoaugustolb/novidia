@@ -1,12 +1,13 @@
 # Paridade TS → Rust (`tui/` → `tui-rust/`)
 
-Estado por módulo. “Idêntico” = mesmo comportamento observável (telas,
-teclas, strings e protocolo) com teste cobrindo; “Parcial” = núcleo igual com
-diferenças listadas; “Ausente” = não portado (com motivo).
+Registro histórico do port: a TUI TypeScript foi removida e esta implementação
+Rust é o padrão. Estado por módulo. “Idêntico” = mesmo comportamento observável
+(telas, teclas, strings e protocolo) com teste cobrindo; “Parcial” = núcleo
+igual com diferenças listadas; “Ausente” = não portado (com motivo).
 
 ## Evidência de verificação
 
-- `cargo test` em `tui-rust/`: 78 testes unitários + 6 de integração
+- `cargo test` em `tui-rust/`: 79 testes unitários + 6 de integração
   (renderização da home, editor/submit/kill-yank, hints, CLI `--help`/`--version`
   do binário, cards/formatters, parser SSE, keybindings, stdin buffer).
 - Comparação visual lado a lado via PTY (100×30, pyte) dirigindo TS e Rust com
@@ -29,7 +30,7 @@ diferenças listadas; “Ausente” = não portado (com motivo).
 | `backend-client.ts` | `src/backend_client.rs` | Idêntico em endpoints/payloads/SSE; HTTP bloqueante (ureq) em vez de fetch assíncrono |
 | `workspace-preferences.ts` | `src/workspace_preferences.rs` | Parcial: schema/valores/escrita atômica iguais; **nome do arquivo difere** (ver Desvios) |
 | `clipboard.ts` | `src/clipboard.rs` | Parcial: wl-paste/xclip iguais; fallback nativo do pi-tui não portado (retorna `None`) |
-| `update.ts` | `src/update.rs` | Parcial: status/apply do backend idênticos; check do GitHub idêntico; self-update compila do tarball com cargo e troca o binário (TS copia a árvore-fonte) |
+| `update.ts` | `src/update.rs` | Parcial: status/apply do backend idênticos; check do GitHub idêntico; self-update baixa o asset `novidia-cli-<tag>-x86_64.tar.gz` e substitui o binário (sem cargo na máquina do usuário) |
 
 ## Biblioteca `pi-tui` (`tui/src/pi-tui/`)
 
@@ -69,7 +70,7 @@ diferenças listadas; “Ausente” = não portado (com motivo).
    Mecanismo e delay (~300 ms) equivalentes.
 3. **Dump de saída**: conteúdo idêntico ao TS; o scrollback final difere por
    2 linhas de offset (quantidade de `\r\n` durante a saída do alt-screen).
-4. **Self-update da CLI**: ver tabela (`update.ts`).
+4. **Self-update da CLI**: ver tabela (`update.ts`) — via asset de release, sem compilação local.
 5. **HTTP bloqueante**: chamadas ao backend travam o loop principal pelo
    tempo da resposta (loopback); o SSE roda em thread separada com
    reconexão/backoff iguais (300 ms → 5 s).

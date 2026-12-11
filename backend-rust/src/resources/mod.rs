@@ -39,7 +39,7 @@ impl ComponentId {
     }
     pub fn label(&self) -> &'static str {
         match self {
-            ComponentId::Proxy => "Proxy HTTP (Bun)",
+            ComponentId::Proxy => "Proxy HTTP (Rust)",
             ComponentId::Playwright => "Driver Playwright",
             ComponentId::ChromiumBrowser => "Chromium (Principal)",
             ComponentId::ChromiumRenderer => "Chromium (Renderers / Abas)",

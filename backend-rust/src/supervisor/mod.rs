@@ -521,12 +521,16 @@ impl Supervisor {
                     system: json!({"restart": self.status_value()}),
                 }
             }
-            Err(e) => DashboardRestartResult {
-                ok: false,
-                scope: "dashboard",
-                dashboard_version: self.state.lock().unwrap().dashboard_version.clone(),
-                system: json!({"restart": self.status_value(), "error": e}),
-            },
+            Err(e) => {
+                // idem: soltar o guard antes de status_value()
+                let version = self.state.lock().unwrap().dashboard_version.clone();
+                DashboardRestartResult {
+                    ok: false,
+                    scope: "dashboard",
+                    dashboard_version: version,
+                    system: json!({"restart": self.status_value(), "error": e}),
+                }
+            }
         };
         cell.set(result.clone());
         self.state.lock().unwrap().dashboard_build_cell = None;
@@ -587,11 +591,14 @@ impl Supervisor {
                 )
             };
             if let Err(e) = validate_result {
-                let mut st = self.state.lock().unwrap();
-                st.last_error = Some(message_of(&e));
-                st.phase = RestartPhase::Idle;
-                st.scope = None;
-                let error = st.last_error.clone().unwrap();
+                // o guard precisa cair antes de status_value() (mesmo mutex)
+                let error = {
+                    let mut st = self.state.lock().unwrap();
+                    st.last_error = Some(message_of(&e));
+                    st.phase = RestartPhase::Idle;
+                    st.scope = None;
+                    st.last_error.clone().unwrap()
+                };
                 return CoreRestartResult {
                     ok: false,
                     scope: "all",
@@ -601,10 +608,12 @@ impl Supervisor {
             }
             if build_failed == Some(true) {
                 let error = build_error.unwrap_or_else(|| "Falha ao compilar o dashboard.".to_string());
-                let mut st = self.state.lock().unwrap();
-                st.last_error = Some(error.clone());
-                st.phase = RestartPhase::Idle;
-                st.scope = None;
+                {
+                    let mut st = self.state.lock().unwrap();
+                    st.last_error = Some(error.clone());
+                    st.phase = RestartPhase::Idle;
+                    st.scope = None;
+                }
                 return CoreRestartResult {
                     ok: false,
                     scope: "all",

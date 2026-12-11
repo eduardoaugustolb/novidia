@@ -99,20 +99,53 @@ jobs:
         with:
           workspaces: desktop -> target
 
+      - name: Cache Cargo (Rust modules)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            backend-rust -> target
+            tui-rust -> target
+
       - name: Build and package AppImage
         env:
           NOVIDIA_VERSION: ${{ needs.version.outputs.version }}
         run: ./build-appimage.sh --out-dir dist
 
-      - name: Package backend archive and checksums
+      - name: Build dashboard and Rust module binaries (release)
+        run: |
+          bun install --frozen-lockfile
+          bun run dashboard:build
+          cargo build --release --manifest-path backend-rust/Cargo.toml
+          cargo build --release --manifest-path tui-rust/Cargo.toml
+
+      - name: Package Rust module archives and checksums
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           mkdir -p dist
-          ARCHIVE="novidia-backend-v${VERSION}.tar.gz"
-          git archive --format=tar.gz -o "dist/${ARCHIVE}" HEAD -- \
-            backend/ dashboard/ tui/ brand/ package.json bun.lock
-          (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          BACKEND_STAGE="$(mktemp -d)"
+          mkdir -p "$BACKEND_STAGE/bin" "$BACKEND_STAGE/dashboard"
+          cp backend-rust/target/release/novidia-backend-rust "$BACKEND_STAGE/bin/novidia-backend"
+          chmod +x "$BACKEND_STAGE/bin/novidia-backend"
+          cp -R dashboard/dist "$BACKEND_STAGE/dashboard/dist"
+          cp -R brand "$BACKEND_STAGE/brand"
+          printf '{"version":"%s","tag":"%s"}\n' "$VERSION" "$TAG" > "$BACKEND_STAGE/version.json"
+          BACKEND_ARCHIVE="novidia-backend-${TAG}-x86_64.tar.gz"
+          tar -czf "dist/${BACKEND_ARCHIVE}" -C "$BACKEND_STAGE" .
+          rm -rf "$BACKEND_STAGE"
+
+          CLI_STAGE="$(mktemp -d)"
+          mkdir -p "$CLI_STAGE/bin"
+          cp tui-rust/target/release/novidia-tui-rust "$CLI_STAGE/bin/novidia"
+          chmod +x "$CLI_STAGE/bin/novidia"
+          printf '{"version":"%s","tag":"%s"}\n' "$VERSION" "$TAG" > "$CLI_STAGE/version.json"
+          CLI_ARCHIVE="novidia-cli-${TAG}-x86_64.tar.gz"
+          tar -czf "dist/${CLI_ARCHIVE}" -C "$CLI_STAGE" .
+          rm -rf "$CLI_STAGE"
+
+          (cd dist && sha256sum "${BACKEND_ARCHIVE}" > "${BACKEND_ARCHIVE}.sha256")
+          (cd dist && sha256sum "${CLI_ARCHIVE}" > "${CLI_ARCHIVE}.sha256")
           if [[ ! -f dist/novidia-app-x86_64.AppImage.sha256 ]]; then
             (cd dist && sha256sum novidia-app-x86_64.AppImage > novidia-app-x86_64.AppImage.sha256)
           fi

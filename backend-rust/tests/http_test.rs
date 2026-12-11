@@ -244,3 +244,55 @@ async fn erros_de_validacao_e_desconhecido() {
     assert!(body.get("settings").is_some());
     assert_eq!(body["browserEngine"], json!("chromium"));
 }
+
+#[tokio::test]
+async fn catalogo_modelos_e_api_json() {
+    let proxy = proxy_with_predict(fake_predict(false)).await;
+
+    let resp = handle_http_request(&proxy, &request("GET", "/v1/models", None)).await.unwrap();
+    assert_eq!(resp.status, 200);
+    let body = body_json(resp).await;
+    assert_eq!(body["object"], json!("list"));
+    let ids: Vec<&str> = body["data"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    for expected in [
+        "moonshotai/kimi-k3.1-pro",
+        "minimaxai/minimax-m3.1-flash",
+        "z-ai/glm-5.3-flash",
+        "thinkingmachines/inkling-2-mini",
+    ] {
+        assert!(ids.contains(&expected), "modelo {expected} em {ids:?}");
+    }
+    let kimi = body["data"].as_array().unwrap().iter().find(|m| m["id"] == "moonshotai/kimi-k3.1-pro").unwrap();
+    assert_eq!(kimi["context_length"], json!(1_048_576));
+
+    let resp = handle_http_request(&proxy, &request("GET", "/api.json", None)).await.unwrap();
+    assert_eq!(resp.status, 200);
+    let body = body_json(resp).await;
+    assert_eq!(body["nvidia-playground"]["id"], json!("nvidia-playground"));
+    assert!(body["nvidia-playground"]["models"]["moonshotai/kimi-k3.1-pro"].is_object());
+    assert_eq!(
+        body["nvidia-playground"]["models"]["moonshotai/kimi-k3.1-pro"]["limit"]["context"],
+        json!(1_048_576)
+    );
+}
+
+#[tokio::test]
+async fn rejeita_origem_cruzada_e_dns_rebinding() {
+    let proxy = proxy_with_predict(fake_predict(false)).await;
+
+    // POST com Origin de outro host: 403 antes de qualquer rota/dashboard.
+    let mut cross = request("POST", "/dashboard/settings", Some(json!({"settings": {}})));
+    cross.headers.push(("origin".to_string(), "https://evil.example".to_string()));
+    cross.headers.push(("content-type".to_string(), "application/json".to_string()));
+    let resp = handle_http_request(&proxy, &cross).await.unwrap();
+    assert_eq!(resp.status, 403);
+    let body = body_json(resp).await;
+    assert_eq!(body["error"]["message"], json!("Use um cliente local."));
+
+    // Host não-loopback (Host header adulterado): 403.
+    let mut rebound = request("GET", "/v1/models", None);
+    rebound.url = "http://attacker.example/v1/models".to_string();
+    rebound.headers = vec![("host".to_string(), "attacker.example".to_string())];
+    let resp = handle_http_request(&proxy, &rebound).await.unwrap();
+    assert_eq!(resp.status, 403);
+}

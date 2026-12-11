@@ -99,7 +99,7 @@ curl -X POST http://127.0.0.1:8788/dashboard/telemetry \
 2. **Request classification:** identifies tool names (`mcp__server__tool` → MCP, `skill__name` → skill), skill blocks, and the size of definitions/results.
 3. **Observed time:** measures the interval between the tool call emitted by the model and the result received in the following turn.
 
-The **Recursos** (Resources) tab (`GET /dashboard/resources`) details CPU (total and per logical core) and RAM (PSS, RSS, private, shared, and swap memory) of the machine and of the proxy process tree: **HTTP proxy in Bun**, **Playwright driver**, **main Chromium**, **Renderers/Tabs**, **GPU**, and **Network/Storage** services.
+The **Recursos** (Resources) tab (`GET /dashboard/resources`) details CPU (total and per logical core) and RAM (PSS, RSS, private, shared, and swap memory) of the machine and of the proxy process tree: **HTTP proxy in Rust**, **CDP driver**, **main Chromium**, **Renderers/Tabs**, **GPU**, and **Network/Storage** services.
 
 ## Privacy and security
 

@@ -1024,12 +1024,12 @@ function renderResources() {
       ["Núcleos · carga média", host.cores + " · " + number.format(host.loadavg[0])],
       ["Contextos abertos", pool.contexts_open + " / " + pool.contexts_total],
       ["Abas aquecidas", pool.warm_pages + " / " + pool.warm_pool_limit],
-      ["Loop do Bun", summary.event_loop_lag_ms + " ms"],
+      ["Loop de eventos", summary.event_loop_lag_ms + " ms"],
       ["Tempo em execução", formatUptime(summary.uptime_s)],
       ["Privada total", formatBytes(summary.private_bytes)],
       ["Compartilhada", formatBytes(summary.shared_bytes)],
-      ["Bun RSS", formatBytes(summary.bun.rss_bytes)],
-      ["Bun Heap", formatBytes(summary.bun.heap_used_bytes) + " / " + formatBytes(summary.bun.heap_total_bytes)],
+      ["RSS do runtime", formatBytes(summary.bun.rss_bytes)],
+      ["Heap do runtime", formatBytes(summary.bun.heap_used_bytes) + " / " + formatBytes(summary.bun.heap_total_bytes)],
       ["Buffers / Ext", formatBytes(summary.bun.external_bytes + summary.bun.array_buffers_bytes)],
       ["Swap árvore", formatBytes(summary.swap_bytes)],
     ];
@@ -1038,7 +1038,7 @@ function renderResources() {
       wrap.append(node("dt", label), node("dd", val));
       return wrap;
     }));
-    const breakdown = [["proxy", "Proxy Bun e driver"], ["chromium_browser", "Chromium"], ["chromium_renderer", "Abas"]];
+    const breakdown = [["proxy", "Proxy Rust e driver"], ["chromium_browser", "Chromium"], ["chromium_renderer", "Abas"]];
     const lastSample = history.at(-1);
     timeSeries($("res-component-history"), history.map(sample => {
       const label = clock.format(sample.at);
@@ -1072,7 +1072,7 @@ function renderResources() {
       { label: "Proxy · PSS real", value: summary.pss_bytes, display: formatBytes(summary.pss_bytes), hint: "Memória exclusiva + fração proporcional da compartilhada", tone: "proxy" },
       { label: "Proxy · Memória privada", value: summary.private_bytes, display: formatBytes(summary.private_bytes), hint: "Heap, stack e páginas não compartilhadas", tone: "model" },
       { label: "Proxy · Memória compartilhada", value: summary.shared_bytes, display: formatBytes(summary.shared_bytes), hint: "Binário Chromium/bibliotecas em comum entre processos", tone: "skill" },
-      { label: "Runtime · Bun Heap usado", value: summary.bun.heap_used_bytes, display: formatBytes(summary.bun.heap_used_bytes), hint: "Total reservado no heap: " + formatBytes(summary.bun.heap_total_bytes), tone: "tool" },
+      { label: "Runtime · heap usado", value: summary.bun.heap_used_bytes, display: formatBytes(summary.bun.heap_used_bytes), hint: "Total reservado no heap: " + formatBytes(summary.bun.heap_total_bytes), tone: "tool" },
       { label: "Proxy · Swap", value: summary.swap_bytes, display: formatBytes(summary.swap_bytes), hint: "Páginas da árvore do proxy em swap", tone: "mcp" },
       { label: "Máquina · Cache + Buffers", value: host.ram.cached_bytes + host.ram.buffers_bytes, display: formatBytes(host.ram.cached_bytes + host.ram.buffers_bytes), hint: "Memória recuperável pelo SO", tone: "skill" },
     ], { empty: "Sem métricas de memória." });
