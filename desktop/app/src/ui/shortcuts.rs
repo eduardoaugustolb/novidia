@@ -222,26 +222,31 @@ pub fn dialog(
                         .child("Atalhos de teclado"),
                 )
                 .child(
-                    div()
-                        .id("shortcuts-dialog-close")
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(26.))
-                        .rounded(px(radius::SM))
-                        .text_sm()
-                        .text_color(p.label_caption)
-                        .hover(|style| {
-                            style
-                                .bg(palette().interactive_bg_hover)
-                                .text_color(palette().label_primary)
-                        })
-                        .on_click(cx.listener(|app, _event, _window, cx| {
-                            app.shortcuts_search.clear();
-                            app.close_shortcuts_dialog(cx);
-                        }))
-                        .child("×"),
+                    crate::ui::widgets::icon_tooltip(
+                        div()
+                            .id("shortcuts-dialog-close")
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(26.))
+                            .rounded(px(radius::SM))
+                            .text_sm()
+                            .text_color(p.label_caption)
+                            .hover(|style| {
+                                style
+                                    .bg(palette().interactive_bg_hover)
+                                    .text_color(palette().label_primary)
+                            })
+                            .on_click(cx.listener(|app, _event, _window, cx| {
+                                app.shortcuts_search.clear();
+                                app.close_shortcuts_dialog(cx);
+                            }))
+                            .child("×"),
+                        "shortcuts-dialog-close",
+                        "Fechar atalhos de teclado",
+                        cx,
+                    ),
                 ),
         )
         .child(div().px(px(16.)).pt(px(12.)).child(search_bar))

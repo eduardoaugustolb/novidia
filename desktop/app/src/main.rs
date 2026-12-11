@@ -35,6 +35,7 @@ fn main() {
         let backend_for_window = Arc::clone(&app_backend);
         cx.open_window(
             WindowOptions {
+                app_id: Some("novidia".into()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },

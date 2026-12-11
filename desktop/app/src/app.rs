@@ -1,10 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use crate::ui::composer::{has_pending_images, restore_pending_images, take_pending_images};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{Context, FocusHandle, KeyDownEvent, ScrollHandle, Timer, Window, div};
+use gpui::{Context, FocusHandle, KeyDownEvent, Pixels, Point, ScrollHandle, Timer, Window, div};
 
 use crate::api::{
     AccountAction, Approval, ApprovalDecisionInput, ApprovalMode, Benchmarks, Client, Deliverable,
@@ -23,6 +24,53 @@ use crate::projects::{
 };
 use crate::terminal::{TerminalCommand, TerminalHandle};
 use crate::ui::layout::LayoutState;
+
+/// Severidade de uma notificação (toast).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ToastKind {
+    /// Mensagem neutra.
+    Info,
+    /// Confirmação de ação concluída com sucesso.
+    Success,
+    /// Falha que exige atenção do usuário.
+    Error,
+}
+
+/// Classifica a mensagem de um toast pela natureza do texto (erros começam com verbos de falha).
+fn classify_toast(message: &str) -> ToastKind {
+    let error_prefixes = [
+        "Falh",
+        "O agente falhou",
+        "Selecione",
+        "Não foi possível",
+        "Erro",
+        "Nenhum",
+        "Sem ",
+    ];
+    if error_prefixes
+        .iter()
+        .any(|prefix| message.starts_with(prefix))
+    {
+        ToastKind::Error
+    } else {
+        ToastKind::Success
+    }
+}
+
+fn session_status_from_agent_event(kind: &str) -> Option<&'static str> {
+    match kind {
+        "agent.started" => Some("running"),
+        "agent.done" | "agent.finished" | "session.cancelled" => Some("idle"),
+        "agent.error" => Some("failed"),
+        _ => None,
+    }
+}
+
+fn set_session_status(sessions: &mut [HostSession], id: &str, status: &str) {
+    if let Some(session) = sessions.iter_mut().find(|session| session.id == id) {
+        session.status = status.to_string();
+    }
+}
 
 /// Coluna arrastada em um gesto de resize.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -332,6 +380,10 @@ pub struct Playground {
     pub toast_id: u64,
     /// Indica que o toast está executando animação de saída.
     pub toast_closing: bool,
+    /// Severidade do toast em exibição.
+    pub toast_kind: ToastKind,
+    /// Fila curta de toasts aguardando exibição (máx. 3).
+    pub toast_queue: VecDeque<(String, ToastKind)>,
     /// Indica se o popover de seleção de modelo do compositor está aberto.
     pub model_picker_open: bool,
     /// Indica se o diálogo de referência rápida de atalhos está aberto.
@@ -480,6 +532,14 @@ pub struct Playground {
     pub rename_session_input: String,
     /// Handle de foco do input de renomeação inline.
     pub rename_session_focus: FocusHandle,
+    /// Tooltip de ícone em exibição: (id do gatilho, texto, posição da tela).
+    pub tooltip: Option<(gpui::SharedString, &'static str, Option<Point<Pixels>>)>,
+    pub tooltip_task: Option<gpui::Task<()>>,
+    /// Menu de contexto da sidebar aberto: (session_id, posição da tela).
+    pub sidebar_menu: Option<(String, Point<Pixels>)>,
+    /// Preferência de movimento reduzido: desativa animações em loop e
+    /// transições decorativas (indicadores e menus aparecem estáticos).
+    pub reduced_motion: bool,
     /// Dia selecionado no heatmap de atividade (`YYYY-MM-DD`).
     pub selected_heatmap_day: Option<String>,
     /// Métrica do heatmap (`false` = Gerações, `true` = Tokens).
@@ -577,6 +637,8 @@ impl Playground {
             sidebar_search_focus: cx.focus_handle(),
             toast_id: 0,
             toast_closing: false,
+            toast_kind: ToastKind::Info,
+            toast_queue: VecDeque::new(),
             model_picker_open: false,
             shortcuts_open: false,
             shortcuts_closing: false,
@@ -654,6 +716,10 @@ impl Playground {
             renaming_session_id: None,
             rename_session_input: String::new(),
             rename_session_focus: cx.focus_handle(),
+            tooltip: None,
+            tooltip_task: None,
+            sidebar_menu: None,
+            reduced_motion: false,
             selected_heatmap_day: None,
             heatmap_metric_tokens: false,
             show_diffs_in_files: false,
@@ -1729,6 +1795,21 @@ impl Playground {
     }
 
     fn handle_global_sse_event(&mut self, event: GlobalSseEvent, cx: &mut Context<Self>) {
+        if let Some(status) = session_status_from_agent_event(&event.kind) {
+            if let Some(id) = event.session_id.as_deref() {
+                set_session_status(&mut self.sessions, id, status);
+                if status != "running" {
+                    if let Some(approvals) = &mut self.approvals {
+                        approvals.retain(|approval| approval.session_id.as_deref() != Some(id));
+                    }
+                    if let Some(questions) = &mut self.questions {
+                        questions.retain(|question| question.session_id != id);
+                    }
+                }
+            } else {
+                self.refresh_sessions_async(cx);
+            }
+        }
         match event.kind.as_str() {
             "backend.state" => {
                 if let Ok(state) = serde_json::from_value::<State>(event.data) {
@@ -1866,9 +1947,11 @@ impl Playground {
                         approval.session_id = event.session_id.clone();
                     }
                     let target_session = approval.session_id.clone();
-                    if self.active_session.as_deref() == target_session.as_deref()
-                        || target_session.is_none()
-                    {
+                    if target_session.is_none() {
+                        self.refresh_approvals_async(cx);
+                        return;
+                    }
+                    if self.active_session.as_deref() == target_session.as_deref() {
                         self.pending_approval = Some(HostApproval {
                             id: approval.id.clone(),
                             tool: approval.tool.clone(),
@@ -1889,6 +1972,13 @@ impl Playground {
                 }
             }
             "approval.resolved" => {
+                if let Some(id) = event.session_id.as_deref()
+                    && self.sessions.iter().any(|session| {
+                        session.id == id && session.status == "waiting_approval"
+                    })
+                {
+                    set_session_status(&mut self.sessions, id, "running");
+                }
                 let resolved_id = event
                     .data
                     .get("id")
@@ -2082,14 +2172,37 @@ impl Playground {
     }
 
     /// Exibe uma notificação temporária (toast) e agenda o fechamento automático.
+    ///
+    /// Se já houver um toast visível, o novo entra em uma fila curta em vez de
+    /// substituí-lo abruptamente — cada um aparece com sua própria animação.
     pub fn notify_toast(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        let message = message.into();
+        let kind = classify_toast(&message);
+        if self.message.is_some() {
+            if self.toast_queue.len() >= 3 {
+                self.toast_queue.pop_front();
+            }
+            self.toast_queue.push_back((message, kind));
+            return;
+        }
+        self.show_toast(message, kind, cx);
+    }
+
+    /// Mostra um toast imediatamente e agenda o auto-dismiss conforme a severidade.
+    fn show_toast(&mut self, message: String, kind: ToastKind, cx: &mut Context<Self>) {
         self.toast_id = self.toast_id.wrapping_add(1);
         let current_id = self.toast_id;
         self.toast_closing = false;
-        self.message = Some(message.into());
+        self.toast_kind = kind;
+        self.message = Some(message);
         cx.notify();
+        // Erros ficam visíveis por mais tempo: exigem leitura e decisão.
+        let secs = match kind {
+            ToastKind::Error => 8,
+            _ => 4,
+        };
         cx.spawn(async move |this, cx| {
-            Timer::after(Duration::from_secs(4)).await;
+            Timer::after(Duration::from_secs(secs)).await;
             let _ = this.update(cx, |app, cx| {
                 if app.toast_id == current_id && app.message.is_some() && !app.toast_closing {
                     app.dismiss_toast(cx);
@@ -2099,7 +2212,7 @@ impl Playground {
         .detach();
     }
 
-    /// Fecha o toast ativo com animação de saída suave.
+    /// Fecha o toast ativo com animação de saída suave e exibe o próximo da fila, se houver.
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
         if self.message.is_none() || self.toast_closing {
             return;
@@ -2113,7 +2226,11 @@ impl Playground {
                 if app.toast_id == current_id && app.toast_closing {
                     app.message = None;
                     app.toast_closing = false;
-                    cx.notify();
+                    if let Some((next_message, next_kind)) = app.toast_queue.pop_front() {
+                        app.show_toast(next_message, next_kind, cx);
+                    } else {
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -3302,7 +3419,7 @@ impl Playground {
     /// Cria uma sessão nova (se necessário) e envia uma mensagem nela.
     pub fn create_session_and_send(&mut self, text: String, cx: &mut Context<Self>) {
         let trimmed = text.trim().to_string();
-        if trimmed.is_empty() || self.sending {
+        if (trimmed.is_empty() && !has_pending_images()) || self.sending {
             return;
         }
         self.section = Section::Conversation;
@@ -3315,6 +3432,7 @@ impl Playground {
         self.turn_started_at = Some(Instant::now());
         self.turn_first_token_at = None;
         self.turn_tool_count = 0;
+        let images = take_pending_images();
         self.draft.clear();
         self.live_text.clear();
         self.tool_events.clear();
@@ -3355,6 +3473,7 @@ impl Playground {
                         app.sending = false;
                         app.turn_started_at = None;
                         app.messages.clear();
+                        restore_pending_images(images);
                         app.draft = trimmed;
                         app.notify_toast(format!("Falha ao criar a sessão: {}", error), cx);
                         cx.notify();
@@ -3369,6 +3488,7 @@ impl Playground {
                 if !app.sessions.iter().any(|existing| existing.id == id) {
                     app.sessions.insert(0, session);
                 }
+                set_session_status(&mut app.sessions, &id, "running");
                 // Abre o stream SSE antes de disparar o POST para não perder deltas iniciais.
                 app.open_stream(id.clone(), cx);
                 cx.notify();
@@ -3378,18 +3498,32 @@ impl Playground {
             let send_id = id.clone();
             let send_text = trimmed.clone();
             let send_model = model;
+            let sending_images = images.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    send_client.send_message(&send_id, &send_text, send_model.as_deref(), plan_mode)
+                    send_client.send_message(
+                        &send_id,
+                        &send_text,
+                        send_model.as_deref(),
+                        plan_mode,
+                        sending_images
+                            .iter()
+                            .map(|image| image.attachment())
+                            .collect(),
+                    )
                 })
                 .await;
 
             if let Err(error) = result {
                 let _ = this.update(cx, |app, cx| {
-                    app.sending = false;
-                    app.turn_started_at = None;
-                    app.messages.clear();
+                    set_session_status(&mut app.sessions, &id, "idle");
+                    if app.active_session.as_deref() == Some(id.as_str()) {
+                        app.sending = false;
+                        app.turn_started_at = None;
+                        app.messages.clear();
+                    }
+                    restore_pending_images(images);
                     app.draft = trimmed;
                     app.notify_toast(format!("Falha ao enviar: {}", error), cx);
                     cx.notify();
@@ -3486,11 +3620,11 @@ impl Playground {
 
     fn select_session_without_history(&mut self, id: String, cx: &mut Context<Self>) {
         let changed = self.active_session.as_deref() != Some(id.as_str());
-        let session_workspace = self
-            .sessions
-            .iter()
-            .find(|s| s.id == id)
-            .and_then(|s| s.workspace.clone());
+        let session = self.sessions.iter().find(|session| session.id == id);
+        let session_workspace = session.and_then(|session| session.workspace.clone());
+        let session_running = session.is_some_and(|session| {
+            matches!(session.status.as_str(), "running" | "busy" | "waiting_approval")
+        });
         if let Some(ws_raw) = session_workspace {
             let ws_path = std::path::PathBuf::from(&ws_raw);
             if ws_path.is_dir()
@@ -3511,7 +3645,7 @@ impl Playground {
             self.pending_approval = None;
             self.live_text.clear();
             self.tool_events.clear();
-            self.sending = false;
+            self.sending = session_running;
             self.turn_started_at = None;
             self.turn_first_token_at = None;
             self.turn_tool_count = 0;
@@ -4093,7 +4227,7 @@ impl Playground {
     /// Envia o texto do compositor para a sessão ativa (ou cria uma automaticamente).
     pub fn send_draft(&mut self, cx: &mut Context<Self>) {
         let text = self.draft.trim().to_string();
-        if text.is_empty() || self.sending {
+        if (text.is_empty() && !has_pending_images()) || self.sending {
             return;
         }
         let Some(session) = self.active_session.clone() else {
@@ -4101,6 +4235,7 @@ impl Playground {
             return;
         };
 
+        let images = take_pending_images();
         self.draft.clear();
         self.live_text.clear();
         self.tool_events.clear();
@@ -4125,6 +4260,7 @@ impl Playground {
         }
         self.chat_scroll.scroll_to_bottom();
         crate::ui::conversation::scroll_to_bottom();
+        set_session_status(&mut self.sessions, &session, "running");
         self.open_stream(session.clone(), cx);
         cx.notify();
 
@@ -4135,24 +4271,37 @@ impl Playground {
             let send_client = client.clone();
             let send_session = session.clone();
             let send_text = text.clone();
+            let sending_images = images.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    send_client.send_message(&send_session, &send_text, send_model.as_deref(), plan_mode)
+                    send_client.send_message(
+                        &send_session,
+                        &send_text,
+                        send_model.as_deref(),
+                        plan_mode,
+                        sending_images
+                            .iter()
+                            .map(|image| image.attachment())
+                            .collect(),
+                    )
                 })
                 .await;
             if let Err(error) = result {
                 let _ = this.update(cx, |app, cx| {
-                    app.sending = false;
-                    app.turn_started_at = None;
-                    if app
-                        .messages
-                        .last()
-                        .is_some_and(|last| last.role == "user" && last.text == text)
-                    {
-                        app.messages.pop();
+                    set_session_status(&mut app.sessions, &session, "idle");
+                    if app.active_session.as_deref() == Some(session.as_str()) {
+                        app.sending = false;
+                        app.turn_started_at = None;
+                        if app.messages.last().is_some_and(|last| last.role == "user" && last.text == text) {
+                            app.messages.pop();
+                        }
                     }
-                    app.draft = text.clone();
+                    restore_pending_images(images);
+                    if !app.draft.is_empty() && !text.is_empty() {
+                        app.draft.insert(0, '\n');
+                    }
+                    app.draft.insert_str(0, &text);
                     app.notify_toast(format!("Falha ao enviar: {}", error), cx);
                 });
             }
@@ -4445,6 +4594,13 @@ impl Playground {
                 self.model_picker_open = false;
                 cx.stop_propagation();
                 cx.notify();
+            } else if crate::ui::composer::close_image_preview() {
+                cx.stop_propagation();
+                cx.notify();
+            } else if self.sidebar_menu.is_some() {
+                self.sidebar_menu = None;
+                cx.stop_propagation();
+                cx.notify();
             } else if self.layout.narrow_expanded {
                 self.layout.narrow_expanded = false;
                 cx.stop_propagation();
@@ -4485,6 +4641,31 @@ mod tests {
     fn conversation_is_the_default_section() {
         assert_eq!(Section::default_section(), Section::Conversation);
         assert!(!Section::Conversation.is_global());
+    }
+
+    #[test]
+    fn agent_events_update_only_the_session_identified_by_the_host() {
+        let mut sessions = ["background", "open"].map(|id| HostSession {
+            id: id.to_string(),
+            status: "idle".to_string(),
+            ..Default::default()
+        });
+        for (kind, status) in [
+            ("agent.started", "running"),
+            ("agent.done", "idle"),
+            ("agent.started", "running"),
+            ("agent.error", "failed"),
+            ("session.cancelled", "idle"),
+        ] {
+            set_session_status(
+                &mut sessions,
+                "background",
+                session_status_from_agent_event(kind).expect("evento de ciclo de vida"),
+            );
+            assert_eq!(sessions[0].status, status);
+            assert_eq!(sessions[1].status, "idle");
+        }
+        assert_eq!(session_status_from_agent_event("assistant.delta"), None);
     }
 
     #[test]

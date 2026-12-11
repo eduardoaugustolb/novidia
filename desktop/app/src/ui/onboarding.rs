@@ -11,11 +11,11 @@ use gpui::{
 
 use crate::app::Playground;
 use crate::projects::format_workspace_path;
-use crate::theme::{ThemeMode, alpha_of, mode, palette, radius, set_mode, solid};
+use crate::theme::{ThemeMode, alpha_of, mode, palette, radius, set_mode};
 use crate::ui::icons::{self, IconKind};
 use crate::ui::motion::{
     DURATION_EXIT, DURATION_NORMAL, DURATION_SHEET, ease_drawer, ease_in_out_emil, ease_out_emil,
-    shadow_cream_glow, shadow_sheet, stagger_progress,
+    shadow_accent_glow, shadow_sheet, stagger_progress,
 };
 use crate::ui::widgets::radio_dot;
 
@@ -52,7 +52,7 @@ pub fn dialog(app: &Playground, window: &Window, cx: &mut Context<Playground>) -
                         } else {
                             p.border_l2
                         })
-                        .when(current, |el| el.shadow(shadow_cream_glow())),
+                        .when(current, |el| el.shadow(shadow_accent_glow())),
                 )
                 .child(
                     div()
@@ -202,7 +202,7 @@ pub fn dialog(app: &Playground, window: &Window, cx: &mut Context<Playground>) -
                 .gap(px(6.))
                 .rounded(px(radius::MD))
                 .bg(p.brand_primary)
-                .shadow(shadow_cream_glow())
+                .shadow(shadow_accent_glow())
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.label_on_color)
@@ -452,7 +452,7 @@ fn step_preferences(app: &Playground, cx: &mut Context<Playground>) -> Div {
                             "Escuro",
                             "Contraste confortável para longas sessões",
                             dark_active,
-                            Some(theme_preview_dot(0x11100F, 0xF2E4CB)),
+                            Some(super::widgets::theme_swatch(ThemeMode::Dark)),
                             cx.listener(|_app, _event, _window, cx| {
                                 set_mode(ThemeMode::Dark);
                                 cx.notify();
@@ -463,7 +463,7 @@ fn step_preferences(app: &Playground, cx: &mut Context<Playground>) -> Div {
                             "Claro",
                             "Superfície limpa para ambientes iluminados",
                             !dark_active,
-                            Some(theme_preview_dot(0xFAF7F2, 0x7A6348)),
+                            Some(super::widgets::theme_swatch(ThemeMode::Light)),
                             cx.listener(|_app, _event, _window, cx| {
                                 set_mode(ThemeMode::Light);
                                 cx.notify();
@@ -931,18 +931,4 @@ fn choice_card(
                         .child(subtitle.into()),
                 ),
         )
-}
-
-fn theme_preview_dot(bg_hex: u32, accent_hex: u32) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(14.))
-        .rounded_full()
-        .bg(solid(bg_hex))
-        .border_1()
-        .border_color(palette().border_l3)
-        .child(div().size(px(6.)).rounded_full().bg(solid(accent_hex)))
 }

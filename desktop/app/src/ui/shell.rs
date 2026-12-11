@@ -42,29 +42,42 @@ pub fn sidebar_toggle_button(app: &Playground, cx: &mut Context<Playground>) -> 
     } else {
         !app.layout.is_collapsed()
     };
-    div()
-        .id("shell-toggle-sidebar")
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(28.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(palette.border_l2)
-        .text_size(px(13.))
-        .text_color(if expanded {
-            palette.label_primary
+    crate::ui::widgets::icon_tooltip(
+        div()
+            .id("shell-toggle-sidebar")
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(palette.border_l2)
+            .text_size(px(13.))
+            .text_color(if expanded {
+                palette.label_primary
+            } else {
+                palette.label_secondary
+            })
+            .hover(|style| style.bg(palette.interactive_bg_hover))
+            .active(|style| style.bg(palette.interactive_bg_active))
+            .on_click(cx.listener(|app, _event, _window, cx| {
+                app.layout.toggle_sidebar();
+                cx.notify();
+            }))
+            .child(crate::ui::icons::icon(
+                crate::ui::icons::IconKind::SidebarToggle,
+                14.,
+                palette.label_secondary,
+            )),
+        "shell-toggle-sidebar",
+        if expanded {
+            "Recolher barra lateral"
         } else {
-            palette.label_secondary
-        })
-        .hover(|style| style.bg(palette.interactive_bg_hover))
-        .active(|style| style.bg(palette.interactive_bg_active))
-        .on_click(cx.listener(|app, _event, _window, cx| {
-            app.layout.toggle_sidebar();
-            cx.notify();
-        }))
-        .child("◧")
+            "Expandir barra lateral"
+        },
+        cx,
+    )
 }
 
 /// Cabeçalho dos painéis globais do centro.
@@ -465,13 +478,10 @@ fn rightbar_sheet_overlay(
 fn toast_overlay(app: &Playground, cx: &mut Context<Playground>) -> Option<gpui::AnyElement> {
     let message = app.message.as_ref()?.clone();
     let palette = palette();
-    let is_error = message.starts_with("Falh")
-        || message.starts_with("O agente falhou")
-        || message.starts_with("Selecione");
-    let dot_color = if is_error {
-        palette.state_error
-    } else {
-        palette.state_success
+    let (dot_color, border_color) = match app.toast_kind {
+        crate::app::ToastKind::Error => (palette.state_error, palette.state_error_wash),
+        crate::app::ToastKind::Success => (palette.state_success, palette.border_l2),
+        crate::app::ToastKind::Info => (palette.label_caption, palette.border_l2),
     };
 
     let pill = div()
@@ -485,7 +495,7 @@ fn toast_overlay(app: &Playground, cx: &mut Context<Playground>) -> Option<gpui:
         .rounded(px(14.))
         .bg(palette.surface_floating)
         .border_1()
-        .border_color(palette.border_l2)
+        .border_color(border_color)
         .shadow(shadow_toast())
         .occlude()
         .child(div().size(px(7.)).rounded_full().flex_none().bg(dot_color))
@@ -496,32 +506,42 @@ fn toast_overlay(app: &Playground, cx: &mut Context<Playground>) -> Option<gpui:
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(palette.label_primary)
+                .when(app.toast_kind == crate::app::ToastKind::Error, |text| {
+                    text.child(div().text_color(palette.state_error).child("Erro"))
+                })
                 .child(message),
         )
         .child(
-            div()
-                .id("shell-toast-close")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(20.))
-                .rounded_full()
-                .text_xs()
-                .text_color(palette.label_caption)
-                .hover(|style| {
-                    style
-                        .bg(palette.interactive_bg_hover)
-                        .text_color(palette.label_primary)
-                })
-                .active(|style| style.bg(palette.interactive_bg_active))
-                .on_click(cx.listener(|app, _event, _window, cx| {
-                    app.dismiss_toast(cx);
-                }))
-                .child("×"),
+            crate::ui::widgets::icon_tooltip(
+                div()
+                    .id("shell-toast-close")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(20.))
+                    .rounded_full()
+                    .text_xs()
+                    .text_color(palette.label_caption)
+                    .hover(|style| {
+                        style
+                            .bg(palette.interactive_bg_hover)
+                            .text_color(palette.label_primary)
+                    })
+                    .active(|style| style.bg(palette.interactive_bg_active))
+                    .on_click(cx.listener(|app, _event, _window, cx| {
+                        app.dismiss_toast(cx);
+                    }))
+                    .child("×"),
+                "shell-toast-close",
+                "Dispensar notificação",
+                cx,
+            ),
         );
 
-    let animated_pill = if app.toast_closing {
+    let animated_pill = if app.reduced_motion {
+        pill.into_any_element()
+    } else if app.toast_closing {
         pill.with_animation(
             ("shell-toast-exit", app.toast_id),
             Animation::new(DURATION_EXIT).with_easing(ease_in_out_emil),
@@ -679,8 +699,37 @@ pub fn frame(app: &Playground, window: &Window, cx: &mut Context<Playground>) ->
     if let Some(onboarding) = crate::ui::onboarding::dialog(app, window, cx) {
         root = root.child(onboarding);
     }
+    root = root.child(crate::ui::sidebar::session_context_menu(app, cx));
     if let Some(toast) = toast_overlay(app, cx) {
         root = root.child(toast);
+    }
+
+    if let Some((_, label, Some(position))) = app.tooltip.as_ref() {
+        let p = crate::theme::palette();
+        let size = window.viewport_size();
+        root = root.child(
+            deferred(
+                div()
+                    .absolute()
+                    .left(position.x.min((size.width - px(200.)).max(px(6.))))
+                    .top(if position.y + px(50.) > size.height {
+                        (position.y - px(34.)).max(px(0.))
+                    } else {
+                        position.y + px(18.)
+                    })
+                    .max_w(px(200.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(p.border_l2)
+                    .bg(p.surface_floating)
+                    .text_xs()
+                    .text_color(p.label_primary)
+                    .child(*label),
+            )
+            .with_priority(3),
+        );
     }
 
     root

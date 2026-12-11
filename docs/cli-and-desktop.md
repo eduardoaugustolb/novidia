@@ -80,8 +80,10 @@ O runtime bloqueia chamadas duplicadas no mesmo lote e limita repetições ao lo
 
 ## App Desktop Nativo (`desktop/app`, gpUI)
 
-Construído em Rust com **gpUI** (sem Electron, sem navegador embutido) seguindo a estética **Warm Obsidian** (`#11100F` com acento creme `#F2E4CB`) e variante clara **Warm Parchment** (`#FAF7F2`):
+Construído em Rust com **gpUI** (sem Electron, sem navegador embutido) com a [paleta Novidia](../brand/README.md): carvão (`#171717`), superfícies em grafite (`#202020`) e acento cinza-claro (`#C6C6C6`). A variante clara usa a mesma escala neutra com contraste invertido:
 
+- **Imagens no compositor:** `Ctrl+V` coloca imagens PNG, JPEG, GIF ou WebP na fila acima do campo, com limite total de 1,4 MB. Clique na miniatura para abrir a prévia, pressione `Esc` para fechá-la ou use **×** para remover a imagem. A fila fica em memória até o envio. As imagens seguem em base64 para o host, que grava os arquivos em `attachments/` no workspace e fornece ao agente o caminho e os metadados.
+- **Conversas em andamento:** a barra lateral exibe três pontos ao lado do nome. Clique em **⋯** ou use o botão direito sobre a conversa para abrir as ações.
 - **Barra lateral de pastas de projeto:** gerencia múltiplos diretórios de workspace salvos em `~/.novidia/projects.json` e sincronizados em tempo real via `/api/projects`. Permite alternar rapidamente entre projetos e manter sessões agrupadas por pasta.
 - **Aprovações em linguagem natural:** cada chamada pendente exibe título legível, descrição em linguagem natural (`format_tool_natural_summary`), alvo afetado, nível de risco (`read`, `edit`, `command`, `destructive`) e estatísticas de diff, com opções **Aprovar**, **Permitir na sessão** e **Negar**.
 - **Modos de aprovação sincronizados:** pill interativa no compositor para alternar entre **Normal** (pergunta em mutações/comandos), **Accept Edits** (aprova edições de arquivo automaticamente, mantendo confirmação para shell/remoção) e **YOLO** (execução automática), sincronizada via `/api/approval-mode` com a CLI.

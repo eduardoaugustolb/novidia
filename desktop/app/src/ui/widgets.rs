@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, InteractiveElement, SharedString, Stateful, StatefulInteractiveElement, div, px};
 
-use crate::theme::{alpha_of, palette, radius, type_size};
+use crate::theme::{ThemeMode, alpha_of, palette, palette_for, radius, type_size};
 
 // ---------------------------------------------------------------------------
 // Formatadores pt-BR
@@ -568,4 +568,56 @@ mod tests {
         assert_eq!(remaining % 2.0, 0.0);
         assert_eq!(remaining / 2.0, 4.0);
     }
+}
+
+pub fn icon_tooltip(
+    button: gpui::Stateful<gpui::Div>,
+    id: impl Into<gpui::SharedString>,
+    label: &'static str,
+    cx: &gpui::Context<crate::app::Playground>,
+) -> gpui::Stateful<gpui::Div> {
+    let id = id.into();
+    button.on_hover(cx.listener(move |app, hovered: &bool, window, cx| {
+        if *hovered {
+            app.tooltip = Some((id.clone(), label, None));
+            let target = id.clone();
+            app.tooltip_task = Some(cx.spawn_in(window, async move |this, cx| {
+                gpui::Timer::after(std::time::Duration::from_millis(1500)).await;
+                let _ = cx.update(|window, app_cx| {
+                    let _ = this.update(app_cx, |app, cx| {
+                        if let Some((id, _, position)) = &mut app.tooltip
+                            && *id == target
+                        {
+                            *position = Some(window.mouse_position());
+                            cx.notify();
+                        }
+                    });
+                });
+            }));
+            cx.notify();
+        } else if app
+            .tooltip
+            .as_ref()
+            .is_some_and(|(target, _, _)| *target == id)
+        {
+            app.tooltip_task = None;
+            app.tooltip = None;
+            cx.notify();
+        }
+    }))
+}
+
+pub fn theme_swatch(mode: ThemeMode) -> Div {
+    let colors = palette_for(mode);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(14.))
+        .rounded_full()
+        .bg(colors.bg_base)
+        .border_1()
+        .border_color(palette().border_l3)
+        .child(div().size(px(6.)).rounded_full().bg(colors.brand_primary))
 }

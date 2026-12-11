@@ -125,6 +125,12 @@ fn dock_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
         .flex_none()
         .child(dock_icon_button(
             "rightbar-fullscreen-btn",
+            if fullscreen {
+                "Sair da tela cheia"
+            } else {
+                "Expandir painel direito"
+            },
+            cx,
             if fullscreen { "⤡" } else { "⤢" },
             cx.listener(|app, _event, _window, cx| {
                 let mode = if app.layout.rightbar_fullscreen {
@@ -138,6 +144,8 @@ fn dock_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
         ))
         .child(dock_icon_button(
             "rightbar-close-btn",
+            "Fechar painel direito",
+            cx,
             "×",
             cx.listener(|app, _event, _window, cx| {
                 app.layout.close_rightbar();
@@ -161,27 +169,34 @@ fn dock_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
 
 fn dock_icon_button(
     id: &'static str,
+    label: &'static str,
+    cx: &Context<Playground>,
     glyph: &'static str,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(28.))
-        .rounded(px(radius::SM))
-        .text_size(px(13.))
-        .text_color(pal().label_tertiary)
-        .hover(|style| {
-            style
-                .bg(pal().interactive_bg_hover)
-                .text_color(pal().label_primary)
-        })
-        .active(|style| style.bg(pal().interactive_bg_active))
-        .on_click(on_click)
-        .child(glyph)
+    crate::ui::widgets::icon_tooltip(
+        div()
+            .id(id)
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(radius::SM))
+            .text_size(px(13.))
+            .text_color(pal().label_tertiary)
+            .hover(|style| {
+                style
+                    .bg(pal().interactive_bg_hover)
+                    .text_color(pal().label_primary)
+            })
+            .active(|style| style.bg(pal().interactive_bg_active))
+            .on_click(on_click)
+            .child(glyph),
+        id,
+        label,
+        cx,
+    )
 }
 
 /// Ícone textual da aba.
