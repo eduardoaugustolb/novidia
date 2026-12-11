@@ -38,7 +38,7 @@ Ao iniciar `bun run backend` (ou `bun run playground serve` / `bun run novidia s
 
 Inspirado na arquitetura de eventos em tempo real do OpenCode, o hub (`src/backend-hub.ts`) conecta múltiplos clientes simultâneos (CLI TUI, desktop gpUI e dashboard web) ao mesmo estado:
 
-- **Barramento SSE (`GET /api/events`):** mantém um buffer circular de até `1024` eventos com suporte a reconexão sem perda via `Last-Event-ID` (ou query `?lastEventId=` / `?last_event_id=`) e keepalive a cada `15s`. Emite snapshots diferenciais a cada `2s` (`backend.state`, `backend.resources`, `backend.telemetry`, `backend.orchestrator`, `backend.logs`), eventos de projetos (`project.changed`) e eventos repassados do harness Rust (`session.*`, `approval.*`, `question.*`, `schedule.*`).
+- **Barramento SSE (`GET /api/events`):** mantém um buffer circular de até `1024` eventos com suporte a reconexão sem perda via `Last-Event-ID` (ou query `?lastEventId=` / `?last_event_id=`) e keepalive a cada `15s`. Emite snapshots diferenciais a cada `2s` (`backend.state`, `backend.resources`, `backend.telemetry`, `backend.orchestrator`, `backend.logs`), eventos de projetos (`project.changed`) e eventos repassados do harness Rust (`session.*`, `approval.*`, `question.*`, `schedule.*`). O envelope dos eventos de sessão preserva o campo `sessionId`, usado pela CLI/TUI para exibir a resposta na conversa correspondente.
 - **WebSocket (`ws://127.0.0.1:8788/api/ws`):** recebe os mesmos snapshots em tempo real, responde `ping`/`pong` e gerencia sessões interativas de terminal PTY (`terminal.subscribe`, `terminal.unsubscribe`, `terminal.input`, `terminal.resize`, recebendo `terminal.output`, `terminal.ack` e `terminal.error`).
 
 ## Harness Rust compartilhado (`novidia-host` / `novidia-runtime`)
