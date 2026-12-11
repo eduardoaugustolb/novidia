@@ -2034,18 +2034,7 @@ impl Playground {
                 || kind.starts_with("tool.")
                 || kind.starts_with("agent.")) =>
             {
-                // Se o stream dedicado da sessão não estiver aberto para esta sessão, atualiza pelo stream global.
-                if let Some(sid) = event.session_id
-                    && self.active_session.as_deref() == Some(sid.as_str())
-                    && self.stream_session.as_deref() != Some(sid.as_str())
-                {
-                    let host_ev = HostEvent {
-                        id: event.id.parse::<u64>().unwrap_or(0),
-                        kind: event.kind,
-                        data: event.data,
-                    };
-                    self.apply_session_stream_event(sid, host_ev, cx);
-                }
+                // O stream dedicado é a única fonte da timeline; o global só atualiza status.
             }
             _ => {}
         }
@@ -3739,6 +3728,7 @@ impl Playground {
                 let still_active = this
                     .read_with(cx, |app: &Playground, _| {
                         app.stream_session.as_deref() == Some(watched_session.as_str())
+                            && app.active_session.as_deref() == Some(watched_session.as_str())
                     })
                     .unwrap_or(false);
                 if !still_active {
