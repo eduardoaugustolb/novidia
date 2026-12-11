@@ -161,6 +161,31 @@ async fn plan_mode_changes_model_context_without_rewriting_the_user_message() {
 }
 
 #[tokio::test]
+async fn goal_injects_system_context_without_rewriting_history() {
+    let session = MemorySession::new();
+    session.append(ChatMessage::user("comece")).await.expect("append");
+    let provider = Arc::new(FakeProvider::new(vec![vec![ProviderEvent::TextDelta {
+        text: "avançando".to_owned(),
+    }]]));
+    AgentLoop::new(Arc::new(session.clone()), provider.clone(), Default::default(), Policy::Auto)
+        .with_config(AgentLoopConfig {
+            goal: Some("Ship the release".to_owned()),
+            ..Default::default()
+        })
+        .run()
+        .await
+        .expect("run");
+    let requests = provider.requests();
+    assert!(requests[0].messages.iter().any(|message| {
+        message.role == Role::System
+            && message.text().contains("Objetivo atual da sessão: Ship the release")
+    }));
+    // The injection is ephemeral: it is not persisted as a history message.
+    let history = session.history().await.expect("history");
+    assert!(history.iter().all(|message| !message.text().contains("Objetivo atual da sessão")));
+}
+
+#[tokio::test]
 async fn loop_runs_llm_tool_call_and_final_answer() {
     let session = MemorySession::new();
     let provider = Arc::new(FakeProvider::new(vec![
@@ -543,6 +568,171 @@ async fn max_iterations_stops_the_loop() {
 
     assert_eq!(outcome.reason, FinishReason::MaxIterations);
     assert_eq!(counter.load(Ordering::SeqCst), 2);
+}
+
+fn fake_shell(counter: Arc<AtomicUsize>) -> Arc<FunctionTool> {
+    Arc::new(FunctionTool::new(
+        "bash",
+        "Fake shell",
+        json!({"type": "object", "required": ["command"]}),
+        false,
+        move |_, _| {
+            let counter = Arc::clone(&counter);
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(ToolOutput::text("success"))
+            }
+        },
+    ))
+}
+
+#[tokio::test]
+async fn near_duplicate_probes_receive_loop_coaching_then_complete() {
+    // Each round re-probes the same JSON file guessing a different key:
+    // signatures differ so nothing is blocked, and every call succeeds,
+    // yet the model is going in circles (the scm26-linux session shape).
+    let probe = |key: &str| {
+        format!(
+            "python3 -c \"import json; data=json.load(open('.quality/unity-audit.json')); print(data['{key}'])\""
+        )
+    };
+    let mut responses: Vec<Vec<ProviderEvent>> = ["scenes", "scene_groups", "missing_scripts", "totals"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, key)| {
+            vec![ProviderEvent::ToolCall {
+                call: ToolCall::new(
+                    (index + 1).to_string(),
+                    "bash",
+                    json!({ "command": probe(key) }),
+                ),
+            }]
+        })
+        .collect();
+    responses.push(vec![ProviderEvent::TextDelta {
+        text: "GUID corrigido nas duas cenas.".to_owned(),
+    }]);
+    let provider = Arc::new(FakeProvider::new(responses));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(fake_shell(Arc::clone(&counter)))
+        .expect("tool registered");
+
+    let outcome = AgentLoop::new(
+        Arc::new(MemorySession::new()),
+        provider.clone(),
+        registry,
+        ApprovalPolicy::Auto,
+    )
+    .run()
+    .await
+    .expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(counter.load(Ordering::SeqCst), 4);
+    assert_eq!(
+        outcome.final_message.expect("msg").text(),
+        "GUID corrigido nas duas cenas."
+    );
+    // By the 4th request two looping rounds were detected and the
+    // coaching system message must be present.
+    let requests = provider.requests();
+    assert!(requests[3].messages.iter().any(|message| {
+        message.role == Role::System && message.text().contains("quase a mesma consulta")
+    }));
+    // The first requests must not be coached yet.
+    assert!(requests[0].messages.iter().all(|message| {
+        message.role != Role::System || !message.text().contains("quase a mesma consulta")
+    }));
+}
+
+#[tokio::test]
+async fn max_iterations_ends_with_model_conclusion_not_harness_cut() {
+    let session = MemorySession::new();
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-1", "echo", json!({ "text": "a" })),
+        }],
+        vec![ProviderEvent::ToolCall {
+            call: ToolCall::new("call-2", "echo", json!({ "text": "b" })),
+        }],
+        vec![ProviderEvent::TextDelta {
+            text: "Resumo: trabalho feito, verificação pendente.".to_owned(),
+        }],
+    ]));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(echo_tool(Arc::clone(&counter)))
+        .expect("tool registered");
+
+    let outcome = AgentLoop::new(
+        Arc::new(session.clone()),
+        provider.clone(),
+        registry,
+        ApprovalPolicy::Auto,
+    )
+    .with_config(AgentLoopConfig {
+        max_iterations: 2,
+        ..AgentLoopConfig::default()
+    })
+    .run()
+    .await
+    .expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::MaxIterations);
+    assert_eq!(outcome.iterations, 2);
+    assert_eq!(counter.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        outcome.final_message.expect("msg").text(),
+        "Resumo: trabalho feito, verificação pendente."
+    );
+    // The conclusion round runs without tools.
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[2].tools.is_empty());
+}
+
+#[tokio::test]
+async fn tool_loop_ends_with_model_conclusion_not_harness_cut() {
+    let responses: Vec<Vec<ProviderEvent>> = (1..=4)
+        .map(|id| {
+            vec![ProviderEvent::ToolCall {
+                call: ToolCall::new(id.to_string(), "bash", json!({"command": "./check.sh"})),
+            }]
+        })
+        .chain([vec![ProviderEvent::TextDelta {
+            text: "Repeti a mesma verificação; nada novo concluído.".to_owned(),
+        }]])
+        .collect();
+    let provider = Arc::new(FakeProvider::new(responses));
+
+    let counter = Arc::new(AtomicUsize::new(0));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry
+        .register(fake_shell(Arc::clone(&counter)))
+        .expect("tool registered");
+
+    let outcome = AgentLoop::new(
+        Arc::new(MemorySession::new()),
+        provider,
+        registry,
+        ApprovalPolicy::Auto,
+    )
+    .run()
+    .await
+    .expect("run finishes");
+
+    assert_eq!(outcome.reason, FinishReason::ToolLoop);
+    assert_eq!(outcome.iterations, 4);
+    assert_eq!(counter.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        outcome.final_message.expect("msg").text(),
+        "Repeti a mesma verificação; nada novo concluído."
+    );
 }
 
 #[tokio::test]

@@ -80,6 +80,10 @@ pub struct AgentLoopConfig {
     pub model: Option<String>,
     /// Ask the model to investigate and plan for this run.
     pub plan_mode: bool,
+    /// Current session goal objective, when one is set. Injected as an
+    /// ephemeral system message on every request so the model keeps
+    /// working toward it across turns without polluting the history.
+    pub goal: Option<String>,
     /// Intelligent retry and recovery policy.
     pub retry: RetryConfig,
 }
@@ -91,6 +95,7 @@ impl Default for AgentLoopConfig {
             approval_timeout: DEFAULT_APPROVAL_TIMEOUT,
             model: None,
             plan_mode: false,
+            goal: None,
             retry: RetryConfig::default(),
         }
     }
@@ -173,6 +178,8 @@ impl AgentLoop {
         let mut partial_answer = String::new();
         let mut open_todos = HashSet::new();
         let mut stalled_rounds = 0;
+        let mut executed_calls: Vec<HashSet<String>> = Vec::new();
+        let mut looping_rounds = 0usize;
 
         for iteration in 1..=max_iterations {
             if self.cancellation.is_cancelled() {
@@ -209,10 +216,24 @@ impl AgentLoop {
                     "As últimas rodadas de ferramentas repetiram observações ou falharam sem progresso. Use a evidência já obtida. Se ainda faltar algo, escolha uma ação materialmente diferente ou explique o bloqueio específico. Não declare trabalho ou verificações que não ocorreram.",
                 ));
             }
+            if looping_rounds >= 2 {
+                history.push(ChatMessage::system(loop_coaching_message(looping_rounds)));
+            }
             if self.config.plan_mode {
                 history.push(ChatMessage::system(
                     "Plan mode: investigate with read-only actions and propose a concrete implementation plan. Do not modify files or other state.",
                 ));
+            }
+            if let Some(goal) = self
+                .config
+                .goal
+                .as_deref()
+                .map(str::trim)
+                .filter(|goal| !goal.is_empty())
+            {
+                history.push(ChatMessage::system(format!(
+                    "Objetivo atual da sessão: {goal}. Trabalhe para concluí-lo ao longo da sessão: registre avanços com a tool progress somente com evidência real, declare bloqueios específicos quando travar e só considere o objetivo cumprido com evidência verificável."
+                )));
             }
             let mut tools = self.tools.schemas();
             tools.sort_by(|left, right| left.name.cmp(&right.name));
@@ -271,6 +292,9 @@ impl AgentLoop {
             let mut all_blocked = true;
             let mut made_progress = false;
             let mut round_calls = std::collections::HashSet::new();
+            let mut round_has_similar = false;
+            let mut round_has_novel = false;
+            let mut round_had_mutation = false;
             for call in tool_calls {
                 if self.cancellation.is_cancelled() {
                     self.emit_finished(FinishReason::Cancelled).await?;
@@ -299,9 +323,24 @@ impl AgentLoop {
                 let signature = (key.0.to_owned(), key.1);
                 let attempts = tool_attempts.entry(signature.clone()).or_insert(0);
                 let blocked = *attempts >= 2 || !round_calls.insert(signature.clone());
+                let mut executed_tokens: Option<HashSet<String>> = None;
                 if !blocked {
                     *attempts += 1;
                     all_blocked = false;
+                    // Near-duplicate detection: a call whose command/arguments
+                    // closely resemble an earlier executed call (even though
+                    // the exact signature differs) marks a semantic loop.
+                    let tokens = command_tokens(&signature.1);
+                    if executed_calls
+                        .iter()
+                        .any(|previous| jaccard(previous, &tokens) >= LOOP_SIMILARITY_THRESHOLD)
+                    {
+                        round_has_similar = true;
+                    } else {
+                        round_has_novel = true;
+                    }
+                    executed_tokens = Some(tokens.clone());
+                    executed_calls.push(tokens);
                 }
                 let result = self.execute_tool_call(&call, blocked).await?;
                 if result.is_error {
@@ -316,36 +355,44 @@ impl AgentLoop {
                 {
                     // A successful mutation can invalidate previous reads and checks.
                     tool_attempts.retain(|entry, _| entry == &signature || !is_observation_tool(&entry.0));
+                    // Only file mutations reset loop detection: after an
+                    // edit, re-checking similar reads is legitimate. A
+                    // successful shell command may just be another probe.
+                    if matches!(key.0,
+                        "write_file" | "edit_file" | "move_file" | "delete_file" | "create_directory")
+                    {
+                        if let Some(current) = &executed_tokens {
+                            executed_calls.clear();
+                            executed_calls.push(current.clone());
+                        }
+                        round_had_mutation = true;
+                    }
                 }
             }
             blocked_rounds = if all_blocked { blocked_rounds + 1 } else { 0 };
             stalled_rounds = if made_progress { 0 } else { stalled_rounds + 1 };
+            looping_rounds = if round_had_mutation || !round_has_similar || round_has_novel {
+                0
+            } else {
+                looping_rounds + 1
+            };
             if blocked_rounds >= 2 || stalled_rounds >= 4 {
-                let text = "Turno interrompido pelo harness após chamadas repetidas ou falhas sem progresso. A tarefa ficou incompleta.";
-                let message = ChatMessage::assistant(text);
-                self.session.append(message.clone()).await?;
-                self.session
-                    .emit(SessionEvent::TextDelta { text: text.to_owned() })
-                    .await?;
-                self.emit_finished(FinishReason::ToolLoop).await?;
-                return Ok(RunOutcome {
-                    reason: FinishReason::ToolLoop,
-                    iterations: iteration,
-                    final_message: Some(message),
-                });
+                return self
+                    .finish_with_conclusion(
+                        FinishReason::ToolLoop,
+                        "Turno interrompido pelo harness após chamadas repetidas ou falhas sem progresso. A tarefa ficou incompleta.",
+                        iteration,
+                    )
+                    .await;
             }
         }
 
-        let text = "Limite de rodadas atingido. O harness interrompeu a tarefa antes da conclusão.";
-        let message = ChatMessage::assistant(text);
-        self.session.append(message.clone()).await?;
-        self.session.emit(SessionEvent::TextDelta { text: text.to_owned() }).await?;
-        self.emit_finished(FinishReason::MaxIterations).await?;
-        Ok(RunOutcome {
-            reason: FinishReason::MaxIterations,
-            iterations: max_iterations,
-            final_message: Some(message),
-        })
+        self.finish_with_conclusion(
+            FinishReason::MaxIterations,
+            "Limite de rodadas atingido. O harness interrompeu a tarefa antes da conclusão.",
+            max_iterations,
+        )
+        .await
     }
 
     async fn stream_with_retry(
@@ -672,6 +719,68 @@ impl AgentLoop {
         self.session.emit(SessionEvent::Finished { reason }).await?;
         Ok(())
     }
+
+    /// Ends the run with a model-written conclusion whenever possible.
+    ///
+    /// Instead of cutting the turn with a harness sentence, one final
+    /// tool-less round asks the model to report, from the evidence already
+    /// gathered, what was done, what was verified and what remains pending
+    /// or blocked. The harness `fallback` text is only used when that round
+    /// yields no text (provider failure, empty reply, cancellation).
+    async fn finish_with_conclusion(
+        &self,
+        reason: FinishReason,
+        fallback: &str,
+        iterations: usize,
+    ) -> Result<RunOutcome, AgentError> {
+        let concluded = self.conclusion_round().await;
+        if concluded.is_none() && self.cancellation.is_cancelled() {
+            self.emit_finished(FinishReason::Cancelled).await?;
+            return Ok(RunOutcome {
+                reason: FinishReason::Cancelled,
+                iterations,
+                final_message: None,
+            });
+        }
+        let (message, streamed) = match concluded {
+            Some(text) if !text.trim().is_empty() => (ChatMessage::assistant(text), true),
+            _ => (ChatMessage::assistant(fallback), false),
+        };
+        self.session.append(message.clone()).await?;
+        if !streamed {
+            self.session
+                .emit(SessionEvent::TextDelta {
+                    text: fallback.to_owned(),
+                })
+                .await?;
+        }
+        self.emit_finished(reason).await?;
+        Ok(RunOutcome {
+            reason,
+            iterations,
+            final_message: Some(message),
+        })
+    }
+
+    /// One tool-less provider round asking for the final report. Best
+    /// effort: provider errors degrade to `None` so the caller can fall
+    /// back to the harness text.
+    async fn conclusion_round(&self) -> Option<String> {
+        if self.cancellation.is_cancelled() {
+            return None;
+        }
+        let mut history = self.session.history().await.ok()?;
+        history.push(ChatMessage::system(CONCLUSION_PROMPT));
+        let request = ChatRequest {
+            model: self.config.model.clone(),
+            messages: history,
+            tools: Vec::new(),
+        };
+        match self.stream_with_retry(request).await {
+            Ok(Some((text, _tool_calls))) => Some(text),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -689,6 +798,59 @@ fn track_todo_result(result: &ToolCallResult, open: &mut HashSet<String>) {
         Some("done" | "cancelled" | "blocked") => { open.remove(id); }
         _ => {}
     }
+}
+
+/// Jaccard similarity at or above which two executed calls count as the
+/// same probe repeated with cosmetic variations.
+const LOOP_SIMILARITY_THRESHOLD: f64 = 0.75;
+
+/// System prompt for the final tool-less round that replaces abrupt
+/// termination: the model concludes from the evidence already gathered.
+const CONCLUSION_PROMPT: &str = "Orçamento de rodadas encerrado pelo harness. Sem ferramentas nesta rodada: conclua com base apenas na evidência já obtida — o que foi feito, o que foi verificado (com os resultados reais) e o que ficou pendente ou bloqueado, e por quê. Não declare trabalho ou verificações que não ocorreram.";
+
+/// Escalating coaching injected when executed calls keep resembling each
+/// other. Teaches the method to break out of the loop instead of guessing
+/// another cosmetic variation of the same probe.
+fn loop_coaching_message(looping_rounds: usize) -> &'static str {
+    const FIRST: &str = "As últimas chamadas repetem quase a mesma consulta com variações pequenas, sem responder à pergunta em aberto. Não chute outra variação da mesma sondagem. Pare e siga este método: (1) nomeie o fato já estabelecido e a pergunta que ainda falta; (2) inspecione a estrutura antes de consultá-la — por exemplo, liste as chaves de um JSON em vez de adivinhar caminhos; (3) mude uma variável por vez e só repita uma pergunta se a anterior não foi respondida; (4) se já tentou duas abordagens para o mesmo subproblema, troque de estratégia ou declare o bloqueio específico e a evidência que falta. Use a evidência já obtida.";
+    const ESCALATED: &str = "Você já recebeu esta orientação e continua repetindo a mesma sondagem. Decida agora: execute a próxima ação materialmente diferente que responde à pergunta em aberto, ou conclua relatando o que foi feito, o que foi verificado e o que ficou pendente ou bloqueado. Não declare verificações que não ocorreram.";
+    if looping_rounds >= 4 {
+        ESCALATED
+    } else {
+        FIRST
+    }
+}
+
+/// Lowercased alphanumeric tokens (length >= 2) of a call signature.
+/// Quoting and punctuation are ignored, so cosmetic rewrites of the same
+/// command produce near-identical token sets.
+fn command_tokens(text: &str) -> HashSet<String> {
+    let mut tokens = HashSet::new();
+    let mut current = String::new();
+    for ch in text.to_lowercase().chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            current.push(ch);
+        } else {
+            if current.len() >= 2 {
+                tokens.insert(std::mem::take(&mut current));
+            } else {
+                current.clear();
+            }
+        }
+    }
+    if current.len() >= 2 {
+        tokens.insert(current);
+    }
+    tokens
+}
+
+fn jaccard(left: &HashSet<String>, right: &HashSet<String>) -> f64 {
+    if left.is_empty() || right.is_empty() {
+        return 0.0;
+    }
+    let intersection = left.intersection(right).count() as f64;
+    let union = left.union(right).count() as f64;
+    intersection / union
 }
 
 fn announces_action(text: &str) -> bool {
