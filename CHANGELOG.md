@@ -18,6 +18,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- O comando instalado `novidia-backend`, quando chamado sem argumentos, inclui todos os perfis locais no rodízio ao iniciar.
+
 - O proxy usa a janela conhecida do modelo e reserva espaço para a saída. O runtime reduz observações antigas na cópia do prompt e preserva o histórico salvo até o usuário solicitar `/compact`. Os logs de geração separam o primeiro evento da primeira saída.
 - O agente identifica rodadas sem progresso mesmo quando variam os argumentos ou IDs das chamadas. O harness orienta a recuperação, interrompe ciclos persistentes e permite verificar novamente após uma edição.
 - O agente recebe os resumos das skills invocáveis no início do turno e carrega suas instruções sob demanda. Skills com invocação pelo modelo desabilitada ficam fora desse catálogo.

@@ -84,6 +84,8 @@ No mesmo escopo, `.novidia` prevalece sobre `.agents` para nomes duplicados de s
 
 ## Multi-conta e ciclo de vida de perfis
 
+O comando instalado `novidia-backend`, sem argumentos, inicia o proxy com todos os perfis locais. Para selecionar perfis no comando instalado, use `novidia-backend serve --account NOME`.
+
 Autentique cada perfil antes de subir o servidor:
 
 ```sh

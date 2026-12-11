@@ -267,7 +267,7 @@ if [[ ! -x "\$BUN_EXEC" ]]; then
 fi
 cd "$BACKEND_DIR"
 if [[ \$# -eq 0 ]]; then
-  exec "\$BUN_EXEC" src/cli.ts serve
+  exec "\$BUN_EXEC" src/cli.ts serve --all-accounts
 fi
 exec "\$BUN_EXEC" src/cli.ts "\$@"
 EOF
