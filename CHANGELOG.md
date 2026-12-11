@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Added
 
+- Separate `backend-rust/` folder with a full Rust port of the TypeScript backend (OpenAI/Anthropic proxy, orchestrator, vision bridge, gate/flights, dashboard SQLite state, supervisor with graceful restart, backend hub, CDP-based Chromium automation replacing Playwright) developed with TDD and output-parity tests against the TS implementation (byte-identical CLI help/models/errors, `/v1/models`, boot configuration and supervisor restart). The TypeScript backend under `backend/` is unchanged and remains the production default until the Rust port is proven stable — see `backend-rust/README.md`.
 - Separate `tui-rust/` folder reconstructing the full CLI/TUI in Rust (pi-tui port: alt-screen, editor, autocomplete, search, mouse; app: home, chat, slash commands, backend SSE client) with parity tests — see `tui-rust/PARITY.md`. The TypeScript TUI under `tui/` is unchanged.
 - Assistant replies render as visual Markdown in the CLI chat (headings, emphasis, code blocks, lists, quotes, links and tables), during streaming and when reopening a session.
 - `/goal <objective>` sets the session goal (shown with `/goal`, ended with `/goal clear`); the goal lives in the shared planner state and is re-injected as context on every turn.
