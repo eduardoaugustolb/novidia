@@ -412,18 +412,15 @@ if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
 
-if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/brand/engraving.png" ]]; then
-  cp "$SCRIPT_DIR/brand/engraving.png" "$ICON_DEST"
-elif [[ -f "$BACKEND_DIR/brand/engraving.png" ]]; then
-  cp "$BACKEND_DIR/brand/engraving.png" "$ICON_DEST"
+if (cd "$TMP_DIR" && "$APPIMAGE_DEST" --appimage-extract novidia.png >/dev/null 2>&1) && [[ -f "$TMP_DIR/squashfs-root/novidia.png" ]]; then
+  cp "$TMP_DIR/squashfs-root/novidia.png" "$ICON_DEST"
+elif [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/brand/icon-512.png" ]]; then
+  cp "$SCRIPT_DIR/brand/icon-512.png" "$ICON_DEST"
+elif [[ -f "$BACKEND_DIR/brand/icon-512.png" ]]; then
+  cp "$BACKEND_DIR/brand/icon-512.png" "$ICON_DEST"
 else
-  # Tenta extrair o ícone de dentro do próprio AppImage; se falhar (ex.: sem FUSE), baixa do GitHub.
-  if (cd "$TMP_DIR" && "$APPIMAGE_DEST" --appimage-extract novidia.png >/dev/null 2>&1) && [[ -f "$TMP_DIR/squashfs-root/novidia.png" ]]; then
-    cp "$TMP_DIR/squashfs-root/novidia.png" "$ICON_DEST"
-  else
-    ICON_URL="https://raw.githubusercontent.com/$REPO/$BRANCH/brand/engraving.png"
-    download_file "$ICON_URL" "$ICON_DEST" || true
-  fi
+  ICON_URL="https://raw.githubusercontent.com/$REPO/$BRANCH/brand/icon-512.png"
+  download_file "$ICON_URL" "$ICON_DEST" || true
 fi
 
 echo "Criando entrada .desktop em $DESKTOP_DEST..."
@@ -435,7 +432,7 @@ Comment=Aplicativo desktop nativo do Novidia
 Exec=env NOVIDIA_BACKEND_DIR=$BACKEND_DIR $APPIMAGE_DEST %U
 Icon=$ICON_DEST
 Categories=Development;Utility;
-StartupWMClass=novidia-app
+StartupWMClass=novidia
 Terminal=false
 EOF
 chmod 644 "$DESKTOP_DEST"

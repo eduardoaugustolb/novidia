@@ -18,6 +18,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- O Desktop segue a paleta oficial Novidia no tema escuro, com uma variante clara neutra e prévias que usam as cores reais de cada tema.
+- O Desktop mostra dicas de botões após 1,5 s, indica conversas em andamento e agrupa ações de sessão no menu de três pontos ou no clique direito. O compositor mantém o cursor visível em rascunhos longos e aceita imagens coladas com prévia antes do envio. As notificações de erro preservam o foco e o AppImage usa o ícone quadrado do aplicativo.
 - A CLI/TUI mantém as respostas em tempo real na conversa que as originou, mesmo quando outro chat está aberto.
 
 - O backend conecta ao host Rust descoberto depois do start e começa a propagar os eventos de sessão em `/api/events`; a CLI deixa de ficar presa em `Requesting...` quando o backend sobe antes do Desktop. Se o host cair ou reiniciar, a próxima requisição redescobre/relança o host e repete uma vez.

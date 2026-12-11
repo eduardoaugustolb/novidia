@@ -99,7 +99,7 @@ Opções úteis:
 
 ### Instalar o cliente Desktop (`install-desktop.sh`)
 
-Verifica/instala o backend compartilhado em `~/.local/share/novidia/backend`, baixa o AppImage oficial (`novidia-app-x86_64.AppImage`) das GitHub Releases, valida o SHA-256, instala em `~/.local/bin/novidia-app`, registra o ícone transparente (`brand/engraving.png`) e cria o atalho `~/.local/share/applications/novidia.desktop` já apontando `NOVIDIA_BACKEND_DIR` para o backend compartilhado:
+Verifica/instala o backend compartilhado em `~/.local/share/novidia/backend`, baixa o AppImage oficial (`novidia-app-x86_64.AppImage`) das GitHub Releases, valida o SHA-256, instala em `~/.local/bin/novidia-app`, registra o ícone quadrado incluído no AppImage e cria o atalho `~/.local/share/applications/novidia.desktop` já apontando `NOVIDIA_BACKEND_DIR` para o backend compartilhado:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-desktop.sh | bash

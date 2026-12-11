@@ -275,7 +275,7 @@ export function createBackendHub(options: BackendHubOptions = {}) {
     const event: RealtimeBusEvent = {
       id: ++nextEventId,
       type,
-      sessionId,
+      ...(sessionId ? { sessionId } : {}),
       data,
       at: new Date().toISOString(),
     };
@@ -711,15 +711,19 @@ export function createBackendHub(options: BackendHubOptions = {}) {
             if (rawData) {
               try { parsedData = JSON.parse(rawData); } catch { parsedData = rawData; }
             }
+            const parsedType = eventType
+              || (parsedData && typeof parsedData === "object" && typeof (parsedData as Record<string, unknown>).type === "string"
+                ? String((parsedData as Record<string, unknown>).type)
+                : "host.event");
             const envelope = parsedData && typeof parsedData === "object"
               ? parsedData as Record<string, unknown>
               : undefined;
-            const parsedType = eventType || (typeof envelope?.type === "string" ? envelope.type : "host.event");
             const payload = envelope && "data" in envelope && parsedType !== "host.event"
               ? envelope.data
               : parsedData;
+            const sessionId = envelope?.sessionId ?? envelope?.session_id;
             if (eventId) lastUpstreamEventId = eventId;
-            publish(parsedType, payload, typeof envelope?.sessionId === "string" ? envelope.sessionId : undefined);
+            publish(parsedType, payload, typeof sessionId === "string" ? sessionId : undefined);
             eventType = "";
             eventId = "";
             dataLines = [];

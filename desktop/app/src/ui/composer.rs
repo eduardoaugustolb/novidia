@@ -1,10 +1,13 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, ClipboardItem, Context, Div, FocusHandle, HighlightStyle, Hsla,
-    KeyDownEvent, MouseButton, SharedString, StatefulInteractiveElement, StyledText, Window,
-    deferred, div, px,
+    Animation, AnimationExt, ClipboardEntry, ClipboardItem, Context, Div, FocusHandle,
+    HighlightStyle, Hsla, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
+    Point, SharedString, StatefulInteractiveElement, StyledText, TextRun, Window, deferred, div,
+    img, px,
 };
 
 use crate::api::ApprovalMode;
@@ -40,10 +43,29 @@ pub struct ComposerState {
     dismissed_mention_at: Option<usize>,
     /// Indica se o menu rápido do botão `+` está aberto.
     plus_menu_open: bool,
+    /// Imagens coladas (Ctrl+V) aguardando envio com a próxima mensagem.
+    pending_images: Vec<PendingImage>,
+    /// Índice da imagem aberta no preview (popover), se houver.
+    image_preview: Option<usize>,
+    /// Chave da última ancoragem de scroll aplicada (draft + cursor), para não
+    /// brigar com o scroll manual do usuário entre renders sem mudança.
+    scroll_anchor_key: Option<(String, usize, Pixels, Pixels)>,
+}
+
+/// Imagem colada no compositor e aguardando envio.
+#[derive(Clone)]
+pub struct PendingImage {
+    /// Imagem pronta para render via `gpui::img`.
+    pub image: Arc<Image>,
+    /// Rótulo curto exibido no chip (ex.: `imagem.png`).
+    pub label: String,
 }
 
 thread_local! {
     static COMPOSER_STATE: RefCell<ComposerState> = RefCell::new(ComposerState::default());
+    /// Fonte do texto do campo, capturada durante o render para medir com a
+    /// mesma métrica usada para desenhar o texto.
+    static FIELD_FONT: RefCell<Option<gpui::Font>> = const { RefCell::new(None) };
 }
 
 const HISTORY_LIMIT: usize = 100;
@@ -268,6 +290,163 @@ pub fn move_cursor_vertical(draft: &str, cursor: usize, up: bool) -> Option<usiz
     Some(offset + target_col)
 }
 
+const FIELD_LINE_HEIGHT: f32 = 20.0;
+
+fn shape_field_line(text: &str, width: Pixels, window: &Window) -> Option<gpui::WrappedLine> {
+    let font = FIELD_FONT.with(|font| font.borrow().clone())?;
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_text(text.to_string().into(), px(14.), &[run], Some(width), None)
+        .ok()?
+        .into_iter()
+        .next()
+}
+
+fn hit_test_cursor(
+    draft: &str,
+    mut position: Point<Pixels>,
+    width: Pixels,
+    window: &Window,
+) -> usize {
+    let height = px(FIELD_LINE_HEIGHT);
+    position.y = position.y.max(px(0.));
+    let mut cursor = 0;
+    for line in draft.split('\n') {
+        let layout = shape_field_line(line, width, window);
+        let line_height = height
+            * layout
+                .as_ref()
+                .map_or(1, |line| line.wrap_boundaries().len() + 1) as f32;
+        if position.y < line_height {
+            let byte = layout.map_or(0, |line| {
+                line.closest_index_for_position(position, height)
+                    .unwrap_or_else(|edge| edge)
+            });
+            return cursor + line.get(..byte).map_or(0, |prefix| prefix.chars().count());
+        }
+        position.y -= line_height;
+        cursor += line.chars().count() + 1;
+    }
+    draft.chars().count()
+}
+
+fn visual_row_of_cursor(draft: &str, mut cursor: usize, width: Pixels, window: &Window) -> usize {
+    let height = px(FIELD_LINE_HEIGHT);
+    let mut rows = 0;
+    for line in draft.split('\n') {
+        let count = line.chars().count();
+        if cursor <= count {
+            let byte = byte_index(line, cursor);
+            let display = if cursor == count {
+                format!("{line} ")
+            } else {
+                line.to_string()
+            };
+            return rows
+                + shape_field_line(&display, width, window)
+                    .and_then(|line| line.position_for_index(byte, height))
+                    .map_or(0, |position| (position.y / height) as usize);
+        }
+        rows += shape_field_line(line, width, window)
+            .map_or(1, |line| line.wrap_boundaries().len() + 1);
+        cursor -= count + 1;
+    }
+    rows
+}
+
+// Mantém a requisição JSON abaixo do limite de 2 MiB do host.
+const PASTED_IMAGE_BUDGET: usize = 1_400_000;
+
+fn enqueue_pasted_image(app: &mut Playground, image: Image, cx: &mut Context<Playground>) {
+    let ext = match image.format {
+        ImageFormat::Png => "png",
+        ImageFormat::Jpeg => "jpg",
+        ImageFormat::Gif => "gif",
+        ImageFormat::Webp => "webp",
+        _ => {
+            app.notify_toast(
+                "Não foi possível colar a imagem: use PNG, JPEG, GIF ou WebP.",
+                cx,
+            );
+            return;
+        }
+    };
+    let accepted = with_state(|state| {
+        let queued: usize = state
+            .pending_images
+            .iter()
+            .map(|item| item.image.bytes.len())
+            .sum();
+        if image.bytes.is_empty() || queued.saturating_add(image.bytes.len()) > PASTED_IMAGE_BUDGET
+        {
+            return false;
+        }
+        state.pending_images.push(PendingImage {
+            image: Arc::new(image),
+            label: format!("imagem-{}.{ext}", state.pending_images.len() + 1),
+        });
+        true
+    })
+    .unwrap_or(false);
+    if !accepted {
+        app.notify_toast(
+            "Não foi possível colar a imagem: a fila aceita até 1,4 MB.",
+            cx,
+        );
+    }
+}
+
+pub fn has_pending_images() -> bool {
+    with_state(|state| !state.pending_images.is_empty()).unwrap_or(false)
+}
+
+pub fn take_pending_images() -> Vec<PendingImage> {
+    with_state(|state| {
+        state.image_preview = None;
+        std::mem::take(&mut state.pending_images)
+    })
+    .unwrap_or_default()
+}
+
+pub fn restore_pending_images(mut images: Vec<PendingImage>) {
+    with_state(|state| {
+        images.append(&mut state.pending_images);
+        state.pending_images = images;
+        state.image_preview = None;
+    });
+}
+
+impl PendingImage {
+    pub fn attachment(&self) -> novidia_host::AttachmentInput {
+        novidia_host::AttachmentInput {
+            name: self.label.clone(),
+            content: Some(STANDARD.encode(&self.image.bytes)),
+            path: None,
+            encoding: novidia_host::AttachmentEncoding::Base64,
+        }
+    }
+}
+
+/// Fecha o preview de imagem, se aberto; retorna `true` se fechou algo.
+pub fn close_image_preview() -> bool {
+    with_state(|state| {
+        if state.image_preview.take().is_some() {
+            true
+        } else {
+            false
+        }
+    })
+    .unwrap_or(false)
+}
+
 /// Guarda um draft enviado no histórico, do mais recente no fim.
 fn push_history(state: &mut ComposerState, text: &str) {
     let trimmed = text.trim();
@@ -490,7 +669,7 @@ pub fn composer(
     let is_focused = focus.is_focused(window);
     let sending = app.sending;
     let streaming = sending || !app.live_text.is_empty();
-    let can_send = can_send_draft(sending, &app.draft);
+    let can_send = !sending && (can_send_draft(false, &app.draft) || has_pending_images());
     let min_height = if hero_mode {
         FIELD_HERO_MIN_HEIGHT
     } else {
@@ -512,6 +691,28 @@ pub fn composer(
             )
         })
         .unwrap_or((0, 0, 0, 0, None, false));
+
+    FIELD_FONT.with(|font| *font.borrow_mut() = Some(window.text_style().font()));
+    let field_max =
+        px(FIELD_MAX_HEIGHT).min((window.viewport_size().height * 0.32).max(px(min_height)));
+    let scroll = &app.composer_scroll;
+    let bounds = scroll.bounds();
+    if is_focused && bounds.size.width > px(28.) {
+        with_state(|state| {
+            let key = (app.draft.clone(), cursor, bounds.size.width, field_max);
+            if state.scroll_anchor_key.as_ref() != Some(&key) {
+                let row =
+                    visual_row_of_cursor(&app.draft, cursor, bounds.size.width - px(28.), window);
+                let top = px(10. + row as f32 * FIELD_LINE_HEIGHT);
+                let mut offset = scroll.offset();
+                let lowest = field_max - top - px(30.);
+                let highest = px(10.) - top;
+                offset.y = offset.y.clamp(lowest.min(highest), highest).min(px(0.));
+                scroll.set_offset(offset);
+                state.scroll_anchor_key = Some(key);
+            }
+        });
+    }
 
     let slash_commands = active_slash_query(&app.draft).map(filter_slash_commands);
     let mention_ctx = if slash_commands.is_none() {
@@ -573,13 +774,13 @@ pub fn composer(
         .w_full()
         .min_w_0()
         .min_h(px(min_height))
-        .max_h(px(FIELD_MAX_HEIGHT))
+        .max_h(field_max)
         .overflow_y_scroll()
         .track_scroll(&app.composer_scroll)
         .px(px(14.))
         .py(px(10.))
-        .text_sm()
-        .line_height(px(20.))
+        .text_size(px(14.))
+        .line_height(px(FIELD_LINE_HEIGHT))
         .text_color(if empty {
             p.label_caption
         } else {
@@ -587,17 +788,31 @@ pub fn composer(
         })
         .cursor_text()
         .track_focus(&focus)
-        .on_click(cx.listener({
-            let focus = focus.clone();
-            move |app, _event, window, cx| {
-                app.model_picker_open = false;
-                app.mode_picker_open = false;
-                app.context_popover_open = false;
-                with_state(|state| state.plus_menu_open = false);
-                window.focus(&focus);
-                cx.notify();
-            }
-        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener({
+                let focus = focus.clone();
+                move |app, event: &MouseDownEvent, window, cx| {
+                    let bounds = app.composer_scroll.bounds();
+                    let origin = bounds.origin
+                        + gpui::point(px(14.), px(10.))
+                        + app.composer_scroll.offset();
+                    let cursor = hit_test_cursor(
+                        &app.draft,
+                        event.position - origin,
+                        (bounds.size.width - px(28.)).max(px(1.)),
+                        window,
+                    );
+                    with_state(|state| state.cursor = cursor);
+                    app.model_picker_open = false;
+                    app.mode_picker_open = false;
+                    app.context_popover_open = false;
+                    with_state(|state| state.plus_menu_open = false);
+                    window.focus(&focus);
+                    cx.notify();
+                }
+            }),
+        )
         .on_key_down(cx.listener(handle_composer_key));
 
     if empty {
@@ -638,7 +853,7 @@ pub fn composer(
         .bg(p.specific_input_major)
         .border_1()
         .border_color(if is_focused {
-            p.border_l4
+            p.border_selected
         } else {
             p.border_l2
         })
@@ -666,6 +881,113 @@ pub fn composer(
     }
 
     card
+}
+
+fn pending_image_strip(cx: &mut Context<Playground>) -> Option<Div> {
+    let (images, preview) =
+        with_state(|state| (state.pending_images.clone(), state.image_preview))?;
+    if images.is_empty() {
+        return None;
+    }
+
+    let p = pal();
+    let mut strip = div()
+        .id("composer-attachments")
+        .flex()
+        .gap(px(8.))
+        .px(px(14.))
+        .py(px(6.))
+        .overflow_x_scroll();
+    let mut overlay = None;
+    for (index, item) in images.into_iter().enumerate() {
+        if preview == Some(index) {
+            overlay = Some(
+                div()
+                    .absolute()
+                    .bottom_full()
+                    .left_0()
+                    .right_0()
+                    .p(px(8.))
+                    .child(
+                        div()
+                            .id("composer-image-preview")
+                            .occlude()
+                            .rounded(px(12.))
+                            .bg(p.surface_floating)
+                            .shadow(shadow_popover())
+                            .child(
+                                img(item.image.clone())
+                                    .w_full()
+                                    .h(px(240.))
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            )
+                            .child(
+                                div()
+                                    .id("close-image-preview")
+                                    .px(px(12.))
+                                    .py(px(6.))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .child("Fechar prévia")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        close_image_preview();
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        strip = strip.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(8.))
+                .bg(p.surface_floating)
+                .child(
+                    div()
+                        .id(("preview-image", index))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(pal().interactive_bg_hover))
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            with_state(|state| {
+                                state.image_preview =
+                                    (state.image_preview != Some(index)).then_some(index)
+                            });
+                            window.focus(&app.focus);
+                            cx.notify();
+                        }))
+                        .child(
+                            img(item.image)
+                                .size(px(36.))
+                                .object_fit(gpui::ObjectFit::Cover),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(("remove-image", index))
+                        .px(px(6.))
+                        .cursor_pointer()
+                        .child("×")
+                        .hover(|style| style.bg(pal().interactive_bg_hover))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            with_state(|state| {
+                                if index < state.pending_images.len() {
+                                    state.pending_images.remove(index);
+                                    state.image_preview = None;
+                                }
+                            });
+                            cx.notify();
+                        })),
+                ),
+        );
+    }
+    Some(
+        div()
+            .child(strip)
+            .children(overlay.map(|item| deferred(item).with_priority(2))),
+    )
 }
 
 /// Barra superior discreta dentro do card do compositor:
@@ -738,40 +1060,45 @@ fn top_context_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
 /// Botão `+` (28×28) à esquerda da barra de ações.
 fn plus_circle_button(open: bool, cx: &mut Context<Playground>) -> gpui::Stateful<gpui::Div> {
     let p = pal();
-    div()
-        .id("composer-plus-btn")
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(PILL_HEIGHT))
-        .rounded(px(8.))
-        .bg(if open {
-            p.bg_layer_2
-        } else {
-            p.specific_selector
-        })
-        .border_1()
-        .border_color(if open { p.border_l4 } else { p.border_l2 })
-        .cursor_pointer()
-        .hover(|style| style.bg(pal().interactive_bg_hover))
-        .active(|style| style.bg(pal().interactive_bg_active))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|app, _event, _window, cx| {
-                cx.stop_propagation();
-                if app.consume_popover_guard() {
-                    with_state(|state| state.plus_menu_open = false);
+    crate::ui::widgets::icon_tooltip(
+        div()
+            .id("composer-plus-btn")
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(PILL_HEIGHT))
+            .rounded(px(8.))
+            .bg(if open {
+                p.bg_layer_2
+            } else {
+                p.specific_selector
+            })
+            .border_1()
+            .border_color(if open { p.border_l4 } else { p.border_l2 })
+            .cursor_pointer()
+            .hover(|style| style.bg(pal().interactive_bg_hover))
+            .active(|style| style.bg(pal().interactive_bg_active))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, _event, _window, cx| {
+                    cx.stop_propagation();
+                    if app.consume_popover_guard() {
+                        with_state(|state| state.plus_menu_open = false);
+                        cx.notify();
+                        return;
+                    }
+                    app.model_picker_open = false;
+                    app.mode_picker_open = false;
+                    app.context_popover_open = false;
+                    with_state(|state| state.plus_menu_open = !state.plus_menu_open);
                     cx.notify();
-                    return;
-                }
-                app.model_picker_open = false;
-                app.mode_picker_open = false;
-                app.context_popover_open = false;
-                with_state(|state| state.plus_menu_open = !state.plus_menu_open);
-                cx.notify();
-            }),
-        )
-        .child(icons::icon(IconKind::Plus, 13.5, p.label_secondary))
+                }),
+            )
+            .child(icons::icon(IconKind::Plus, 13.5, p.label_secondary)),
+        "composer-plus",
+        "Opções do compositor",
+        cx,
+    )
 }
 
 fn plus_menu_row(
@@ -1156,7 +1483,6 @@ fn apply_mention(
         state.dismissed_mention_at = None;
         state.last_seen = app.draft.clone();
     });
-    app.composer_scroll.scroll_to_bottom();
     app.focus.focus(window);
     cx.notify();
 }
@@ -1839,19 +2165,24 @@ fn action_circle_button(
 ) -> gpui::Stateful<gpui::Div> {
     let p = pal();
     if streaming {
-        return div()
-            .id("composer-stop")
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(SEND_SIZE))
-            .rounded_full()
-            .bg(p.brand_primary)
-            .cursor_pointer()
-            .hover(|style| style.bg(pal().brand_primary_hover))
-            .active(|style| style.opacity(0.82))
-            .on_click(cx.listener(|app, _event, _window, cx| app.cancel_generation(cx)))
-            .child(icons::icon(IconKind::Stop, 11., p.send_icon));
+        return crate::ui::widgets::icon_tooltip(
+            div()
+                .id("composer-stop")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(SEND_SIZE))
+                .rounded_full()
+                .bg(p.brand_primary)
+                .cursor_pointer()
+                .hover(|style| style.bg(pal().brand_primary_hover))
+                .active(|style| style.opacity(0.82))
+                .on_click(cx.listener(|app, _event, _window, cx| app.cancel_generation(cx)))
+                .child(icons::icon(IconKind::Stop, 11., p.send_icon)),
+            "composer-stop",
+            "Interromper resposta",
+            cx,
+        );
     }
 
     let mut button = div()
@@ -1872,7 +2203,7 @@ fn action_circle_button(
     } else {
         button = button.opacity(0.35);
     }
-    button
+    crate::ui::widgets::icon_tooltip(button, "composer-send", "Enviar mensagem", cx)
 }
 
 /// Bloco do cursor com respiração suave via `with_animation`.
@@ -2021,7 +2352,7 @@ fn handle_composer_key(
                 accel
             };
             if should_send {
-                if can_send_draft(app.sending, &app.draft) {
+                if !app.sending && (can_send_draft(false, &app.draft) || has_pending_images()) {
                     with_state(|state| {
                         push_history(state, &app.draft);
                         state.cursor = 0;
@@ -2036,14 +2367,17 @@ fn handle_composer_key(
                     push_undo(state, &app.draft);
                     insert_text(&mut app.draft, &mut state.cursor, "\n");
                 });
-                app.composer_scroll.scroll_to_bottom();
                 cx.notify();
             }
             cx.stop_propagation();
             return;
         }
         "escape" => {
-            if plus_open {
+            if close_image_preview() {
+                cx.notify();
+            } else if app.sidebar_menu.take().is_some() {
+                cx.notify();
+            } else if plus_open {
                 with_state(|state| state.plus_menu_open = false);
                 cx.notify();
             } else if app.mode_picker_open {
@@ -2066,7 +2400,6 @@ fn handle_composer_key(
     if key == "z" && accel && !shift {
         let undone = with_state(|state| pop_undo(state, &mut app.draft)).unwrap_or(false);
         if undone {
-            app.composer_scroll.scroll_to_bottom();
             cx.stop_propagation();
             cx.notify();
         }
@@ -2084,7 +2417,18 @@ fn handle_composer_key(
     // Colagem: Ctrl+V ou Shift+Insert.
     let paste = (key == "v" && accel) || (key == "insert" && shift);
     if paste {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let clipboard = cx.read_from_clipboard();
+        let text = clipboard.as_ref().and_then(|item| item.text());
+        // Imagem na área de transferência vira anexo pendente (fila acima do input).
+        let image_entry = clipboard.as_ref().and_then(|item| {
+            item.entries().iter().find_map(|entry| match entry {
+                ClipboardEntry::Image(image) => Some(image.clone()),
+                ClipboardEntry::String(_) => None,
+            })
+        });
+        if let Some(image) = image_entry {
+            enqueue_pasted_image(app, image, cx);
+        }
         with_state(|state| {
             if let Some(text) = text {
                 push_undo(state, &app.draft);
@@ -2100,14 +2444,12 @@ fn handle_composer_key(
 
     let mut handled = true;
     let mut trigger_workspace_fetch = false;
-    let mut edited = false;
     with_state(|state| {
         state.plus_menu_open = false;
         match key {
             "backspace" => {
                 if !app.draft.is_empty() && state.cursor > 0 {
                     push_undo(state, &app.draft);
-                    edited = true;
                 }
                 if word_motion {
                     remove_word_before(&mut app.draft, &mut state.cursor);
@@ -2119,7 +2461,6 @@ fn handle_composer_key(
             "delete" => {
                 if state.cursor < app.draft.chars().count() {
                     push_undo(state, &app.draft);
-                    edited = true;
                 }
                 remove_char(&mut app.draft, &mut state.cursor, false);
                 state.popup_index = 0;
@@ -2169,7 +2510,6 @@ fn handle_composer_key(
                     app.draft.clear();
                     state.cursor = 0;
                     state.history_pos = None;
-                    edited = true;
                 }
             }
             _ => {
@@ -2192,7 +2532,6 @@ fn handle_composer_key(
                         state.dismissed_mention_at = None;
                     }
                 });
-                edited = true;
             }
             None => return,
         }
@@ -2203,9 +2542,6 @@ fn handle_composer_key(
     }
 
     state_history_pos_reset_if_edited(&app.draft);
-    if edited {
-        app.composer_scroll.scroll_to_bottom();
-    }
     cx.stop_propagation();
     cx.notify();
 }
@@ -2328,6 +2664,22 @@ mod tests {
         assert_eq!(move_cursor_vertical(draft, 17, true), Some(13));
         assert_eq!(move_cursor_vertical(draft, 2, true), None);
         assert_eq!(move_cursor_vertical(draft, 17, false), None);
+    }
+
+    #[test]
+    fn pasted_image_uses_the_host_attachment_contract() {
+        let pending = PendingImage {
+            image: Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                vec![0x89, 0x50, 0x4e, 0x47],
+            )),
+            label: "imagem-1.png".to_string(),
+        };
+        let payload = serde_json::json!({"text": "", "attachments": [pending.attachment()]});
+        let request: novidia_host::SendMessageRequest = serde_json::from_value(payload).unwrap();
+        assert_eq!(request.attachments[0].name, "imagem-1.png");
+        assert_eq!(request.attachments[0].content.as_deref(), Some("iVBORw=="));
+        assert!(request.attachments[0].path.is_none());
     }
 
     #[test]
