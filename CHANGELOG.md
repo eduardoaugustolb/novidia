@@ -32,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Fixed
 
+- Dashboard assets are now served with a `Content-Type` by file extension (HTML/CSS/JS/images). Without it, browsers showed the panel HTML as plain text instead of rendering it.
 - Closing the Chromium window during a Playground login no longer hangs the backend: CDP sends now abort when the connection dies and pages report closed from the dead connection, so the assisted login ends with “O Chromium foi fechado antes de o Playground confirmar o login.” instead of spinning forever.
 - The CLI now remembers the last model, Plan mode and goal per session workspace (saved immediately on change, also across `--session` resumes from other directories), and the approval mode persists in the host settings instead of resetting to Normal on every host restart.
 

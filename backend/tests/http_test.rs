@@ -16,12 +16,13 @@ use std::sync::Arc;
 
 struct FakeDashboard {
     state: Arc<DashboardState>,
+    dir: PathBuf,
 }
 
 #[async_trait::async_trait]
 impl DashboardPort for FakeDashboard {
     fn directory(&self) -> PathBuf {
-        PathBuf::from("/tmp/novidia-test-dashboard")
+        self.dir.clone()
     }
     fn configuration(&self) -> Vec<(String, String)> {
         vec![("Navegador".to_string(), "Chromium sem janela".to_string())]
@@ -85,8 +86,12 @@ fn fake_predict(fail_kimi: bool) -> PredictFn {
 }
 
 async fn proxy_with_predict(predict: PredictFn) -> Arc<ProxyCore> {
+    proxy_with_predict_and_dir(predict, PathBuf::from("/tmp/novidia-test-dashboard")).await
+}
+
+async fn proxy_with_predict_and_dir(predict: PredictFn, dir: PathBuf) -> Arc<ProxyCore> {
     let state = Arc::new(open_dashboard_state(std::path::Path::new(":memory:")));
-    let dashboard: Arc<dyn DashboardPort> = Arc::new(FakeDashboard { state });
+    let dashboard: Arc<dyn DashboardPort> = Arc::new(FakeDashboard { state, dir });
     let dir = novidia_backend::playground::cdp::temp_user_data_dir("novidia-http-test-");
     let browser = novidia_backend::playground::cdp::CdpBrowser::launch(
         novidia_backend::playground::cdp::LaunchSpec {
@@ -274,6 +279,42 @@ async fn catalogo_modelos_e_api_json() {
         body["nvidia-playground"]["models"]["moonshotai/kimi-k3.1-pro"]["limit"]["context"],
         json!(1_048_576)
     );
+}
+
+#[tokio::test]
+async fn dashboard_assets_tem_content_type_por_extensao() {
+    // Sem Content-Type + nosniff, o navegador mostra o HTML como texto puro.
+    let dir = std::path::Path::new("/tmp").join(format!("novidia-dash-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html><title>painel</title>").unwrap();
+    std::fs::write(dir.join("assets").join("style.css"), "body{}").unwrap();
+    std::fs::write(dir.join("assets").join("app.js"), "void 0").unwrap();
+    std::fs::write(dir.join("assets").join("logo.png"), [137, 80, 78, 71]).unwrap();
+
+    let proxy = proxy_with_predict_and_dir(fake_predict(false), dir.clone()).await;
+    let header = |resp: &HttpResponse, name: &str| {
+        resp.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone())
+    };
+
+    let resp = handle_http_request(&proxy, &request("GET", "/", None)).await.unwrap();
+    assert_eq!(resp.status, 200);
+    assert_eq!(header(&resp, "content-type").as_deref(), Some("text/html; charset=utf-8"));
+    assert_eq!(header(&resp, "x-content-type-options").as_deref(), Some("nosniff"));
+    let ResponseBody::Bytes(bytes) = &resp.body else { panic!("esperava bytes") };
+    assert_eq!(bytes, b"<!doctype html><title>painel</title>");
+
+    for (path, mime) in [
+        ("/assets/style.css", "text/css; charset=utf-8"),
+        ("/assets/app.js", "text/javascript; charset=utf-8"),
+        ("/assets/logo.png", "image/png"),
+    ] {
+        let resp = handle_http_request(&proxy, &request("GET", path, None)).await.unwrap();
+        assert_eq!(resp.status, 200, "{path}");
+        assert_eq!(header(&resp, "content-type").as_deref(), Some(mime), "{path}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

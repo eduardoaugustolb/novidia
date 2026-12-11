@@ -148,6 +148,9 @@ pub async fn handle_http_request(proxy: &Arc<ProxyCore>, request: &HttpRequest) 
         }
         let data = std::fs::read(&file).unwrap_or_default();
         let mut resp = HttpResponse::new(200, ResponseBody::Bytes(data));
+        // Sem content-type + nosniff o navegador não renderiza o painel
+        // (mostra o fonte como texto). O Bun.file do TS deduzia pela extensão.
+        resp.headers.push(("content-type".to_string(), mime_for_path(&file)));
         resp.headers.push((
             "content-security-policy".to_string(),
             "default-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'".to_string(),
@@ -365,6 +368,28 @@ fn orchestrator_snapshot_of(proxy: &ProxyCore) -> Value {
 fn parse_object(request: &HttpRequest, field: &str) -> Option<Value> {
     let parsed = request.json().ok()?;
     object(&parsed, field).ok().map(Value::Object)
+}
+
+/// MIME pela extensão do arquivo servido (equivalente ao `Bun.file` do TS).
+fn mime_for_path(path: &std::path::Path) -> String {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" => "application/json",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "webp" => "image/webp",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+    .to_string()
 }
 
 fn is_dashboard_asset_path(pathname: &str) -> bool {
