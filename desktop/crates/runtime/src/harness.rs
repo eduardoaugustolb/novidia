@@ -52,7 +52,7 @@ use crate::toolbridge::{build_session_tools, build_session_tools_with_mode};
 
 /// Tools que esperam o usuário e, por isso, não recebem o orçamento padrão
 /// de execução das demais chamadas.
-const BLOCKING_TOOLS: &[&str] = &["ask_user"];
+const BLOCKING_TOOLS: &[&str] = &["ask_user", "wait", "subagent_wait"];
 
 /// Modelo usado para gerar títulos curtos de novas sessões.
 pub const TITLE_GENERATION_MODEL: &str = "thinkingmachines/inkling-2-mini";
@@ -1331,6 +1331,14 @@ impl AgentLauncher for RuntimeAgentLauncher {
             if skill_registration.is_ok() {
                 context_sink = context_sink.with_skill_catalog(&skills);
             }
+            let goal = {
+                let state = planner.state();
+                state
+                    .current_goal_id
+                    .and_then(|id| state.goals.iter().find(|goal| goal.id == id))
+                    .filter(|goal| matches!(goal.status, novidia_planner::GoalStatus::Active))
+                    .map(|goal| goal.objective.clone())
+            };
             let loop_instance = AgentLoop::new(
                 Arc::new(context_sink),
                 provider,
@@ -1341,6 +1349,7 @@ impl AgentLauncher for RuntimeAgentLauncher {
             .with_config(AgentLoopConfig {
                 model: Some(model),
                 plan_mode: message.plan_mode,
+                goal,
                 ..AgentLoopConfig::default()
             });
             let cancellation = loop_instance.cancellation_token();
