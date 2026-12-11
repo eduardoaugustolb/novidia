@@ -475,7 +475,8 @@ impl HarnessBuilder {
         let allow_rules = SessionAllowRules::default();
         let diffs = DiffRecorder::default();
         let spill_dir = self.home.join("spill");
-        let settings_state = SettingsStore::new(&self.home).state().await.ok();
+        let settings_store = Arc::new(SettingsStore::new(&self.home));
+        let settings_state = settings_store.state().await.ok();
         let initial_mode = settings_state
             .as_ref()
             .and_then(|s| s.get("approvalMode"))
@@ -493,11 +494,14 @@ impl HarnessBuilder {
             .map_err(|error| HarnessError::PluginSetup(error.to_string()))?;
         let publisher: Arc<dyn EventPublisher> = Arc::new(provider.publisher());
         let chat_provider = Arc::new(LlmChatProvider::new(Arc::clone(&adapter), model.clone()));
-        let approvals = Arc::new(Approvals::with_mode_and_rules(
-            pending.clone(),
-            Arc::clone(&approval_mode),
-            allow_rules.clone(),
-        ));
+        let approvals = Arc::new(
+            Approvals::with_mode_and_rules(
+                pending.clone(),
+                Arc::clone(&approval_mode),
+                allow_rules.clone(),
+            )
+            .with_settings_store(Arc::clone(&settings_store)),
+        );
         let question_bus = QuestionBus::default();
         let questions = Arc::new(Questions::new(question_bus.clone()));
         let schedule = ScheduleRuntime::new();

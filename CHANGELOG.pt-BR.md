@@ -29,6 +29,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- A CLI agora lembra o último modelo, o modo Plano e o objetivo por workspace da sessão (salvos imediatamente a cada mudança, inclusive ao retomar com `--session` de outro diretório), e o modo de aprovação persiste nos settings do host em vez de voltar para Normal a cada reinício.
+
 - Na CLI, chamadas de ferramentas consecutivas aparecem recolhidas durante a conversa e ao reabrir a sessão. Clique na contagem para ver as chamadas e os resultados ou use Ctrl+O para expandir ou recolher todos os grupos.
 
 - O comando `/sessions` lista primeiro a conversa com a mensagem de usuário ou assistente mais recente. No início do texto, ↑ recupera prompts enviados no chat ativo.

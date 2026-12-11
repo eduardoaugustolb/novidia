@@ -273,6 +273,12 @@ fn validate(key: &str, value: &Value) -> Result<(), HostError> {
                 ));
             }
         }
+        "approvalMode" => {
+            let text = value.as_str().ok_or_else(|| invalid("deve ser texto"))?;
+            if !matches!(text, "normal" | "accept_edits" | "yolo") {
+                return Err(invalid("deve ser normal, accept_edits ou yolo"));
+            }
+        }
         "telemetry" | "rtkEnabled" => {
             if !value.is_boolean() {
                 return Err(invalid("deve ser booleano"));

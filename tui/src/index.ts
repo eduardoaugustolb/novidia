@@ -460,7 +460,13 @@ async function main(): Promise<void> {
     resume: args.resume,
     model: preferredModel ?? "orchestrator",
   });
-  const activeModel = preferredModel ?? session.model ?? "orchestrator";
+  // Preferences follow the session's workspace, not the launch directory:
+  // resuming with --session from another cwd must still restore the model,
+  // plan mode and goal saved for that project.
+  const workspace = session.workspace || cwd;
+  const sessionPreferences = workspace !== cwd ? await readWorkspacePreferences(workspace) : preferences;
+  const rememberedModel = args.model ?? sessionPreferences.model ?? preferences.model;
+  const activeModel = rememberedModel ?? session.model ?? "orchestrator";
 
   const pipedPrompt = args.prompt === undefined ? await readPipedStdin() : null;
   const oneShotPrompt = args.prompt ?? pipedPrompt;
@@ -477,27 +483,39 @@ async function main(): Promise<void> {
     return;
   }
 
+  const persistPreferences = async (prefs: { model: string; planMode: boolean; goal?: string }) => {
+    await writeWorkspacePreferences(workspace, prefs).catch((error) => {
+      console.error(`Could not save workspace preferences: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    if (workspace !== cwd) {
+      await writeWorkspacePreferences(cwd, prefs).catch(() => {});
+    }
+  };
+
   const tui = new NovidiaTui({
     client,
     session,
     cwd,
     model: activeModel,
-    planMode: preferences.planMode,
-    goal: preferences.goal,
+    planMode: sessionPreferences.planMode ?? preferences.planMode,
+    goal: sessionPreferences.goal ?? preferences.goal,
     approvalMode,
     models,
+    onPreferencesChanged: (prefs) => {
+      void persistPreferences(prefs);
+    },
   });
 
   const onSigTerm = () => tui.close();
   process.on("SIGTERM", onSigTerm);
+  process.on("SIGHUP", onSigTerm);
   try {
     await tui.run();
   } finally {
     process.off("SIGTERM", onSigTerm);
+    process.off("SIGHUP", onSigTerm);
     const { sessionId, model, planMode, goal } = tui.resumeState;
-    await writeWorkspacePreferences(cwd, { model, planMode, goal }).catch((error) => {
-      console.error(`Could not save workspace preferences: ${error instanceof Error ? error.message : String(error)}`);
-    });
+    await persistPreferences({ model, planMode, goal });
     if (sessionId) {
       const quotedId = "'" + sessionId.replaceAll("'", "'\\''") + "'";
       console.log(`Resume this chat with novidia --session ${quotedId}`);

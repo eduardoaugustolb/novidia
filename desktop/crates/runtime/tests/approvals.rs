@@ -100,3 +100,27 @@ async fn sessao_expoe_aprovacao_pendente_e_limpa_se_cancelada() {
     drop(pinned);
     assert!(registry.pending_for_session("sessao-1").is_none());
 }
+
+#[tokio::test]
+async fn modo_de_aprovacao_persiste_no_settings_e_sobrevive_ao_restart() {
+    let home = tempfile::tempdir().expect("home temporário");
+    let store = std::sync::Arc::new(novidia_host::SettingsStore::new(home.path()));
+    let approvals = Approvals::new(PendingApprovalRegistry::default()).with_settings_store(store);
+
+    let mode = ApprovalProvider::set_approval_mode(
+        &approvals,
+        novidia_host::ApprovalMode::Yolo,
+    )
+    .await
+    .expect("modo aplicado");
+    assert_eq!(mode, novidia_host::ApprovalMode::Yolo);
+
+    // Um store novo sobre o mesmo home (reinício do host) enxerga o modo.
+    let reopened = novidia_host::SettingsStore::new(home.path());
+    let state = reopened.state().await.expect("settings carregados");
+    assert_eq!(state["approvalMode"], "yolo");
+
+    // Modo inválido continua rejeitado pela validação do host.
+    let rejected = reopened.apply(&json!({ "approvalMode": "turbo" })).await;
+    assert!(rejected.is_err());
+}

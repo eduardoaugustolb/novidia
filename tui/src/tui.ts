@@ -558,6 +558,7 @@ export interface NovidiaTuiOptions {
   gitBranch?: string | null;
   planMode?: boolean;
   goal?: string;
+  onPreferencesChanged?: (prefs: { model: string; planMode: boolean; goal?: string }) => void;
 }
 
 /**
@@ -637,6 +638,7 @@ export class NovidiaTui {
   private gitBranch: string | null;
   private planMode: boolean;
   private goal?: string;
+  private readonly onPreferencesChanged?: (prefs: { model: string; planMode: boolean; goal?: string }) => void;
   private pendingTurn?: { sessionId: string; text: string; sawAnswer: boolean; reconciling?: boolean };
 
   private sseStatus: SseConnectionStatus = "connecting";
@@ -694,6 +696,7 @@ export class NovidiaTui {
     this.approvalMode = options.approvalMode;
     this.planMode = options.planMode ?? false;
     this.goal = options.goal?.trim() ? options.goal : undefined;
+    this.onPreferencesChanged = options.onPreferencesChanged;
     this.models = [...(options.models?.length ? options.models : DEFAULT_MODELS)];
     this.gitBranch = options.gitBranch ?? null;
     this.pendingApproval =
@@ -1017,6 +1020,11 @@ export class NovidiaTui {
 
   get resumeState() {
     return { sessionId: this.session.id, model: this.model, planMode: this.planMode, goal: this.goal };
+  }
+
+  /** Persists model/plan/goal immediately, so a killed terminal cannot lose them. */
+  private persistPreferences(): void {
+    this.onPreferencesChanged?.({ model: this.model, planMode: this.planMode, goal: this.goal });
   }
 
   close(): void {
@@ -1876,6 +1884,7 @@ export class NovidiaTui {
         this.modelPickerOpen = false;
         if (chosen) {
           this.model = chosen.id;
+          this.persistPreferences();
           this.writeLogLine(`Model switched to ${formatModelLabel(chosen.id)} (${chosen.id})`);
         } else {
           this.redrawPrompt();
@@ -1888,6 +1897,7 @@ export class NovidiaTui {
           const chosen = this.models[idx]!;
           this.modelPickerOpen = false;
           this.model = chosen.id;
+          this.persistPreferences();
           this.writeLogLine(`Model switched to ${formatModelLabel(chosen.id)} (${chosen.id})`);
         }
         return;
@@ -2059,6 +2069,7 @@ export class NovidiaTui {
         },
         setModel: (next) => {
           this.model = next;
+          this.persistPreferences();
           this.redrawPrompt();
         },
         setApprovalMode: (next) => {
@@ -2067,11 +2078,13 @@ export class NovidiaTui {
         },
         setPlanMode: (next) => {
           this.planMode = next;
+          this.persistPreferences();
           this.redrawPrompt();
         },
         goal: this.goal,
         setGoal: (next) => {
           this.goal = next?.trim() ? next : undefined;
+          this.persistPreferences();
         },
         print: (msg) => this.writeLogLine(msg),
         printError: (msg) =>

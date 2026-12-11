@@ -355,6 +355,7 @@ pub struct Approvals {
     pending: PendingApprovalRegistry,
     mode: SharedApprovalMode,
     allow_rules: SessionAllowRules,
+    settings: Option<Arc<novidia_host::SettingsStore>>,
 }
 
 impl Approvals {
@@ -363,6 +364,7 @@ impl Approvals {
             pending,
             mode: shared_approval_mode(AgentApprovalMode::Normal),
             allow_rules: SessionAllowRules::default(),
+            settings: None,
         }
     }
 
@@ -375,7 +377,16 @@ impl Approvals {
             pending,
             mode,
             allow_rules,
+            settings: None,
         }
+    }
+
+    /// Persists every mode change into the host settings document, so the
+    /// approval mode chosen in one session survives host restarts instead
+    /// of always falling back to Normal.
+    pub fn with_settings_store(mut self, settings: Arc<novidia_host::SettingsStore>) -> Self {
+        self.settings = Some(settings);
+        self
     }
 
     pub fn pending(&self) -> &PendingApprovalRegistry {
@@ -514,6 +525,13 @@ impl novidia_host::ApprovalProvider for Approvals {
         mode: HostApprovalMode,
     ) -> Result<HostApprovalMode, HostError> {
         set_approval_mode(&self.mode, to_agent_approval_mode(mode));
+        if let Some(settings) = &self.settings {
+            let persisted = serde_json::to_value(to_agent_approval_mode(mode))
+                .unwrap_or(Value::Null);
+            if let Err(error) = settings.apply(&json!({ "approvalMode": persisted })).await {
+                tracing::warn!(%error, "não foi possível persistir o modo de aprovação");
+            }
+        }
         Ok(mode)
     }
 

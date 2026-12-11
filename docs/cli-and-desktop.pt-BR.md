@@ -32,7 +32,7 @@ Trabalhos longos não precisam mais de loops de polling. `job_start` executa um 
 
 A delegação executa em paralelo. `delegate` com `background=true` cria um subagente e devolve seu `child_id` na hora; várias chamadas `delegate(background=true)` rodam ao mesmo tempo enquanto o pai segue trabalhando. `subagent_wait` (também com teto de tempo) coleta a resposta final de cada filho, `subagent_message` entrega continuações a um filho em execução — inclusive entre subagentes irmãos, que se coordenam autonomamente pelos ids em `subagent_list` e reportam ao pai pelas respostas finais — e `subagent_interrupt` para o turno atual de um filho. As descrições das tools ensinam esse padrão ao modelo.
 
-A CLI salva o modelo interativo e o modo Plano por diretório de trabalho ao sair. As preferências ficam localmente em `$NOVIDIA_HOME/cli/workspaces/` (`~/.novidia/cli/workspaces/` por padrão). A opção `--model` tem prioridade. O modo de aprovação continua sendo uma configuração compartilhada do backend.
+A CLI salva o modelo interativo, o modo Plano e o objetivo pela workspace da sessão — não só pelo diretório de lançamento — sempre que eles mudam, então retomar com `--session` de outro diretório e até um terminal encerrado à força os preservam. As preferências ficam localmente em `$NOVIDIA_HOME/cli/workspaces/` (`~/.novidia/cli/workspaces/` por padrão). A opção `--model` tem prioridade. O modo de aprovação é uma configuração compartilhada do backend persistida nos settings do host (`approvalMode` em `~/.novidia/settings.json`), então Normal/Accept Edits/YOLO também sobrevive a reinícios do host.
 
 ### Opções de linha de comando
 

@@ -29,6 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Fixed
 
+- The CLI now remembers the last model, Plan mode and goal per session workspace (saved immediately on change, also across `--session` resumes from other directories), and the approval mode persists in the host settings instead of resetting to Normal on every host restart.
+
 - In the CLI, consecutive tool calls are collapsed during streaming and when reopening a session. Click the count to see calls and results, or press Ctrl+O to expand or collapse all groups.
 
 - The `/sessions` command lists conversations by their latest user or assistant message, newest first. At the start of the input, ↑ recalls prompts sent in the active chat.

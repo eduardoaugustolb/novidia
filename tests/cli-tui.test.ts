@@ -687,10 +687,10 @@ test("keeps model and plan preferences separate by workdir", async () => {
     const first = join(dir, "first");
     const second = join(dir, "second");
     await Promise.all([
-      writeWorkspacePreferences(first, { model: "glm", planMode: true }),
+      writeWorkspacePreferences(first, { model: "glm", planMode: true, goal: "Ship it" }),
       writeWorkspacePreferences(second, { model: "kimi", planMode: false }),
     ]);
-    expect(await readWorkspacePreferences(join(first, "."))).toEqual({ model: "glm", planMode: true });
+    expect(await readWorkspacePreferences(join(first, "."))).toEqual({ model: "glm", planMode: true, goal: "Ship it" });
     expect(await readWorkspacePreferences(second)).toEqual({ model: "kimi", planMode: false });
     expect(await readWorkspacePreferences(dir)).toEqual({});
   } finally {
