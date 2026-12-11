@@ -253,6 +253,101 @@ async fn tool_list_mostra_o_filho_criado() {
     assert!(text.contains("Completed"));
 }
 
+fn output_text(output: &ToolOutput) -> String {
+    output
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            novidia_agent::ContentBlock::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn child_id_of(text: &str) -> String {
+    text.lines()
+        .find_map(|line| line.strip_prefix("child_id: "))
+        .unwrap_or_else(|| panic!("child_id ausente na saída: {text}"))
+        .to_owned()
+}
+
+#[tokio::test(start_paused = true)]
+async fn delegate_background_spawns_parallel_children_collected_by_wait() {
+    let manager = manager_with(Script::Reply("saída via tool".to_owned()), 1);
+    let delegate = novidia_subagent::DelegateTool::new(manager.clone(), "sessao-pai");
+    let context = || ToolContext::new("call-bg", novidia_agent::CancellationToken::new());
+
+    let first = delegate
+        .execute(
+            serde_json::json!({ "label": "tarefa-a", "prompt": "tarefa A", "background": true }),
+            context(),
+        )
+        .await
+        .expect("spawn em background");
+    let first_id = child_id_of(&output_text(&first));
+
+    let second = delegate
+        .execute(
+            serde_json::json!({ "label": "tarefa-b", "prompt": "tarefa B", "background": true }),
+            context(),
+        )
+        .await
+        .expect("segundo spawn em background");
+    let second_id = child_id_of(&output_text(&second));
+    assert_ne!(first_id, second_id);
+
+    let wait_tool = novidia_subagent::SubagentWaitTool::new(manager.clone(), "sessao-pai");
+    for child_id in [&first_id, &second_id] {
+        let output = wait_tool
+            .execute(
+                serde_json::json!({ "child_id": child_id, "timeout_ms": 10_000 }),
+                context(),
+            )
+            .await
+            .expect("subagent_wait concluído");
+        let text = output_text(&output);
+        assert!(text.contains("saída via tool"), "resultado coletado: {text}");
+        assert!(text.contains(child_id.as_str()));
+    }
+
+    let listed = manager.list_children("sessao-pai");
+    assert_eq!(listed.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn subagent_wait_timeout_returns_running_state_without_error() {
+    let manager = manager_with(Script::Hang, 1);
+    let delegate = novidia_subagent::DelegateTool::new(manager.clone(), "sessao-pai");
+    let context = || ToolContext::new("call-hang", novidia_agent::CancellationToken::new());
+
+    let spawned = delegate
+        .execute(
+            serde_json::json!({ "prompt": "tarefa infinita", "background": true }),
+            context(),
+        )
+        .await
+        .expect("spawn em background");
+    let child_id = child_id_of(&output_text(&spawned));
+
+    let wait_tool = novidia_subagent::SubagentWaitTool::new(manager.clone(), "sessao-pai");
+    let output = wait_tool
+        .execute(
+            serde_json::json!({ "child_id": child_id, "timeout_ms": 1_000 }),
+            context(),
+        )
+        .await
+        .expect("timeout não é erro");
+    let text = output_text(&output);
+    assert!(text.contains("ainda executando"), "estado devolvido: {text}");
+
+    let interrupt = novidia_subagent::SubagentInterruptTool::new(manager.clone(), "sessao-pai");
+    interrupt
+        .execute(serde_json::json!({ "child_id": child_id }), context())
+        .await
+        .expect("interrupção aceita");
+}
+
 #[tokio::test(start_paused = true)]
 async fn stream_pendente_nao_trava_o_agente_pai() {
     // Sanidade do provider falso: um stream pendente não produz eventos.

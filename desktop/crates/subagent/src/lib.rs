@@ -47,7 +47,7 @@ pub use manager::{DEFAULT_MAX_DEPTH, SubagentManager};
 pub use provider::{SubagentExecution, SubagentProvider, SubagentStartRequest};
 pub use remote::{AcpProvider, AcpProviderConfig, SdkProvider, SdkProviderConfig};
 pub use tools::{
-    DelegateTool, SubagentInterruptTool, SubagentListTool, SubagentMessageTool,
+    DelegateTool, SubagentInterruptTool, SubagentListTool, SubagentMessageTool, SubagentWaitTool,
     register_subagent_tools,
 };
 pub use types::{

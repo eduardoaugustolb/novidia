@@ -42,7 +42,7 @@ impl Tool for DelegateTool {
     }
 
     fn description(&self) -> &str {
-        "Delega uma tarefa a um subagente novo e devolve a resposta final dele. Use para trabalho isolado ou paralelo: o subagente não vê esta conversa, então descreva o contexto necessário no prompt. O resultado é a única coisa que volta para você."
+        "Delega uma tarefa a um subagente novo. O subagente não vê esta conversa, então descreva todo o contexto necessário no prompt. Modo padrão (síncrono): bloqueia este turno até o filho concluir e devolve só a resposta final dele. Modo paralelo: chame delegate várias vezes com background=true para criar filhos que executam ao mesmo tempo, continue seu próprio trabalho e colete os resultados com subagent_wait(child_id). Use rótulos distintos para distinguir os filhos. Filhos em execução podem receber correções e coordenações via subagent_message (inclusive entre irmãos, usando os ids de subagent_list); um filho reporta ao pai pela resposta final coletada com subagent_wait."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -57,6 +57,10 @@ impl Tool for DelegateTool {
                     "type": "string",
                     "description": "Tarefa completa que o subagente deve executar.",
                     "minLength": 1
+                },
+                "background": {
+                    "type": "boolean",
+                    "description": "Quando true, inicia o subagente e retorna o child_id imediatamente, sem aguardar o resultado. Colete depois com subagent_wait."
                 }
             },
             "required": ["prompt"],
@@ -78,6 +82,10 @@ impl Tool for DelegateTool {
             .get("label")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let background = arguments
+            .get("background")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
         let mut options = SubagentOptions::new();
         if let Some(label) = label {
@@ -85,6 +93,18 @@ impl Tool for DelegateTool {
         }
         if let Some(provider) = self.provider.clone() {
             options = options.with_provider(provider);
+        }
+
+        if background {
+            let handle = self
+                .manager
+                .spawn_child(&self.parent_id, options.with_task(prompt))
+                .await
+                .map_err(|error| ToolError::new(error.to_string()))?;
+            return Ok(ToolOutput::text(format!(
+                "child_id: {}\nstatus: running\nrótulo: {}\nSubagente iniciado em segundo plano; ele já está trabalhando. Colete o resultado com subagent_wait(child_id=\"{}\") quando precisar, ou envie correções com subagent_message enquanto ele executa.",
+                handle.child_id, handle.label, handle.child_id
+            )));
         }
 
         let result = self
@@ -189,7 +209,7 @@ impl Tool for SubagentMessageTool {
     }
 
     fn description(&self) -> &str {
-        "Envia uma mensagem de continuação para um subagente em execução. Use o identificador devolvido por subagent_list. A mensagem é aceita pela caixa de entrada do filho; a resposta chega quando ele concluir o turno."
+        "Envia uma mensagem de continuação para um subagente em execução. Use o identificador devolvido por subagent_list. A mensagem entra na fila do filho e é entregue entre turnos dele; a resposta chega quando ele concluir o turno atual, coletável com subagent_wait. Qualquer agente que conheça o child_id pode escrever: filhos podem coordenar-se entre irmãos com esta tool, e o pai pode redirecionar um filho ainda em execução em vez de esperar o resultado final."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -291,7 +311,116 @@ impl Tool for SubagentInterruptTool {
     }
 }
 
-/// Registra as quatro tools de subagente em um registry do `novidia-agent`.
+/// Tool `subagent_wait`: aguarda o resultado de um subagente em segundo plano.
+///
+/// Complementa `delegate(background=true)`: o pai dispara vários filhos,
+/// segue trabalhando e bloqueia só aqui, com teto explícito, para coletar
+/// a resposta final de cada um. Em estouro de tempo devolve o estado atual
+/// sem erro, para o pai decidir sem ficar preso num loop de espera.
+pub struct SubagentWaitTool {
+    manager: SubagentManager,
+    parent_id: String,
+}
+
+impl SubagentWaitTool {
+    /// Cria a tool ligada a um pai.
+    pub fn new(manager: SubagentManager, parent_id: impl Into<String>) -> Self {
+        Self {
+            manager,
+            parent_id: parent_id.into(),
+        }
+    }
+
+    /// Identificador do pai que aguarda.
+    pub fn parent_id(&self) -> &str {
+        &self.parent_id
+    }
+}
+
+#[async_trait]
+impl Tool for SubagentWaitTool {
+    fn name(&self) -> &str {
+        "subagent_wait"
+    }
+
+    fn description(&self) -> &str {
+        "Aguarda o resultado de um subagente iniciado com delegate(background=true) e devolve a resposta final dele. Sempre passe timeout_ms: se o tempo estourar, a tool devolve o estado atual do filho sem erro, para você seguir trabalhando e chamar subagent_wait de novo depois — não fique preso esperando. Para coletar vários filhos em paralelo, chame subagent_wait para cada child_id; resultados já concluídos retornam na hora."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "child_id": {
+                    "type": "string",
+                    "description": "Identificador do subagente, devolvido por delegate(background=true) ou subagent_list.",
+                    "minLength": 1
+                },
+                "timeout_ms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Tempo máximo de espera em milissegundos (padrão: 120000)."
+                }
+            },
+            "required": ["child_id"],
+            "additionalProperties": false
+        })
+    }
+
+    async fn execute(
+        &self,
+        arguments: Value,
+        context: ToolContext,
+    ) -> Result<ToolOutput, ToolError> {
+        let child_id = required_string(&arguments, "child_id")?;
+        let timeout_ms = arguments
+            .get("timeout_ms")
+            .and_then(Value::as_u64)
+            .filter(|value| *value > 0)
+            .unwrap_or(120_000);
+        tokio::select! {
+            biased;
+            _ = context.cancellation.cancelled() => {
+                Ok(ToolOutput::text(format!(
+                    "child_id: {child_id}\nespera cancelada; o subagente continua em execução"
+                )))
+            }
+            result = tokio::time::timeout(
+                std::time::Duration::from_millis(timeout_ms),
+                self.manager.wait(&child_id),
+            ) => {
+                match result {
+                    Ok(Ok(outcome)) => {
+                        if let Some(error) = outcome.error {
+                            Err(ToolError::new(format!(
+                                "subagente {child_id} terminou com erro ({:?}): {error}",
+                                outcome.status
+                            )))
+                        } else {
+                            Ok(ToolOutput::text(format!(
+                                "child_id: {}\nstatus: {:?}\n{}",
+                                outcome.child_id, outcome.status, outcome.output
+                            )))
+                        }
+                    }
+                    Ok(Err(error)) => Err(ToolError::new(error.to_string())),
+                    Err(_) => {
+                        let status = self
+                            .manager
+                            .child(&child_id)
+                            .map(|entry| format!("{:?}", entry.status))
+                            .unwrap_or_else(|| "unknown".to_owned());
+                        Ok(ToolOutput::text(format!(
+                            "child_id: {child_id}\nstatus: {status}\nainda executando após {timeout_ms}ms; siga com outro trabalho e chame subagent_wait de novo quando precisar do resultado"
+                        )))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Registra as cinco tools de subagente em um registry do `novidia-agent`.
 ///
 /// Os handles de [`Registration`] devem ser mantidos vivos: ao descartá-los a
 /// tool continua registrada até que [`Registration::unregister`] seja chamado.
@@ -310,6 +439,10 @@ pub fn register_subagent_tools(
             parent_id,
         )))?,
         registry.register(std::sync::Arc::new(SubagentMessageTool::new(
+            manager.clone(),
+            parent_id,
+        )))?,
+        registry.register(std::sync::Arc::new(SubagentWaitTool::new(
             manager.clone(),
             parent_id,
         )))?,
