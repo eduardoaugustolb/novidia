@@ -6,7 +6,7 @@ This guide covers the requirements, installing from source, authenticating in th
 
 ## Requirements
 
-- **Rust `1.85+`** — the backend (`backend-rust/`), the TUI (`tui-rust/`) and the desktop workspace are Rust. Required to build from source; not required for the prebuilt installers.
+- **Rust `1.85+`** — the backend (`backend/`), the TUI (`tui/`) and the desktop workspace are Rust. Required to build from source; not required for the prebuilt installers.
 - **[Bun](https://bun.sh/) `1.4.2`** (same version used in CI) — only to build the web dashboard and run the `bun run` convenience scripts.
 - **Chromium** installed on the system (via `CHROMIUM_PATH`, `PATH`, or the Playwright cache). The Rust backend drives it over CDP directly.
 - A **Linux session with Wayland** (`XDG_RUNTIME_DIR` set) if you want to compile or run the native gpUI application (`novidia-app`).
@@ -17,8 +17,8 @@ This guide covers the requirements, installing from source, authenticating in th
 ```sh
 git clone https://github.com/eduardoaugustolb/novidia.git
 cd novidia
-cargo build --release --manifest-path backend-rust/Cargo.toml
-cargo build --release --manifest-path tui-rust/Cargo.toml
+cargo build --release --manifest-path backend/Cargo.toml
+cargo build --release --manifest-path tui/Cargo.toml
 bun install --frozen-lockfile   # dashboard build only
 bunx --bun playwright install chromium
 ```
@@ -136,7 +136,7 @@ bun run cli
 If the local backend (`http://127.0.0.1:8788`) is not running yet, the CLI can start it automatically in the background from the repository or from `~/.local/share/novidia/backend` (use `--no-spawn` to require an already active instance). It also supports direct (one-shot) execution:
 
 ```sh
-bun run cli --prompt "Summarize the files in backend-rust/" --model orchestrator
+bun run cli --prompt "Summarize the files in backend/" --model orchestrator
 ```
 
 See all shortcuts and `/slash` commands in [CLI TUI and Desktop App](cli-and-desktop.md).

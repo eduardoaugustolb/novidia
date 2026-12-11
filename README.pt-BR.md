@@ -15,7 +15,7 @@ Um workspace local-first para modelos NVIDIA: proxy compatível com OpenAI e Ant
 
 [Início rápido](#início-rápido) · [Documentação](docs/installation.pt-BR.md) · [Arquitetura](docs/architecture.pt-BR.md) · [English](README.md)
 
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-262626?style=flat-square&logo=rust&logoColor=F2F2F2)](backend-rust/Cargo.toml) [![Linux](https://img.shields.io/badge/Linux-x86__64-262626?style=flat-square&logo=linux&logoColor=F2F2F2)](install-desktop.sh) [![MIT](https://img.shields.io/badge/licença-MIT-262626?style=flat-square)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-262626?style=flat-square&logo=rust&logoColor=F2F2F2)](backend/Cargo.toml) [![Linux](https://img.shields.io/badge/Linux-x86__64-262626?style=flat-square&logo=linux&logoColor=F2F2F2)](install-desktop.sh) [![MIT](https://img.shields.io/badge/licença-MIT-262626?style=flat-square)](LICENSE)
 
 </div>
 
@@ -72,8 +72,8 @@ O backend mantém um único processo do Chromium com um `BrowserContext` isolado
 ```sh
 git clone https://github.com/eduardoaugustolb/novidia.git
 cd novidia
-cargo build --release --manifest-path backend-rust/Cargo.toml
-cargo build --release --manifest-path tui-rust/Cargo.toml
+cargo build --release --manifest-path backend/Cargo.toml
+cargo build --release --manifest-path tui/Cargo.toml
 bun install --frozen-lockfile   # só é necessário para compilar o dashboard web
 bunx --bun playwright install chromium
 ```

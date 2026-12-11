@@ -104,13 +104,13 @@ mkdir -p "$NOVIDIA_HOME"
 
 if [[ $UI_ONLY -eq 0 ]]; then
   if ! http_ok "$PROXY_URL/v1/models"; then
-    BACKEND_BIN="$REPO_DIR/backend-rust/target/debug/novidia-backend-rust"
+    BACKEND_BIN="$REPO_DIR/backend/target/debug/novidia-backend"
     if [[ ! -x "$BACKEND_BIN" ]]; then
       BACKEND_BIN=""
       if command -v cargo >/dev/null 2>&1; then
         echo "Compilando backend Rust (debug)..."
-        if cargo build --manifest-path "$REPO_DIR/backend-rust/Cargo.toml" >/dev/null 2>&1; then
-          BACKEND_BIN="$REPO_DIR/backend-rust/target/debug/novidia-backend-rust"
+        if cargo build --manifest-path "$REPO_DIR/backend/Cargo.toml" >/dev/null 2>&1; then
+          BACKEND_BIN="$REPO_DIR/backend/target/debug/novidia-backend"
         fi
       fi
     fi

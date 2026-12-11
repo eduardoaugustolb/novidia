@@ -688,18 +688,18 @@ fn env_flag(name: &str, default: bool) -> bool {
 
 /// Binário do backend unificado (Rust) dentro de uma raiz conhecida:
 /// layout instalado (`bin/novidia-backend`) ou build local do repo
-/// (`backend-rust/target/{debug,release}/novidia-backend-rust`).
+/// (`backend/target/{debug,release}/novidia-backend`).
 fn backend_binary_in(root: &Path) -> Option<PathBuf> {
     for candidate in [
         root.join("bin").join("novidia-backend"),
-        root.join("backend-rust")
+        root.join("backend")
             .join("target")
             .join("debug")
-            .join("novidia-backend-rust"),
-        root.join("backend-rust")
+            .join("novidia-backend"),
+        root.join("backend")
             .join("target")
             .join("release")
-            .join("novidia-backend-rust"),
+            .join("novidia-backend"),
     ] {
         if candidate.is_file() {
             return Some(candidate);
@@ -755,7 +755,7 @@ fn find_unified_backend_binary() -> Option<(PathBuf, PathBuf)> {
 
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            for name in ["novidia-backend", "novidia-backend-rust"] {
+            for name in ["novidia-backend", "novidia-backend"] {
                 let candidate = dir.join(name);
                 if candidate.is_file() {
                     let workdir = backend_workdir_for(&candidate);
@@ -768,7 +768,7 @@ fn find_unified_backend_binary() -> Option<(PathBuf, PathBuf)> {
 }
 
 /// Diretório de trabalho do backend a partir do caminho do binário:
-/// `…/bin/novidia-backend` → `…`; `…/backend-rust/target/<perfil>/…` → raiz
+/// `…/bin/novidia-backend` → `…`; `…/backend/target/<perfil>/…` → raiz
 /// do repo; demais casos → `NOVIDIA_BACKEND_DIR` ou o cwd atual.
 fn backend_workdir_for(binary: &Path) -> PathBuf {
     if let Some(parent) = binary.parent() {
@@ -776,7 +776,7 @@ fn backend_workdir_for(binary: &Path) -> PathBuf {
             if parent.file_name().is_some_and(|n| n == "bin") {
                 return grandparent.to_path_buf();
             }
-            // target/debug|release/<bin> → backend-rust/ → raiz do repo
+            // target/debug|release/<bin> → backend/ → raiz do repo
             if grandparent.file_name().is_some_and(|n| n == "target") {
                 if let Some(repo) = grandparent.parent().and_then(|p| p.parent()) {
                     return repo.to_path_buf();
@@ -947,14 +947,14 @@ mod tests {
         assert_eq!(backend_workdir_for(&dir.join("bin").join("novidia-backend")), dir);
 
         let repo = dir.join("repo");
-        let debug = repo.join("backend-rust").join("target").join("debug");
+        let debug = repo.join("backend").join("target").join("debug");
         std::fs::create_dir_all(&debug).expect("cria target debug");
-        std::fs::write(debug.join("novidia-backend-rust"), b"fake").expect("escreve binário");
+        std::fs::write(debug.join("novidia-backend"), b"fake").expect("escreve binário");
         assert_eq!(
             backend_binary_in(&repo),
-            Some(repo.join("backend-rust").join("target").join("debug").join("novidia-backend-rust"))
+            Some(repo.join("backend").join("target").join("debug").join("novidia-backend"))
         );
-        assert_eq!(backend_workdir_for(&debug.join("novidia-backend-rust")), repo);
+        assert_eq!(backend_workdir_for(&debug.join("novidia-backend")), repo);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -16,7 +16,7 @@
                                        ▼
              ┌───────────────────────────────────────────────────┐
              │  Unified Local Backend (http://127.0.0.1:8788)    │
-             │  Supervisor + Rust core (backend-rust + hub)      │
+             │  Supervisor + Rust core (backend + hub)      │
              │  ~/.novidia/backend.json                          │
              └───────────┬───────────────────────────┬───────────┘
                          │                           │
@@ -30,7 +30,7 @@
 
 ## Unified local backend (`http://127.0.0.1:8788`)
 
-When you start `bun run backend` (or `bun run playground serve` / `bun run novidia serve`), Novidia brings up a local supervisor on `127.0.0.1:8788` in front of the HTTP core and the synchronization hub (`backend-rust/src/backend_hub/`).
+When you start `bun run backend` (or `bun run playground serve` / `bun run novidia serve`), Novidia brings up a local supervisor on `127.0.0.1:8788` in front of the HTTP core and the synchronization hub (`backend/src/backend_hub/`).
 
 - **No cloud of its own:** the server listens exclusively on loopback (`127.0.0.1`) and validates the `Host`, `Origin`, and `Sec-Fetch-Site` headers against DNS rebinding and cross-site requests.
 - **Local discovery (`~/.novidia/backend.json`):** written atomically with `0600` permission at `$NOVIDIA_HOME/backend.json` (default `~/.novidia/backend.json`). It contains `url`, `pid`, `host_url`, `host_connected`, `version`, and `started_at`, allowing the gpUI desktop app, the TUI CLI, and external clients to automatically discover the active instance.
@@ -38,7 +38,7 @@ When you start `bun run backend` (or `bun run playground serve` / `bun run novid
 
 ## Real-time synchronization (SSE + WebSocket)
 
-Inspired by OpenCode's real-time event architecture, the hub (`backend-rust/src/backend_hub/`) connects multiple simultaneous clients (TUI CLI, gpUI desktop, and web dashboard) to the same state:
+Inspired by OpenCode's real-time event architecture, the hub (`backend/src/backend_hub/`) connects multiple simultaneous clients (TUI CLI, gpUI desktop, and web dashboard) to the same state:
 
 - **SSE bus (`GET /api/events`):** keeps a circular buffer of up to `1024` events with lossless reconnection support via `Last-Event-ID` (or the `?lastEventId=` / `?last_event_id=` query) and a keepalive every `15s`. It emits differential snapshots every `2s` (`backend.state`, `backend.resources`, `backend.telemetry`, `backend.orchestrator`, `backend.logs`), project events (`project.changed`), and events forwarded from the Rust harness, such as `agent.*`, `session.*`, `approval.*`, `question.*`, and `schedule.*`. When the host identifies the conversation, the envelope includes `sessionId` in both SSE and WebSocket.
 - **WebSocket (`ws://127.0.0.1:8788/api/ws`):** receives the same real-time snapshots, answers `ping`/`pong`, and manages interactive PTY terminal sessions (`terminal.subscribe`, `terminal.unsubscribe`, `terminal.input`, `terminal.resize`, receiving `terminal.output`, `terminal.ack`, and `terminal.error`).

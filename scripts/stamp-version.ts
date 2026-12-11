@@ -37,8 +37,8 @@ export function runStamp(version: string, options: { check?: boolean; rootDir?: 
   const packageJsonPath = resolve(rootDir, 'package.json');
   const appCargoPath = resolve(rootDir, 'desktop/app/Cargo.toml');
   const cliCargoPath = resolve(rootDir, 'desktop/crates/cli/Cargo.toml');
-  const backendRustCargoPath = resolve(rootDir, 'backend-rust/Cargo.toml');
-  const tuiRustCargoPath = resolve(rootDir, 'tui-rust/Cargo.toml');
+  const backendRustCargoPath = resolve(rootDir, 'backend/Cargo.toml');
+  const tuiRustCargoPath = resolve(rootDir, 'tui/Cargo.toml');
 
   let allMatch = true;
 
@@ -80,7 +80,7 @@ if (import.meta.main) {
 
   const matched = runStamp(version, { check });
   if (check && !matched) {
-    console.error(`Version mismatch: expected ${version} in package.json and in the Cargo.toml files (desktop/app, desktop/crates/cli, backend-rust, tui-rust)`);
+    console.error(`Version mismatch: expected ${version} in package.json and in the Cargo.toml files (desktop/app, desktop/crates/cli, backend, tui)`);
     process.exit(1);
   }
   console.log(check ? `Version ${version} verified.` : `Stamped version ${version}.`);

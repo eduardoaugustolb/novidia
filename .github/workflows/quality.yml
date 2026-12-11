@@ -27,14 +27,14 @@ jobs:
           bun-version: 1.4.2
       - name: Configurar Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-      - name: Cache Cargo (backend-rust)
+      - name: Cache Cargo (backend)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: backend-rust -> target
-      - name: Cache Cargo (tui-rust)
+          workspaces: backend -> target
+      - name: Cache Cargo (tui)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: tui-rust -> target
+          workspaces: tui -> target
       - if: github.event_name == 'pull_request'
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}

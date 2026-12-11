@@ -16,7 +16,7 @@ O **Novidia** opera com uma arquitetura **local-first** e **zero nuvem própria*
                                        ▼
              ┌───────────────────────────────────────────────────┐
              │  Backend Local Unificado (http://127.0.0.1:8788)  │
-             │  Supervisor + Núcleo Rust (backend-rust + hub)    │
+             │  Supervisor + Núcleo Rust (backend + hub)    │
              │  ~/.novidia/backend.json                          │
              └───────────┬───────────────────────────┬───────────┘
                          │                           │
@@ -30,7 +30,7 @@ O **Novidia** opera com uma arquitetura **local-first** e **zero nuvem própria*
 
 ## Backend local unificado (`http://127.0.0.1:8788`)
 
-Ao iniciar `bun run backend` (ou `bun run playground serve` / `bun run novidia serve`), o Novidia sobe um supervisor local em `127.0.0.1:8788` à frente do núcleo HTTP e do hub de sincronização (`backend-rust/src/backend_hub/`).
+Ao iniciar `bun run backend` (ou `bun run playground serve` / `bun run novidia serve`), o Novidia sobe um supervisor local em `127.0.0.1:8788` à frente do núcleo HTTP e do hub de sincronização (`backend/src/backend_hub/`).
 
 - **Zero nuvem própria:** o servidor escuta exclusivamente em loopback (`127.0.0.1`) e aplica validação de cabeçalho `Host`, `Origin` e `Sec-Fetch-Site` contra DNS rebinding e requisições cross-site.
 - **Descoberta local (`~/.novidia/backend.json`):** gravado atomicamente com permissão `0600` em `$NOVIDIA_HOME/backend.json` (padrão `~/.novidia/backend.json`). Contém `url`, `pid`, `host_url`, `host_connected`, `version` e `started_at`, permitindo que o app desktop gpUI, a CLI TUI e clientes externos descubram automaticamente a instância ativa.
@@ -38,7 +38,7 @@ Ao iniciar `bun run backend` (ou `bun run playground serve` / `bun run novidia s
 
 ## Sincronização em tempo real (SSE + WebSocket)
 
-Inspirado na arquitetura de eventos em tempo real do OpenCode, o hub (`backend-rust/src/backend_hub/`) conecta múltiplos clientes simultâneos (CLI TUI, desktop gpUI e dashboard web) ao mesmo estado:
+Inspirado na arquitetura de eventos em tempo real do OpenCode, o hub (`backend/src/backend_hub/`) conecta múltiplos clientes simultâneos (CLI TUI, desktop gpUI e dashboard web) ao mesmo estado:
 
 - **Barramento SSE (`GET /api/events`):** mantém um buffer circular de até `1024` eventos com suporte a reconexão sem perda via `Last-Event-ID` (ou query `?lastEventId=` / `?last_event_id=`) e keepalive a cada `15s`. Emite snapshots diferenciais a cada `2s` (`backend.state`, `backend.resources`, `backend.telemetry`, `backend.orchestrator`, `backend.logs`), eventos de projetos (`project.changed`) e eventos repassados do harness Rust, como `agent.*`, `session.*`, `approval.*`, `question.*` e `schedule.*`. Quando o host identifica a conversa, o envelope inclui `sessionId` tanto em SSE quanto em WebSocket.
 - **WebSocket (`ws://127.0.0.1:8788/api/ws`):** recebe os mesmos snapshots em tempo real, responde `ping`/`pong` e gerencia sessões interativas de terminal PTY (`terminal.subscribe`, `terminal.unsubscribe`, `terminal.input`, `terminal.resize`, recebendo `terminal.output`, `terminal.ack` e `terminal.error`).

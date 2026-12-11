@@ -2,11 +2,11 @@
 
 <sub><b>English</b> · <a href="cli-and-desktop.pt-BR.md">Português (BR)</a></sub>
 
-Novidia offers three local interfaces connected to the same backend at `http://127.0.0.1:8788`: the **interactive CLI TUI** in Rust (`bun run cli`, `tui-rust/`), the **native Desktop App in Rust/gpUI** (`novidia-app`) and the **Rust `novidia` launcher** with ACP support for IDEs.
+Novidia offers three local interfaces connected to the same backend at `http://127.0.0.1:8788`: the **interactive CLI TUI** in Rust (`bun run cli`, `tui/`), the **native Desktop App in Rust/gpUI** (`novidia-app`) and the **Rust `novidia` launcher** with ACP support for IDEs.
 
 ## Interactive CLI TUI (`novidia` / `bun run cli`)
 
-Inspired by the terminal experience of `MoonshotAI/kimi-code`, the CLI (`tui-rust/src/`) offers a multi-line editor, paste-burst detection, structured tool call/result cards, per-turn diffs and real-time synchronization with the backend. If installed via [`install-cli.sh`](../install-cli.sh), use the global `novidia` command directly (or `novidia-backend` to manage/authenticate the shared backend).
+Inspired by the terminal experience of `MoonshotAI/kimi-code`, the CLI (`tui/src/`) offers a multi-line editor, paste-burst detection, structured tool call/result cards, per-turn diffs and real-time synchronization with the backend. If installed via [`install-cli.sh`](../install-cli.sh), use the global `novidia` command directly (or `novidia-backend` to manage/authenticate the shared backend).
 
 The interactive interface opens full screen, with scrollable history above the editor. The CLI and the Desktop are clients of the [Novidia shared harness](architecture.md#shared-rust-harness-novidia-host--novidia-runtime), which controls sessions, assembles the context and runs the agent loop.
 
@@ -38,7 +38,7 @@ The CLI saves the interactive model, Plan mode and goal for the session's worksp
 
 ```sh
 bun run cli [options]
-bun run cli --prompt "Explain backend-rust/src/backend_hub/mod.rs" --model orchestrator
+bun run cli --prompt "Explain backend/src/backend_hub/mod.rs" --model orchestrator
 ```
 
 | Flag | Description |

@@ -6,7 +6,7 @@ Este guia cobre os requisitos, a instalação a partir do código-fonte, a auten
 
 ## Requisitos
 
-- **Rust `1.85+`** — o backend (`backend-rust/`), a TUI (`tui-rust/`) e o workspace desktop são Rust. Necessário para compilar da fonte; não necessário nos instaladores pré-compilados.
+- **Rust `1.85+`** — o backend (`backend/`), a TUI (`tui/`) e o workspace desktop são Rust. Necessário para compilar da fonte; não necessário nos instaladores pré-compilados.
 - **[Bun](https://bun.sh/) `1.4.2`** (mesma versão usada no CI) — apenas para compilar o dashboard web e rodar os scripts de conveniência `bun run`.
 - **Chromium** instalado no sistema (via `CHROMIUM_PATH`, `PATH` ou cache do Playwright). O backend Rust o controla diretamente via CDP.
 - Sessão **Linux com Wayland** (`XDG_RUNTIME_DIR` configurado) caso queira compilar ou rodar o aplicativo nativo gpUI (`novidia-app`).
@@ -17,8 +17,8 @@ Este guia cobre os requisitos, a instalação a partir do código-fonte, a auten
 ```sh
 git clone https://github.com/eduardoaugustolb/novidia.git
 cd novidia
-cargo build --release --manifest-path backend-rust/Cargo.toml
-cargo build --release --manifest-path tui-rust/Cargo.toml
+cargo build --release --manifest-path backend/Cargo.toml
+cargo build --release --manifest-path tui/Cargo.toml
 bun install --frozen-lockfile   # apenas para o build do dashboard
 bunx --bun playwright install chromium
 ```
@@ -136,7 +136,7 @@ bun run cli
 Se o backend local (`http://127.0.0.1:8788`) ainda não estiver rodando, a CLI pode iniciá-lo automaticamente em segundo plano a partir do repositório ou de `~/.local/share/novidia/backend` (use `--no-spawn` para exigir uma instância já ativa). Também suporta execução direta (one-shot):
 
 ```sh
-bun run cli --prompt "Resuma os arquivos em backend-rust/" --model orchestrator
+bun run cli --prompt "Resuma os arquivos em backend/" --model orchestrator
 ```
 
 Veja todos os atalhos e comandos `/slash` em [CLI TUI e App Desktop](cli-and-desktop.pt-BR.md).

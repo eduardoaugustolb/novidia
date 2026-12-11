@@ -2,7 +2,7 @@
 
 <sub><b>English</b> · <a href="orchestrator.pt-BR.md">Português (BR)</a></sub>
 
-Novidia includes an adaptive multi-model router (`backend-rust/src/proxy/orchestrator/`) exposed as the virtual model `"orchestrator"` at `/v1/chat/completions`, `/v1/messages`, `/v1/models`, and `/api.json`.
+Novidia includes an adaptive multi-model router (`backend/src/proxy/orchestrator/`) exposed as the virtual model `"orchestrator"` at `/v1/chat/completions`, `/v1/messages`, `/v1/models`, and `/api.json`.
 
 ## Supported models
 
@@ -56,7 +56,7 @@ When an OpenAI (`/v1/chat/completions`) or Anthropic (`/v1/messages`) request ca
 2. **Models with native vision** (`minimaxai/minimax-m3.1-flash`) receive the images directly. In MiniMax M3.1 Flash, the proxy forwards the **8 most recent images**, marks the earlier ones in text, and moves images returned by tools into a user message after the result batch.
 3. **Per-model policies:** each model accepts `auto` (detected via metadata), `bridge` (forces the textual bridge), or `native` (sends the image directly), configurable in the **Visão** (Vision) tab.
 
-Models in the vision bridge rotation (`visionAdapters` in `backend-rust/src/models.rs`):
+Models in the vision bridge rotation (`visionAdapters` in `backend/src/models.rs`):
 
 | Vision Model | Transport | Endpoint / Note |
 | --- | --- | --- |

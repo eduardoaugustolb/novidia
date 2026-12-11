@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-rust:
+  backend:
     name: Build e testes do backend (Rust)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -25,10 +25,10 @@ jobs:
       - name: Configurar Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo (backend-rust)
+      - name: Cache Cargo (backend)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: backend-rust -> target
+          workspaces: backend -> target
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -39,13 +39,13 @@ jobs:
           bun install --frozen-lockfile
           bunx --bun playwright install --with-deps chromium
 
-      - name: Testar backend-rust
-        run: cargo test --manifest-path backend-rust/Cargo.toml
+      - name: Testar backend
+        run: cargo test --manifest-path backend/Cargo.toml
 
-      - name: Compilar backend-rust (release)
-        run: cargo build --release --manifest-path backend-rust/Cargo.toml
+      - name: Compilar backend (release)
+        run: cargo build --release --manifest-path backend/Cargo.toml
 
-  tui-rust:
+  tui:
     name: Build e testes da TUI (Rust)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -57,13 +57,13 @@ jobs:
       - name: Configurar Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo (tui-rust)
+      - name: Cache Cargo (tui)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: tui-rust -> target
+          workspaces: tui -> target
 
-      - name: Testar tui-rust
-        run: cargo test --manifest-path tui-rust/Cargo.toml
+      - name: Testar tui
+        run: cargo test --manifest-path tui/Cargo.toml
 
-      - name: Compilar tui-rust (release)
-        run: cargo build --release --manifest-path tui-rust/Cargo.toml
+      - name: Compilar tui (release)
+        run: cargo build --release --manifest-path tui/Cargo.toml

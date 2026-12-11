@@ -206,7 +206,10 @@ if [[ -n "$FROM_REPO" || $BRANCH_SET -eq 1 ]]; then
   INSTALL_MODE="source"
 fi
 
-TMP_DIR="$(mktemp -d)"
+# Stage no mesmo filesystem do destino: o .playground preservado
+# entra por rename, sem copiar GBs de perfis do Chromium.
+mkdir -p "$(dirname "$BACKEND_DIR")"
+TMP_DIR="$(mktemp -d "$(dirname "$BACKEND_DIR")/.novidia-install.XXXXXX")"
 cleanup() {
   rm -rf "$TMP_DIR"
 }
@@ -219,7 +222,7 @@ ensure_repo_tree() {
   fi
   SRC_TREE="$TMP_DIR/repo"
   if [[ -n "$FROM_REPO" ]]; then
-    [[ -d "$FROM_REPO" && -f "$FROM_REPO/backend-rust/Cargo.toml" ]] || {
+    [[ -d "$FROM_REPO" && -f "$FROM_REPO/backend/Cargo.toml" ]] || {
       echo "Repositório local inválido em --from-repo: $FROM_REPO" >&2
       exit 1
     }
@@ -471,7 +474,7 @@ build_backend_from_source() {
   local stage_dir="$TMP_DIR/backend-stage"
   mkdir -p "$stage_dir/bin"
   local backend_bin
-  backend_bin="$(cargo_release_binary "$SRC_TREE/backend-rust/Cargo.toml" novidia-backend-rust)"
+  backend_bin="$(cargo_release_binary "$SRC_TREE/backend/Cargo.toml" novidia-backend)"
   cp "$backend_bin" "$stage_dir/bin/novidia-backend"
   chmod +x "$stage_dir/bin/novidia-backend"
   build_dashboard_into "$SRC_TREE" "$stage_dir"
@@ -539,7 +542,7 @@ ensure_backend() {
 
   if [[ "$INSTALL_MODE" == "source" ]]; then
     ensure_repo_tree
-    [[ -f "$SRC_TREE/backend-rust/Cargo.toml" ]] || {
+    [[ -f "$SRC_TREE/backend/Cargo.toml" ]] || {
       echo "Arquivos do backend Rust ausentes na fonte." >&2
       exit 1
     }

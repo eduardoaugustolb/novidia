@@ -2,11 +2,11 @@
 
 <sub><a href="cli-and-desktop.md">English</a> · <b>Português (BR)</b></sub>
 
-O Novidia oferece três interfaces locais conectadas ao mesmo backend em `http://127.0.0.1:8788`: a **CLI interativa TUI** em Rust (`bun run cli`, `tui-rust/`), o **App Desktop nativo em Rust/gpUI** (`novidia-app`) e o **launcher Rust `novidia`** com suporte a ACP para IDEs.
+O Novidia oferece três interfaces locais conectadas ao mesmo backend em `http://127.0.0.1:8788`: a **CLI interativa TUI** em Rust (`bun run cli`, `tui/`), o **App Desktop nativo em Rust/gpUI** (`novidia-app`) e o **launcher Rust `novidia`** com suporte a ACP para IDEs.
 
 ## CLI Interativa TUI (`novidia` / `bun run cli`)
 
-Inspirada na experiência de terminal do `MoonshotAI/kimi-code`, a CLI (`tui-rust/src/`) oferece um editor multi-linha, detecção de paste-burst, cards estruturados de tool calls/results, diffs por turno e sincronização em tempo real com o backend. Se instalada via [`install-cli.sh`](../install-cli.sh), use diretamente o comando global `novidia` (ou `novidia-backend` para gerenciar/autenticar o backend compartilhado).
+Inspirada na experiência de terminal do `MoonshotAI/kimi-code`, a CLI (`tui/src/`) oferece um editor multi-linha, detecção de paste-burst, cards estruturados de tool calls/results, diffs por turno e sincronização em tempo real com o backend. Se instalada via [`install-cli.sh`](../install-cli.sh), use diretamente o comando global `novidia` (ou `novidia-backend` para gerenciar/autenticar o backend compartilhado).
 
 A interface interativa abre em tela cheia, com histórico rolável acima do editor. A CLI e o Desktop são clientes do [harness compartilhado do Novidia](architecture.pt-BR.md#harness-rust-compartilhado-novidia-host--novidia-runtime), que controla as sessões, monta o contexto e executa o loop do agente.
 
@@ -38,7 +38,7 @@ A CLI salva o modelo interativo, o modo Plano e o objetivo pela workspace da ses
 
 ```sh
 bun run cli [opções]
-bun run cli --prompt "Explique backend-rust/src/backend_hub/mod.rs" --model orchestrator
+bun run cli --prompt "Explique backend/src/backend_hub/mod.rs" --model orchestrator
 ```
 
 | Flag | Descrição |
