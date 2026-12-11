@@ -67,6 +67,10 @@ export class ScrollView extends Container {
 		return this.contentHeight > this.currentViewportHeight;
 	}
 
+	get isAtEnd(): boolean {
+		return this.currentScrollTop >= this.contentHeight - this.currentViewportHeight;
+	}
+
 	get isFollowingEnd(): boolean {
 		return this.followingEnd;
 	}

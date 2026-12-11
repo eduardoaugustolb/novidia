@@ -668,8 +668,16 @@ export function formatApprovalPrompt(
     ? ` (+${summary.diffStats[0]} -${summary.diffStats[1]})`
     : "";
 
+  const heading = `${s.bold("Approval Required")} [${riskBadge}]${s.dim(statsStr)}`;
+  if (options?.showActions === false && summary.display.kind === "command" && summary.display.command.trim()) {
+    const command = summary.display.command
+      .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,
+        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    return `${heading}\n${s.cyan("$")} ${command}\n`;
+  }
+
   const rows: string[] = [
-    `${s.bold("Approval Required")} [${riskBadge}]${s.dim(statsStr)}`,
+    heading,
     s.bold(truncateWidth(summary.humanTitle, inner)),
     s.dim(truncateWidth(summary.humanDescription, inner)),
   ];
@@ -693,43 +701,235 @@ export function formatApprovalPrompt(
   return [top, ...body, bottom].join("\n");
 }
 
+type MarkdownStyle = ReturnType<typeof makeStyle>;
+
+/** Inline markdown: code spans, links, bold, italic, strikethrough. */
+function formatMarkdownInline(text: string, s: MarkdownStyle): string {
+  const codeSpans: string[] = [];
+  let out = text.replace(/`([^`\n]+)`/g, (_m, code: string) => {
+    codeSpans.push(s.cyan(code));
+    return `\u0000${codeSpans.length - 1}\u0000`;
+  });
+  out = out
+    .replace(/<((?:https?|ftp):\/\/[^>\s]+)>/g, (_m, url: string) => s.underline(url))
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt: string, url: string) =>
+      `${s.underline(alt || url)}${alt ? s.dim(` (${url})`) : ""}`,
+    )
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, url: string) =>
+      label === url ? s.underline(label) : `${s.underline(label)}${s.dim(` (${url})`)}`,
+    )
+    .replace(/\*\*([^*\n]+)\*\*/g, (_m, bold: string) => s.bold(bold))
+    .replace(/__([^_\n]+)__/g, (_m, bold: string) => s.bold(bold))
+    .replace(/~~([^~\n]+)~~/g, (_m, struck: string) => s.dim(struck))
+    .replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, (_m, pre: string, italic: string) => `${pre}${s.italic(italic)}`)
+    .replace(/(^|[^\w])_([^_\n]+)_(?![\w])/g, (_m, pre: string, italic: string) => `${pre}${s.italic(italic)}`);
+  return out.replace(/\u0000(\d+)\u0000/g, (_m, index: string) => codeSpans[Number(index)] ?? "");
+}
+
+function wrapPlainWords(text: string, width: number, firstIndent: string, restIndent: string): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [firstIndent.trimEnd()];
+  const lines: string[] = [];
+  let indent = firstIndent;
+  let line = "";
+  const pushWord = (word: string) => {
+    if (line) line += " ";
+    line += word;
+  };
+  for (let word of words) {
+    const avail = Math.max(1, width - visibleWidth(indent));
+    if ([...line].length === 0 && [...word].length > avail) {
+      // Hard-split words longer than the line.
+      const chars = [...word];
+      for (let i = 0; i < chars.length; i += avail) {
+        if (i > 0) {
+          lines.push(indent + line);
+          indent = restIndent;
+          line = "";
+        }
+        line = chars.slice(i, i + avail).join("");
+      }
+      continue;
+    }
+    if (line && visibleWidth(indent) + [...line].length + 1 + [...word].length > width) {
+      lines.push(indent + line);
+      indent = restIndent;
+      line = word;
+    } else {
+      pushWord(word);
+    }
+  }
+  if (line) lines.push(indent + line);
+  return lines;
+}
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  return /^\s*\|?[\s:|-]+\|?\s*$/.test(line) && line.includes("-") && line.includes("|");
+}
+
+/**
+ * Renders markdown to terminal lines: headings, emphasis, inline code,
+ * fenced code blocks, lists, task lists, blockquotes, rules, links and
+ * pipe tables. Markers are consumed (no literal `**`/`#`/backticks) and
+ * paragraphs wrap to `width`. Unclosed constructs (mid-stream) degrade
+ * gracefully: emphasis stays literal until closed, an open fence renders
+ * as a code block to the end of the text.
+ */
+export function renderMarkdown(text: string, options?: FormatOptions): string[] {
+  const useColor = shouldColor(options);
+  const s = makeStyle(useColor);
+  const width = Math.max(10, options?.width ?? 80);
+  const source = text.replace(/\t/g, "   ").split(/\r?\n/);
+  const out: string[] = [];
+  let i = 0;
+
+  const styled = (plainLine: string, firstIndent = "", restIndent = firstIndent): string[] =>
+    wrapPlainWords(plainLine, width, firstIndent, restIndent).map((line) => {
+      const indent = line.match(/^\s*/)?.[0] ?? "";
+      return indent + formatMarkdownInline(line.slice(indent.length), s);
+    });
+
+  while (i < source.length) {
+    const line = source[i]!;
+
+    // Fenced code block.
+    const fence = line.match(/^\s*```\s*([^`\s]*)\s*$/);
+    if (fence) {
+      const lang = fence[1] || "code";
+      out.push(s.dim(`╭─ ${lang}`));
+      i++;
+      while (i < source.length && !/^\s*```\s*$/.test(source[i]!)) {
+        out.push(`${s.dim("│ ")}${source[i]!}`);
+        i++;
+      }
+      if (i < source.length) {
+        out.push(s.dim("╰"));
+        i++;
+      }
+      continue;
+    }
+
+    if (!line.trim()) {
+      if (out.length && out[out.length - 1] !== "") out.push("");
+      i++;
+      continue;
+    }
+
+    // Heading.
+    const heading = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
+    if (heading) {
+      const level = heading[1]!.length;
+      const label = s.dim("▎ ") + formatMarkdownInline(heading[2]!, s);
+      out.push(level <= 2 ? s.bold(level === 1 ? s.brightCyan(label) : s.cyan(label)) : s.bold(label));
+      i++;
+      continue;
+    }
+
+    // Horizontal rule.
+    if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      out.push(s.dim("─".repeat(Math.min(width, 64))));
+      i++;
+      continue;
+    }
+
+    // Pipe table: header row followed by a separator row.
+    if (line.includes("|") && i + 1 < source.length && isTableSeparator(source[i + 1]!)) {
+      const rows: string[][] = [splitTableRow(line)];
+      i += 2;
+      while (i < source.length && source[i]!.includes("|") && source[i]!.trim()) {
+        rows.push(splitTableRow(source[i]!));
+        i++;
+      }
+      const cols = Math.max(...rows.map((row) => row.length));
+      const widths = Array.from({ length: cols }, (_v, c) =>
+        Math.max(3, ...rows.map((row) => [...(row[c] ?? "")].length)),
+      );
+      const renderRow = (row: string[]) =>
+        row
+          .map((cell, c) => {
+            const padded = truncateWidth(formatMarkdownInline(cell, s), widths[c]!);
+            return padded + " ".repeat(Math.max(0, widths[c]! - visibleWidth(padded)));
+          })
+          .join(s.dim(" │ "));
+      out.push(s.bold(renderRow(rows[0]!)));
+      out.push(s.dim("─".repeat(Math.min(width, widths.reduce((a, b) => a + b, 0) + (cols - 1) * 3))));
+      for (const row of rows.slice(1)) {
+        out.push(renderRow(row));
+        if (visibleWidth(out[out.length - 1]!) > width) out[out.length - 1] = truncateWidth(out[out.length - 1]!, width);
+      }
+      continue;
+    }
+
+    // Blockquote: consecutive `>` lines share one bar.
+    if (/^\s*>\s?/.test(line)) {
+      const quoted: string[] = [];
+      while (i < source.length && /^\s*>\s?/.test(source[i]!)) {
+        quoted.push(source[i]!.replace(/^\s*>\s?/, ""));
+        i++;
+      }
+      for (const qLine of quoted) {
+        if (!qLine.trim()) {
+          out.push(s.dim("│"));
+        } else {
+          for (const wrapped of styled(qLine, "", "  ")) {
+            out.push(`${s.dim("│ ")}${s.italic(s.dim(wrapped))}`);
+          }
+        }
+      }
+      continue;
+    }
+
+    // List item (bullet, ordered, task).
+    const item = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+    if (item) {
+      const indent = item[1]!.replace(/\t/g, "  ");
+      let marker = item[2]!;
+      let body = item[3]!;
+      const task = body.match(/^\[([ xX])\]\s+(.*)$/);
+      let renderedMarker: string;
+      if (task) {
+        renderedMarker = task[1]!.toLowerCase() === "x" ? s.green("☑") : s.dim("☐");
+        body = task[2]!;
+      } else if (/^\d+[.)]$/.test(marker)) {
+        renderedMarker = s.dim(marker);
+      } else {
+        renderedMarker = s.cyan("•");
+      }
+      const firstPrefix = `${indent}${renderedMarker} `;
+      const restPrefix = " ".repeat([...indent].length + [...marker].length + 1);
+      const wrapped = wrapPlainWords(body, width, firstPrefix, restPrefix);
+      wrapped.forEach((wrappedLine, index) => {
+        if (index === 0) {
+          out.push(firstPrefix + formatMarkdownInline(wrappedLine.slice([...firstPrefix].length), s));
+        } else {
+          out.push(wrappedLine.slice(0, [...restPrefix].length) + formatMarkdownInline(wrappedLine.slice([...restPrefix].length), s));
+        }
+      });
+      i++;
+      continue;
+    }
+
+    // Plain line: wrap this source line on its own. Chat replies use hard
+    // line breaks intentionally (status lines, logs), so lines are never
+    // joined into flowing paragraphs.
+    out.push(...styled(line.trimEnd()));
+    i++;
+  }
+
+  while (out.length && out[out.length - 1] === "") out.pop();
+  return out;
+}
+
 export function formatMarkdownHighlights(
   text: string,
   options?: FormatOptions,
 ): string {
   const useColor = shouldColor(options);
   if (!useColor) return text;
-  const s = makeStyle(true);
-
-  const lines = text.split("\n");
-  const out: string[] = [];
-  let inCodeBlock = false;
-
-  for (const line of lines) {
-    if (line.trimStart().startsWith("```")) {
-      inCodeBlock = !inCodeBlock;
-      out.push(s.gray(line));
-      continue;
-    }
-    if (inCodeBlock) {
-      out.push(s.cyan(line));
-      continue;
-    }
-    if (/^#{1,6}\s+/.test(line)) {
-      out.push(s.bold(s.brightCyan(line)));
-      continue;
-    }
-    if (/^\s*>\s?/.test(line)) {
-      out.push(s.dim(s.italic(line)));
-      continue;
-    }
-    let formatted = line
-      .replace(/`([^`]+)`/g, (_m, code) => s.cyan(`\`${code}\``))
-      .replace(/\*\*([^*]+)\*\*/g, (_m, bold) => s.bold(bold));
-    if (/^\s*[-*+]\s+/.test(formatted)) {
-      formatted = formatted.replace(/^(\s*)([-*+])(\s+)/, (_, ws, bullet, sp) => `${ws}${s.cyan(bullet)}${sp}`);
-    }
-    out.push(formatted);
-  }
-  return out.join("\n");
+  return renderMarkdown(text, { color: true, width: Number.MAX_SAFE_INTEGER }).join("\n");
 }

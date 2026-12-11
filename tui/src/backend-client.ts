@@ -712,6 +712,23 @@ export class NovidiaBackendClient {
     });
   }
 
+  async nameSessionFromPrompt(session: SessionSummary, detail?: SessionDetail): Promise<SessionSummary> {
+    const workspace = session.workspace ? basename(session.workspace) : "";
+    const title = session.title?.trim();
+    if (title && title !== "Nova sessão" && title !== workspace
+      && !(title.startsWith(workspace + " (") && /^\d{1,2}:\d{2}:\d{2}(?:\s+[AP]M)?\)$/i.test(title.slice(workspace.length + 2)))) {
+      return session;
+    }
+
+    const current = detail ?? await this.getSession(session.id);
+    if (current.title !== session.title) return current;
+    const text = current.messages.find((message) => message.role === "user" && message.text.trim())?.text;
+    const normalized = text?.replace(/\s+/g, " ").replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+    if (!normalized) return session;
+    const generated = [...normalized].slice(0, 150).join("");
+    return generated === title ? session : this.updateSession(session.id, { title: generated });
+  }
+
   async findOrCreateWorkspaceSession(
     workspace: string,
     options?: { sessionId?: string; resume?: boolean; model?: string; title?: string },

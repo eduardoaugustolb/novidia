@@ -12,6 +12,10 @@ export const PALETTE = {
   surface: "#202020",
   warm: "#f2e4cb",
   bronze: "#9e8264",
+  warning: "#d8aa6d",
+  success: "#a8c99b",
+  info: "#a9c6dc",
+  error: "#e1a19a",
 } as const;
 
 export type PaletteColor = keyof typeof PALETTE;

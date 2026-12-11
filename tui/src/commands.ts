@@ -8,6 +8,7 @@ import {
   type ModelCatalogItem,
   type NovidiaBackendClient,
   type SessionDetail,
+  type SessionSummary,
   type SkillCommandInfo,
 } from "./backend-client";
 import {
@@ -35,7 +36,7 @@ export const SLASH_COMMANDS: readonly SlashCommandSpec[] = [
     name: "sessions",
     aliases: ["session"],
     usage: "/sessions [id]",
-    description: "List workspace sessions or switch to session <id>",
+    description: "Open the session picker or switch to session <id>",
   },
   {
     name: "model",
@@ -69,6 +70,12 @@ export const SLASH_COMMANDS: readonly SlashCommandSpec[] = [
     usage: "/plan [on|off|task]",
     description: "Toggle plan mode or ask the agent to draft an implementation plan",
     argHints: ["on", "off"],
+  },
+  {
+    name: "goal",
+    aliases: [],
+    usage: "/goal [objective|show|clear]",
+    description: "Set, show or clear the current session goal",
   },
   {
     name: "compact",
@@ -156,6 +163,7 @@ export interface SlashCommandContext {
   model: string;
   approvalMode: ApprovalMode;
   planMode: boolean;
+  goal?: string;
   color?: boolean;
   availableModels?: readonly ModelCatalogItem[];
   availableSkills?: readonly SkillCommandInfo[];
@@ -164,8 +172,10 @@ export interface SlashCommandContext {
   setModel(model: string): void;
   setApprovalMode(mode: ApprovalMode): void;
   setPlanMode(enabled: boolean): void;
+  setGoal(goal: string | undefined): void;
   print(text: string): void;
   printError(text: string): void;
+  openSessionPicker?: (sessions: SessionSummary[]) => void;
   openModelPicker?: () => void;
   quit?: () => void;
   onSessionMessageSent?: () => void;
@@ -244,7 +254,7 @@ export async function executeSlashCommand(
     }
 
     case "new": {
-      const title = parsed.args || `${basename(ctx.cwd) || "Novidia"} (${new Date().toLocaleTimeString()})`;
+      const title = parsed.args || undefined;
       const created = await ctx.client.createSession({
         title,
         model: ctx.model,
@@ -256,8 +266,30 @@ export async function executeSlashCommand(
     }
 
     case "sessions": {
-      const sessions = await ctx.client.listSessions(ctx.cwd);
       const targetArg = parsed.args.trim();
+      let sessions: SessionSummary[] = [];
+      if (!targetArg || /^\d+$/.test(targetArg)) {
+        const summaries = await ctx.client.listSessions(ctx.cwd);
+        const entries = await Promise.all(summaries.map(async (summary) => {
+          const detail = (summary.messageCount ?? summary.message_count ?? 0) > 0
+            ? await ctx.client.getSession(summary.id).catch(() => undefined)
+            : undefined;
+          const last = detail?.messages.findLast((message) => message.role === "user" || message.role === "assistant");
+          const activity = Date.parse(last?.createdAt ?? last?.created_at ?? summary.createdAt ?? summary.created_at ?? "") || 0;
+          const session = detail && !targetArg && ctx.openSessionPicker
+            ? await ctx.client.nameSessionFromPrompt(summary, detail).catch(() => detail)
+            : summary;
+          return { session: { ...summary, title: session.title }, activity };
+        }));
+        sessions = entries.sort((a, b) => b.activity - a.activity).map(({ session }) => session);
+        if (ctx.openSessionPicker) {
+          sessions = sessions.filter((s) => (s.messageCount ?? s.message_count ?? 0) > 0 && (!s.archived || s.id === ctx.sessionId));
+          if (!targetArg) {
+            ctx.openSessionPicker(sessions);
+            return { handled: true };
+          }
+        }
+      }
       if (targetArg) {
         let targetId = targetArg;
         if (/^\d+$/.test(targetArg)) {
@@ -268,7 +300,6 @@ export async function executeSlashCommand(
         }
         const detail = await ctx.client.getSession(targetId);
         ctx.setSession(detail);
-        if (detail.model) ctx.setModel(detail.model);
         ctx.print(
           `Switched to session ${detail.id} (${detail.title || "Untitled"}) [${detail.messages.length} messages]`,
         );
@@ -406,6 +437,33 @@ export async function executeSlashCommand(
         text: arg,
         model: ctx.model,
         planMode: true,
+      });
+      ctx.onSessionMessageSent?.();
+      return { handled: true };
+    }
+
+    case "goal": {
+      const arg = parsed.args.trim();
+      const lower = arg.toLowerCase();
+      if (!arg || lower === "show") {
+        ctx.print(ctx.goal ? `Goal: ${ctx.goal}` : "No goal set. Usage: /goal <objective>");
+        return { handled: true };
+      }
+      if (lower === "clear" || lower === "off") {
+        ctx.setGoal(undefined);
+        ctx.print("Goal cleared.");
+        await ctx.client.sendMessage(ctx.sessionId, {
+          text: "Encerre o objetivo atual da sessão: chame set_goal no objetivo corrente com status \"paused\" e confirme. Não defina um objetivo novo.",
+          model: ctx.model,
+        });
+        ctx.onSessionMessageSent?.();
+        return { handled: true };
+      }
+      ctx.setGoal(arg);
+      ctx.print(`Goal set: ${arg}`);
+      await ctx.client.sendMessage(ctx.sessionId, {
+        text: `Defina o objetivo atual da sessão usando a tool set_goal com objective ${JSON.stringify(arg)} e critérios derivados dele (status "active"). Depois prossiga com o trabalho para atingir esse objetivo, registrando progresso com evidência real.`,
+        model: ctx.model,
       });
       ctx.onSessionMessageSent?.();
       return { handled: true };

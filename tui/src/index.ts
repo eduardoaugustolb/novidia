@@ -15,6 +15,7 @@ import {
   formatTurnDiffSummary,
 } from "./format";
 import { NovidiaTui } from "./tui";
+import { readWorkspacePreferences, writeWorkspacePreferences } from "./workspace-preferences";
 import { applyBackendUpdateViaApi, applyCliUpdate, checkCliUpdate } from "./update";
 
 export interface CliArgs {
@@ -451,13 +452,15 @@ async function main(): Promise<void> {
   const approvalMode = args.mode ?? (await client.getApprovalMode().catch(() => "normal" as const));
 
   const models = await client.listModels().catch(() => []);
-  const activeModel = args.model ?? "orchestrator";
+  const preferences = await readWorkspacePreferences(cwd);
+  const preferredModel = args.model ?? preferences.model;
 
   const { session } = await client.findOrCreateWorkspaceSession(cwd, {
     sessionId: args.sessionId,
     resume: args.resume,
-    model: activeModel,
+    model: preferredModel ?? "orchestrator",
   });
+  const activeModel = preferredModel ?? session.model ?? "orchestrator";
 
   const pipedPrompt = args.prompt === undefined ? await readPipedStdin() : null;
   const oneShotPrompt = args.prompt ?? pipedPrompt;
@@ -470,6 +473,7 @@ async function main(): Promise<void> {
       model: activeModel,
     });
     if (!res.ok) process.exit(1);
+    await client.nameSessionFromPrompt(session).catch(() => session);
     return;
   }
 
@@ -477,7 +481,9 @@ async function main(): Promise<void> {
     client,
     session,
     cwd,
-    model: session.model || activeModel,
+    model: activeModel,
+    planMode: preferences.planMode,
+    goal: preferences.goal,
     approvalMode,
     models,
   });
@@ -488,6 +494,14 @@ async function main(): Promise<void> {
     await tui.run();
   } finally {
     process.off("SIGTERM", onSigTerm);
+    const { sessionId, model, planMode, goal } = tui.resumeState;
+    await writeWorkspacePreferences(cwd, { model, planMode, goal }).catch((error) => {
+      console.error(`Could not save workspace preferences: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    if (sessionId) {
+      const quotedId = "'" + sessionId.replaceAll("'", "'\\''") + "'";
+      console.log(`Resume this chat with novidia --session ${quotedId}`);
+    }
   }
 }
 

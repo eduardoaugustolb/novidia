@@ -6,6 +6,7 @@ import {
   CombinedAutocompleteProvider,
   Container,
   Editor,
+  HStack,
   isKeyRelease,
   Key,
   Loader,
@@ -13,9 +14,11 @@ import {
   MouseRegion,
   ProcessTerminal,
   ScrollView,
+  SelectList,
   Text,
   TuiAltScreen,
   VStack,
+  type Component,
   type Terminal,
   type TUI,
 } from "./pi-tui/index.ts";
@@ -36,6 +39,7 @@ import {
   type PendingApproval,
   type RealtimeEvent,
   type SessionDetail,
+  type SessionSummary,
   type SkillCommandInfo,
   type SseConnectionStatus,
   type ToolSummary,
@@ -50,10 +54,12 @@ import {
   formatApprovalModeBadge,
   formatApprovalPrompt,
   formatMarkdownHighlights,
+  renderMarkdown,
   formatModelLabel,
   formatToolCallCard,
   formatToolResultCard,
   formatTurnDiffSummary,
+  stripAnsi,
   truncateWidth,
   visibleWidth,
 } from "./format";
@@ -393,7 +399,7 @@ export class MultilineInputState {
       this.col = Math.min(this.col, this.lines[this.row]!.length);
       return;
     }
-    if (this.history.length === 0) return;
+    if (this.col !== 0 || this.history.length === 0) return;
     if (this.historyIndex === -1) {
       this.draftBeforeHistory = this.value;
       this.historyIndex = this.history.length - 1;
@@ -401,6 +407,7 @@ export class MultilineInputState {
       this.historyIndex--;
     }
     this.setValue(this.history[this.historyIndex]!);
+    this.row = this.col = 0;
   }
 
   moveDownOrHistory(): void {
@@ -549,6 +556,70 @@ export interface NovidiaTuiOptions {
   approvalMode: ApprovalMode;
   models?: readonly ModelCatalogItem[];
   gitBranch?: string | null;
+  planMode?: boolean;
+  goal?: string;
+}
+
+/**
+ * Assistant text rendered as visual markdown (headings, code blocks,
+ * lists, emphasis) at the current width. Rendering happens per frame from
+ * the raw source text, so streaming updates and terminal resizes stay
+ * correct without cached fixed-width lines.
+ */
+class MarkdownText implements Component {
+  constructor(
+    private text: string,
+    private readonly color: boolean,
+  ) {}
+
+  setText(text: string): void {
+    this.text = text;
+  }
+
+  invalidate(): void {}
+
+  render(width: number): readonly string[] {
+    return renderMarkdown(this.text, { color: this.color, width });
+  }
+}
+
+class ToolCallGroup extends Container {
+  expanded = false;
+  private calls = 0;
+  private results = 0;
+  private readonly header = new Text("", 0, 0);
+  private readonly details = new Container();
+
+  constructor(private readonly color: boolean, private readonly redraw: () => void) {
+    super();
+    this.addChild(new MouseRegion(this.header, (event) => {
+      if (event.button !== "left") return;
+      if (event.type === "click") this.setExpanded(!this.expanded);
+      if (event.type === "press" || event.type === "click") return { handled: true };
+    }));
+  }
+
+  append(card: string, kind: "call" | "result"): void {
+    if (kind === "call") this.calls++;
+    else this.results++;
+    this.details.addChild(new Text(card, 1, 0));
+    this.updateHeader();
+  }
+
+  setExpanded(expanded: boolean): void {
+    if (this.expanded === expanded) return;
+    this.expanded = expanded;
+    if (expanded) this.addChild(this.details);
+    else this.removeChild(this.details);
+    this.updateHeader();
+    this.redraw();
+  }
+
+  private updateHeader(): void {
+    const count = this.calls || this.results;
+    const label = this.calls ? "tool call" : "tool result";
+    this.header.setText(fg("muted", `${this.expanded ? "▾" : "▸"} ${count} ${label}${count === 1 ? "" : "s"}`, this.color));
+  }
 }
 
 export class NovidiaTui {
@@ -564,7 +635,9 @@ export class NovidiaTui {
   private approvalMode: ApprovalMode;
   private models: ModelCatalogItem[];
   private gitBranch: string | null;
-  private planMode = false;
+  private planMode: boolean;
+  private goal?: string;
+  private pendingTurn?: { sessionId: string; text: string; sawAnswer: boolean; reconciling?: boolean };
 
   private sseStatus: SseConnectionStatus = "connecting";
   private subscription: EventSubscription | null = null;
@@ -588,7 +661,7 @@ export class NovidiaTui {
   private piModelPicker = new Text("", 0, 0);
   private skills: SkillCommandInfo[] = [];
   private piEditor: Editor | null = null;
-  private piAssistantText: Text | null = null;
+  private piAssistantText: MarkdownText | null = null;
   private streamingReasoning = false;
   private streamingAssistantText = "";
   private turnDiffs: FileDiffEntry[] = [];
@@ -596,6 +669,7 @@ export class NovidiaTui {
   private pendingApproval: PendingApproval | null = null;
   private submittingApprovalId: string | null = null;
 
+  private sessionPicker?: { view: Container; list: SelectList };
   private modelPickerOpen = false;
   private modelPickerIndex = 0;
 
@@ -618,6 +692,8 @@ export class NovidiaTui {
     this.cwd = options.cwd;
     this.model = options.model;
     this.approvalMode = options.approvalMode;
+    this.planMode = options.planMode ?? false;
+    this.goal = options.goal?.trim() ? options.goal : undefined;
     this.models = [...(options.models?.length ? options.models : DEFAULT_MODELS)];
     this.gitBranch = options.gitBranch ?? null;
     this.pendingApproval =
@@ -678,7 +754,9 @@ export class NovidiaTui {
       },
     });
 
-    const tui = new TuiAltScreen(terminal);
+    const tui = new TuiAltScreen(terminal, undefined, undefined, {
+      scrollToEndIndicator: () => fg("warm", "↓ Latest · Alt+B / Esc", this.color),
+    });
     this.piTui = tui;
 
     if (this.closed) return;
@@ -737,7 +815,7 @@ export class NovidiaTui {
     this.syncAutocomplete();
     void this.refreshSkills().catch(() => {});
 
-    const composer = new Container();
+    const composer = new VStack();
     const composerBox = new Box({
       border: true,
       borderStyle: "rounded",
@@ -759,18 +837,21 @@ export class NovidiaTui {
       padding: { left: 1, right: 1 },
     });
     const approvalText = new Text("", 0, 0);
+    const approvalActions = new HStack([], { gap: 2 });
     approvalBox.addChild(approvalText);
-    for (const [label, color, decision] of [
-      ["[y] Approve", "success", "approve"],
-      ["[a] Always in session", "info", "allow_session"],
-      ["[n] Deny", "error", "deny"],
+    approvalBox.addChild(approvalActions);
+    for (const [key, label, color, decision] of [
+      ["y", "Approve once", "success", "approve"],
+      ["a", "Allow for session", "info", "allow_session"],
+      ["n", "Deny", "error", "deny"],
     ] as const) {
-      const action = new Text(fg(color, label, this.color), 0, 0);
-      approvalBox.addChild(new MouseRegion(action, (event) => {
+      const shortcut = bold(fg(color, `[${key}]`, this.color), this.color);
+      const action = new Text(`${shortcut} ${label}`, 0, 0);
+      approvalActions.addChild(new MouseRegion(action, (event) => {
         if (event.button !== "left" || event.x >= visibleWidth(action.render(event.width)[event.y] ?? "")) return;
         if (event.type === "click") void this.submitApprovalDecision(decision);
         if (event.type === "press" || event.type === "click") return { handled: true };
-      }));
+      }), { basis: label.length + 4 });
     }
     this.piApprovalBox = approvalBox;
     this.piApprovalText = approvalText;
@@ -802,8 +883,15 @@ export class NovidiaTui {
         if (matchesKey(data, "n") || matchesKey(data, "shift+n")) void this.submitApprovalDecision("deny");
         return { consume: true };
       }
+      if (!this.pendingApproval && this.sessionPicker) return undefined;
       if (!this.pendingApproval && (this.modelPickerOpen || key === "ctrl+m" || key === "alt+m")) {
         void this.handleKey(key);
+        return { consume: true };
+      }
+      if (matchesKey(data, Key.ctrl("o"))) {
+        const groups = transcript.children.filter((child) => child instanceof ToolCallGroup);
+        const expand = groups.some((group) => !group.expanded);
+        for (const group of groups) group.setExpanded(expand);
         return { consume: true };
       }
       if (matchesKey(data, Key.ctrl("v"))) {
@@ -817,6 +905,11 @@ export class NovidiaTui {
       if (this.draftImages.length && matchesKey(data, Key.escape)) {
         this.draftImages.pop();
         this.redrawPrompt();
+        return { consume: true };
+      }
+      if (!scroll.isAtEnd && (matchesKey(data, Key.alt("b")) ||
+        (matchesKey(data, Key.escape) && !editor.isShowingAutocomplete()))) {
+        scroll.scrollToEnd();
         return { consume: true };
       }
       if (matchesKey(data, Key.shift("tab"))) {
@@ -841,6 +934,10 @@ export class NovidiaTui {
       return undefined;
     });
 
+    if (this.session.messages.length) {
+      this.resetConversationView(this.session);
+      this.piScroll.scrollToEnd();
+    }
     this.syncPiStatus();
     tui.start();
     if (this.color && !reducedMotion) {
@@ -918,6 +1015,10 @@ export class NovidiaTui {
     return `${frame} Requesting...${elapsed}`;
   }
 
+  get resumeState() {
+    return { sessionId: this.session.id, model: this.model, planMode: this.planMode, goal: this.goal };
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
@@ -945,6 +1046,16 @@ export class NovidiaTui {
     this.promptDrawnLines = 0;
   }
 
+  private appendToolCard(card: string, kind: "call" | "result"): void {
+    const transcript = this.piTranscript;
+    if (!transcript) return this.writeLogLine(card);
+    const previous = transcript.children.at(-1);
+    const group = previous instanceof ToolCallGroup ? previous : new ToolCallGroup(this.color, () => this.piTui?.requestRender());
+    if (group !== previous) transcript.addChild(group);
+    group.append(card, kind);
+    this.piTui?.requestRender();
+  }
+
   private writeLogLine(text: string): void {
     if (this.piTui && this.piTranscript) {
       this.piTranscript.addChild(new Text(text.replace(/\n+$/, ""), 0, 0));
@@ -966,6 +1077,8 @@ export class NovidiaTui {
       if (approval && this.piApprovalBox) {
         this.piApprovalText?.setText(formatApprovalPrompt(approval, { color: this.color, showActions: false }));
         this.piComposer.addChild(this.piApprovalBox);
+      } else if (this.sessionPicker) {
+        this.piComposer.addChild(this.sessionPicker.view);
       } else if (this.modelPickerOpen) {
         this.piModelPicker.setText(
           renderModelPicker(
@@ -981,7 +1094,7 @@ export class NovidiaTui {
         this.piComposer.addChild(this.piComposerBox);
       }
     }
-    this.piTui.setFocus(this.pendingApproval || this.modelPickerOpen ? null : this.piEditor);
+    this.piTui.setFocus(this.pendingApproval || this.modelPickerOpen ? null : this.sessionPicker?.list ?? this.piEditor);
     this.piComposerHints?.setText(
       renderComposerHints({
         model: this.model,
@@ -1127,11 +1240,18 @@ export class NovidiaTui {
    */
   private resetConversationView(next?: SessionDetail): void {
     const transcript = this.piTranscript;
+    this.piEditor?.clearHistory();
+    this.input.history = [];
+    this.input.clear();
+    for (const message of next?.messages ?? []) {
+      if (message.role === "user") this.rememberPrompt(message.text);
+    }
     if (!transcript) return;
     this.piHome?.stop();
     this.piHome = null;
     transcript.clear();
     this.piAssistantText = null;
+    this.pendingTurn = undefined;
     this.streamingAssistantText = "";
     this.streamingReasoning = false;
     this.draftImages = [];
@@ -1154,14 +1274,16 @@ export class NovidiaTui {
     if (hasMessages) {
       const recent = messages.slice(-60);
       for (const message of recent) {
-        const text = (message.text ?? "").trim();
-        if (!text) continue;
-        if (message.role === "user") {
-          transcript.addChild(this.userMessage(text));
-        } else if (message.role === "assistant") {
-          transcript.addChild(
-            new Text(formatMarkdownHighlights(text, { color: this.color }), 0, 0),
-          );
+        const blocks = message.blocks?.length ? message.blocks : [{ type: "text" as const, text: message.text }];
+        for (const block of blocks) {
+          if (block.type === "tool_call") {
+            this.appendToolCard(formatToolCallCard({ ...block, name: block.name ?? "tool" }, { color: this.color }), "call");
+          } else if (block.type === "tool_result") {
+            this.appendToolCard(formatToolResultCard({ text: block.content, isError: block.isError ?? block.is_error }, { color: this.color }), "result");
+          } else if (block.type === "text" && block.text?.trim()) {
+            if (message.role === "user") transcript.addChild(this.userMessage(block.text));
+            if (message.role === "assistant") transcript.addChild(new MarkdownText(block.text, this.color));
+          }
         }
       }
     }
@@ -1261,6 +1383,7 @@ export class NovidiaTui {
         void formatted;
       }
       this.streamingAssistantText = "";
+      this.piAssistantText = null;
     }
   }
 
@@ -1313,10 +1436,11 @@ export class NovidiaTui {
           this.streamingReasoning = false;
           process.stdout.write("\n");
         }
+        if (this.pendingTurn && text.trim()) this.pendingTurn.sawAnswer = true;
         this.streamingAssistantText += text;
         if (this.piTui && this.piTranscript) {
           if (!this.piAssistantText) {
-            this.piAssistantText = new Text(this.streamingAssistantText, 0, 0);
+            this.piAssistantText = new MarkdownText(this.streamingAssistantText, this.color);
             this.piTranscript.addChild(this.piAssistantText);
           } else {
             this.piAssistantText.setText(this.streamingAssistantText);
@@ -1330,6 +1454,7 @@ export class NovidiaTui {
       }
 
       case "tool.called": {
+        if (this.pendingTurn) this.pendingTurn.sawAnswer = false;
         this.finishTurnStreamIfAny();
         const name = String(event.data.name ?? event.data.tool ?? "tool");
         const summary: ToolSummary | null =
@@ -1343,16 +1468,17 @@ export class NovidiaTui {
                 diffStats: (event.data.diffStats ?? event.data.diff_stats) as [number, number] | undefined,
               }
             : null);
-        this.writeLogLine(
+        this.appendToolCard(
           formatToolCallCard(
             { name, arguments: event.data.arguments, summary },
             { color: this.color },
-          ),
+          ), "call",
         );
         break;
       }
 
       case "tool.result": {
+        if (this.pendingTurn) this.pendingTurn.sawAnswer = false;
         this.finishTurnStreamIfAny();
         const isError = Boolean(event.data.isError ?? event.data.is_error);
         const text =
@@ -1361,11 +1487,11 @@ export class NovidiaTui {
             : typeof event.data.content === "string"
               ? event.data.content
               : "";
-        this.writeLogLine(
+        this.appendToolCard(
           formatToolResultCard(
             { isError, text },
             { color: this.color },
-          ),
+          ), "result",
         );
         break;
       }
@@ -1483,6 +1609,14 @@ export class NovidiaTui {
       case "assistant.done":
       case "agent.done":
       case "agent.finished": {
+        const turn = this.pendingTurn;
+        if (turn && (event.data.reason === "Completed" || event.data.reason === "EndTurn")) {
+          if (turn.reconciling) break;
+          if (turn.sawAnswer) this.pendingTurn = undefined;
+          else void this.restoreFinalReply(turn);
+        } else if (event.data.reason === "Cancelled") {
+          this.pendingTurn = undefined;
+        }
         this.finishTurnStreamIfAny();
         this.running = false;
         this.stopSpinner();
@@ -1497,6 +1631,7 @@ export class NovidiaTui {
       }
 
       case "agent.error": {
+        this.pendingTurn = undefined;
         this.finishTurnStreamIfAny();
         this.running = false;
         this.stopSpinner();
@@ -1595,6 +1730,58 @@ export class NovidiaTui {
         `Failed to cycle approval mode: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  private openSessionPicker(sessions: SessionSummary[], open: (session: SessionDetail) => void): void {
+    const tui = this.piTui;
+    if (!tui || this.closed) return;
+    const view = new Container();
+    view.addChild(new Text(bold(fg("warm", "Sessions", this.color), this.color)
+      + fg("muted", "  ↑↓ navigate · Enter open · Esc back", this.color), 1, 0));
+    const list = new SelectList(sessions.map((session) => ({
+      value: session.id,
+      label: (stripAnsi(session.title || "").replace(/\s+/g, " ").replace(/[\x00-\x1f\x7f-\x9f]/g, "").trim() || "Untitled") + `  ·  ${session.id}`,
+    })), Math.max(1, Math.min(9, tui.terminal.rows - 6)), {
+      selectedPrefix: (text) => fg("warm", text, this.color),
+      selectedText: (text) => bold(fg("warm", text, this.color), this.color),
+      description: (text) => fg("muted", text, this.color),
+      scrollInfo: (text) => fg("dim", text, this.color),
+      noMatch: () => fg("muted", "  No sessions here · /new to create one", this.color),
+    }, {
+      truncatePrimary: ({ item, text, maxWidth }) => {
+        const suffix = `  ·  ${item.value}`;
+        return maxWidth > suffix.length
+          ? truncateWidth(text.slice(0, -suffix.length), maxWidth - suffix.length) + suffix
+          : truncateWidth(item.value, maxWidth);
+      },
+    });
+    const picker = { list, view };
+    this.sessionPicker = picker;
+    list.onCancel = () => {
+      this.sessionPicker = undefined;
+      this.redrawPrompt();
+    };
+    let opening = false;
+    list.onSelect = async ({ value }) => {
+      if (opening) return;
+      if (value === this.session.id) {
+        list.onCancel?.();
+        return;
+      }
+      opening = true;
+      try {
+        const next = await this.client.getSession(value);
+        if (this.closed || this.sessionPicker !== picker) return;
+        this.sessionPicker = undefined;
+        open(next);
+      } catch (error) {
+        if (this.sessionPicker !== picker || this.closed) return;
+        this.sessionPicker = undefined;
+        this.writeLogLine(fg("error", `Could not open session: ${error instanceof Error ? error.message : String(error)}`, this.color));
+      }
+    };
+    view.addChild(list);
+    this.redrawPrompt();
   }
 
   private openModelPickerModal(): void {
@@ -1756,7 +1943,6 @@ export class NovidiaTui {
       }
       const text = this.input.value.trim();
       if (!text) return;
-      this.input.commitHistory(text);
       this.input.clear();
       this.clearPromptRegion();
       await this.submitUserLine(text);
@@ -1826,6 +2012,25 @@ export class NovidiaTui {
     }
   }
 
+  private async restoreFinalReply(turn: NonNullable<NovidiaTui["pendingTurn"]>): Promise<void> {
+    turn.reconciling = true;
+    const session = await this.client.getSession(turn.sessionId).catch(() => undefined);
+    if (this.pendingTurn !== turn) return;
+    this.pendingTurn = undefined;
+    if (!session || this.closed || turn.sawAnswer) return;
+    const lastUser = session.messages.findLast((message) => message.role === "user");
+    const final = session.messages.at(-1);
+    if (lastUser?.text.trim() === turn.text.trim() && final?.role === "assistant"
+      && final.text.trim() && !final.blocks?.some((block) => block.type === "tool_call")) {
+      this.writeLogLine(renderMarkdown(final.text, { color: this.color, width: this.termWidth() }).join("\n"));
+    }
+  }
+
+  private rememberPrompt(text: string): void {
+    this.input.commitHistory(text);
+    this.piEditor?.addToHistory(text);
+  }
+
   private async submitUserLine(text: string): Promise<void> {
     if (text.startsWith("/")) {
       this.writeLogLine(this.color ? `\x1b[2m❯ ${text}\x1b[22m` : `❯ ${text}`);
@@ -1864,9 +2069,14 @@ export class NovidiaTui {
           this.planMode = next;
           this.redrawPrompt();
         },
+        goal: this.goal,
+        setGoal: (next) => {
+          this.goal = next?.trim() ? next : undefined;
+        },
         print: (msg) => this.writeLogLine(msg),
         printError: (msg) =>
           this.writeLogLine(this.color ? `\x1b[31m${msg}\x1b[39m` : msg),
+        openSessionPicker: this.piTui ? (sessions) => this.openSessionPicker(sessions, ctx.setSession) : undefined,
         openModelPicker: () => this.openModelPickerModal(),
         quit: () => this.close(),
         onSessionMessageSent: () => {
@@ -1886,7 +2096,10 @@ export class NovidiaTui {
       return;
     }
 
-    const sessionId = this.session.id;
+    const session = this.session;
+    const sessionId = session.id;
+    const turn = { sessionId, text, sawAnswer: false };
+    this.pendingTurn = turn;
     const images = this.draftImages.splice(0);
     const attachmentLabel = images.length ? `[${images.length} PNG]` : "";
     const message = [text, attachmentLabel].filter(Boolean).join(" ");
@@ -1900,6 +2113,7 @@ export class NovidiaTui {
     this.streamingReasoning = false;
     this.streamingAssistantText = "";
     this.dismissHome();
+    this.piScroll?.scrollToEnd();
     this.redrawPrompt();
 
     try {
@@ -1913,8 +2127,14 @@ export class NovidiaTui {
           content: image.toString("base64"),
         })),
       });
+      if (this.session.id === sessionId) this.rememberPrompt(text);
+      if (text && !session.messages.some((entry) => entry.role === "user")) {
+        const named = await this.client.nameSessionFromPrompt(session).catch(() => session);
+        if (this.session.id === sessionId) this.session.title = named.title;
+      }
     } catch (error) {
       if (this.session.id !== sessionId) return;
+      if (this.pendingTurn === turn) this.pendingTurn = undefined;
       this.running = false;
       if (images.length) {
         this.draftImages.unshift(...images);

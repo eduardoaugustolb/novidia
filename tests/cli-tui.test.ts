@@ -22,6 +22,7 @@ import {
   formatApprovalModeBadge,
   formatApprovalPrompt,
   formatMarkdownHighlights,
+  renderMarkdown,
   formatModelLabel,
   formatToolCallCard,
   formatTurnDiffSummary,
@@ -30,6 +31,7 @@ import {
   toToolInputDisplay,
 } from "../tui/src/format";
 import { parseCliArgs, runOneShotPrompt } from "../tui/src/index";
+import { readWorkspacePreferences, writeWorkspacePreferences } from "../tui/src/workspace-preferences";
 import { type Terminal } from "../tui/src/pi-tui";
 import {
   MultilineInputState,
@@ -52,6 +54,7 @@ interface MockBackendState {
   }>;
   approvalOutcomes: Array<{ id: string; decision: string; approved: boolean }>;
   rejectApprovals: boolean;
+  persistReplyOnly?: boolean;
   sentMessages: Array<{ sessionId: string; text: string; model?: string; planMode?: boolean; attachments?: unknown[] }>;
   cancelledSessions: string[];
   lastEventIdHeaders: Array<string | null>;
@@ -193,6 +196,14 @@ function createMockBackend() {
         return Response.json(found);
       }
 
+      if (sessMatch && req.method === "PATCH") {
+        const found = state.sessions.get(decodeURIComponent(sessMatch[1]!));
+        if (!found) return Response.json({ error: "Not found" }, { status: 404 });
+        const patch = await req.json() as { title?: string };
+        if (patch.title !== undefined) found.title = patch.title;
+        return Response.json(found);
+      }
+
       const msgMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/messages$/);
       if (msgMatch && req.method === "POST") {
         const sessionId = decodeURIComponent(msgMatch[1]!);
@@ -208,7 +219,11 @@ function createMockBackend() {
           sess.state = "running";
         }
         queueMicrotask(() => {
-          emitEvent("assistant.delta", { sessionId, text: `Echo: ${body.text}` });
+          if (state.persistReplyOnly && sess) {
+            sess.messages.push({ id: `m-${sess.messages.length + 1}`, role: "assistant", text: "Resposta salva no histórico." });
+          } else {
+            emitEvent("assistant.delta", { sessionId, text: `Echo: ${body.text}` });
+          }
           emitEvent("agent.done", { sessionId, reason: "EndTurn" });
         });
         return Response.json({ accepted: true, messageId: `msg-${state.sentMessages.length}` });
@@ -592,6 +607,49 @@ describe("natural-language formatting & toolInputDisplay fallback", () => {
   });
 });
 
+describe("renderMarkdown", () => {
+  const plain = (lines: string[]) => lines.map((line) => stripAnsi(line)).join("\n");
+
+  test("consumes markers and styles headings, lists, code and links", () => {
+    const out = plain(renderMarkdown(
+      "# Title\n\nHello **bold** and `code` and [docs](https://example.dev).\n\n- one\n- [x] done\n\n```ts\nconst a = 1;\n```\n\n> quoted note\n\n---\n",
+      { color: false, width: 60 },
+    ));
+    expect(out).toContain("Title");
+    expect(out).not.toContain("# Title");
+    expect(out).not.toContain("**bold**");
+    expect(out).toContain("bold");
+    expect(out).not.toContain("`code`");
+    expect(out).toContain("• one");
+    expect(out).toContain("☑ done");
+    expect(out).toContain("╭─ ts");
+    expect(out).toContain("│ const a = 1;");
+    expect(out).toContain("╰");
+    expect(out).toContain("│ quoted note");
+    expect(out).toContain("─".repeat(10));
+    expect(out).toContain("docs (https://example.dev)");
+  });
+
+  test("wraps paragraphs to width and renders unclosed streaming input", () => {
+    const wrapped = renderMarkdown("alpha beta gamma delta epsilon zeta", { color: false, width: 12 });
+    expect(wrapped.length).toBeGreaterThan(1);
+    for (const line of wrapped) expect(stripAnsi(line).length).toBeLessThanOrEqual(12);
+    const streaming = plain(renderMarkdown("**partial bold", { color: false, width: 40 }));
+    expect(streaming).toContain("**partial bold");
+    const openFence = plain(renderMarkdown("```\ncode line", { color: false, width: 40 }));
+    expect(openFence).toContain("│ code line");
+  });
+
+  test("renders pipe tables with aligned columns", () => {
+    const out = plain(renderMarkdown("| Name | Value |\n|---|---|\n| alpha | 1 |\n| b | 22 |\n", { color: false, width: 40 }));
+    const lines = out.split("\n");
+    expect(lines[0]).toContain("Name");
+    expect(lines[0]).toContain("Value");
+    expect(lines[2]).toContain("alpha");
+    expect(lines[3]).toContain("b");
+  });
+});
+
 async function waitFor(assertion: () => void): Promise<void> {
   const deadline = Date.now() + 1000;
   for (;;) {
@@ -605,9 +663,102 @@ async function waitFor(assertion: () => void): Promise<void> {
   }
 }
 
+test("derives a title from the first saved prompt and preserves custom titles", async () => {
+  const mock = createMockBackend();
+  const client = new NovidiaBackendClient({ baseUrl: mock.url });
+  try {
+    const session = await client.createSession({ title: "repo", workspace: "/tmp/repo" });
+    const text = "  Primeiro\n pedido " + "🧪".repeat(160);
+    await client.sendMessage(session.id, { text });
+    const expected = "Primeiro pedido " + "🧪".repeat(134);
+    expect((await client.nameSessionFromPrompt(session)).title).toBe(expected);
+    await client.updateSession(session.id, { title: "Título manual" });
+    expect((await client.nameSessionFromPrompt(await client.getSession(session.id))).title).toBe("Título manual");
+  } finally {
+    mock.stop();
+  }
+});
+
+test("keeps model and plan preferences separate by workdir", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "novidia-prefs-"));
+  const previous = process.env.NOVIDIA_HOME;
+  process.env.NOVIDIA_HOME = dir;
+  try {
+    const first = join(dir, "first");
+    const second = join(dir, "second");
+    await Promise.all([
+      writeWorkspacePreferences(first, { model: "glm", planMode: true }),
+      writeWorkspacePreferences(second, { model: "kimi", planMode: false }),
+    ]);
+    expect(await readWorkspacePreferences(join(first, "."))).toEqual({ model: "glm", planMode: true });
+    expect(await readWorkspacePreferences(second)).toEqual({ model: "kimi", planMode: false });
+    expect(await readWorkspacePreferences(dir)).toEqual({});
+  } finally {
+    if (previous === undefined) delete process.env.NOVIDIA_HOME;
+    else process.env.NOVIDIA_HOME = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 describe("slash commands & autocomplete", () => {
+  test("/sessions opens a keyboard picker, closes with Esc and switches with Enter", async () => {
+    const mock = createMockBackend();
+    const client = new NovidiaBackendClient({ baseUrl: mock.url });
+    const cwd = await mkdtemp(join(tmpdir(), "novidia-session-picker-"));
+    const session = await client.createSession({ title: "Current session", workspace: cwd });
+    const other = await client.createSession({ title: "Other session", workspace: cwd });
+    mock.state.sessions.get(session.id)!.messages.push({ id: "m-current", role: "user", text: "Current transcript", createdAt: "2025-01-01T00:00:00Z" });
+    mock.state.sessions.get(other.id)!.messages.push({ id: "m-other", role: "user", text: "Other transcript", createdAt: "2025-01-02T00:00:00Z" });
+    const tui = new NovidiaTui({ client, session, cwd, gitBranch: "main", model: "orchestrator", approvalMode: "normal" });
+    let input: (data: string) => void = () => {};
+    const ready = Promise.withResolvers<void>();
+    let output = "";
+    const noop = () => {};
+    const terminal: Terminal = {
+      start: (handler) => { input = handler; ready.resolve(); },
+      write: (data) => { output += data; },
+      columns: 100, rows: 30, kittyProtocolActive: false,
+      stop: noop, drainInput: async () => {}, moveBy: noop, hideCursor: noop,
+      showCursor: noop, clearLine: noop, clearFromCursor: noop, clearScreen: noop,
+      setTitle: noop, setProgress: noop,
+    };
+    const run = tui.run(terminal);
+    const enter = async (text: string) => {
+      for (const char of text) input(char);
+      await Bun.sleep(150);
+      input("\r");
+    };
+    try {
+      await Promise.race([ready.promise, run]);
+      await enter("/sessions");
+      await waitFor(() => expect(stripAnsi(output)).toContain("↑↓ navigate"));
+      input("\x1b");
+      output = "";
+      await enter("/sessions");
+      await waitFor(() => expect(stripAnsi(output)).toContain(`Other session  ·  ${other.id}`));
+      input("\r");
+      await waitFor(() => expect(stripAnsi(output)).toContain("Other transcript"));
+      input("a");
+      input("b");
+      input("\x1b[D");
+      input("\x1b[A");
+      input("\r");
+      await waitFor(() => expect(mock.state.sentMessages.at(-1)?.text).toBe("ab"));
+      input("\x1b[A");
+      input("\x1b[A");
+      input("\r");
+      await waitFor(() => expect(mock.state.sentMessages.at(-1)?.text).toBe("Other transcript"));
+    } finally {
+      tui.close();
+      await run;
+      mock.stop();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   test("Ctrl+V attaches PNGs and /new clears the transcript and draft", async () => {
     const mock = createMockBackend();
+    mock.state.persistReplyOnly = true;
     const client = new NovidiaBackendClient({ baseUrl: mock.url });
     const cwd = await mkdtemp(join(tmpdir(), "novidia-new-"));
     const session = await client.createSession({ title: "Initial", workspace: cwd });
@@ -647,6 +798,7 @@ describe("slash commands & autocomplete", () => {
       }));
       await waitFor(() => {
         expect(stripAnsi(output)).toContain("  ❯ hello");
+        expect(stripAnsi(output)).toContain("Resposta salva no histórico.");
         if (process.stdout.isTTY && !process.env.NO_COLOR) {
           expect(output).toContain("\x1b[48;2;64;53;42m  \x1b[38;2;242;242;242m❯ hello");
         }
@@ -676,17 +828,25 @@ describe("slash commands & autocomplete", () => {
     const client = new NovidiaBackendClient({ baseUrl: mock.url });
     const cwd = "/tmp/novidia-preview";
     const session = await client.createSession({ title: "Preview", workspace: cwd });
+    session.messages.push({ id: "saved", role: "assistant", text: "", blocks: [
+      { type: "text", text: "Antes." },
+      { type: "tool_call", name: "bash", arguments: { command: "pwd" } },
+      { type: "tool_result", content: "Resultado salvo" },
+      { type: "text", text: "Depois." },
+    ] });
     const tui = new NovidiaTui({ client, session, cwd, gitBranch: "main", model: "orchestrator", approvalMode: "yolo" });
     const ready = Promise.withResolvers<void>();
     let input = (_: string) => {};
     let resize = () => {};
     let screen: string[] = [];
+    let rawOutput = "";
     const noop = () => {};
     const terminal = {
       start: (handler, redraw) => { input = handler; resize = redraw; ready.resolve(); },
       write: (data) => {
+        rawOutput += data;
         for (const match of data.matchAll(/\x1b\[(\d+);1H\x1b\[2K([^]*?)(?=\x1b\[\d+;\d+H|\x1b\[\?25[hl]|\x1b\[\?2026l|$)/g)) {
-          screen[Number(match[1]) - 1] = stripAnsi(match[2]);
+          screen[Number(match[1]) - 1] = stripAnsi(match[2]).replaceAll("\x1b]8;;\x07", "");
         }
       },
       columns: 80, rows: 24, kittyProtocolActive: false,
@@ -700,12 +860,29 @@ describe("slash commands & autocomplete", () => {
     const frame = () => screen.join("\n");
     try {
       await Promise.race([ready.promise, run]);
+      await waitFor(() => {
+        expect(frame()).toContain("▸ 1 tool call");
+        expect(frame()).not.toContain("Resultado salvo");
+      });
+      input("\x0f");
+      await waitFor(() => {
+        expect(frame()).toContain("Resultado salvo");
+        expect(frame().indexOf("Resultado salvo")).toBeGreaterThan(frame().indexOf("Antes."));
+        expect(frame().indexOf("Depois.")).toBeGreaterThan(frame().indexOf("Resultado salvo"));
+      });
+      input("\x0f");
       input("draft");
       await waitFor(() => expect(frame()).toContain("draft"));
-      const approval = { id: "approval-key", tool: "run_command", arguments: { command: "git status" } };
+      const approval = { id: "approval-key", tool: "run_command", arguments: { command: `printf "%s" "${"x".repeat(140)}" && git status --short` } };
       send("approval.requested", approval);
       await waitFor(() => {
-        expect(frame()).toContain("[a] Always in session");
+        expect(frame()).toContain("[a] Allow for session");
+        expect(frame()).toContain("[y] Approve once");
+        expect(frame()).toContain("status --short");
+        expect(rawOutput).not.toContain("NaN");
+        if (process.stdout.isTTY && !process.env.NO_COLOR) {
+          expect(rawOutput).toContain("\x1b[38;2;216;170;109m");
+        }
         expect(frame()).not.toContain("draft");
       });
       mock.state.rejectApprovals = true;
@@ -732,6 +909,56 @@ describe("slash commands & autocomplete", () => {
         expect(mock.state.approvalOutcomes.at(-1)).toMatchObject({ id: "approval-click", decision: "deny" });
         expect(frame()).not.toContain("Approval Required");
       });
+
+      send("assistant.delta", { text: "Vou conferir." });
+      send("tool.called", { name: "bash", arguments: { command: "git status" } });
+      send("tool.result", { text: "Resultado da verificação" });
+      send("tool.called", { name: "bash", arguments: { command: "pwd" } });
+      const clickTools = () => {
+        const row = screen.findIndex((line) => line.includes("2 tool calls"));
+        const column = screen[row]!.indexOf("2 tool calls") + 1;
+        input(`\x1b[<0;${column};${row + 1}M`);
+        input(`\x1b[<0;${column};${row + 1}m`);
+      };
+      await waitFor(() => {
+        expect(frame()).toContain("▸ 2 tool calls");
+        expect(frame()).not.toContain("Resultado da verificação");
+      });
+      clickTools();
+      await waitFor(() => expect(frame()).toContain("Resultado da verificação"));
+      clickTools();
+      await waitFor(() => expect(frame()).not.toContain("Resultado da verificação"));
+      send("assistant.delta", { text: "Verificação " });
+      send("assistant.delta", { text: "concluída." });
+      send("agent.finished", { reason: "Completed" });
+      await waitFor(() => {
+        expect(frame()).toContain("Vou conferir.");
+        expect(frame()).toContain("Verificação concluída.");
+        const transcript = frame();
+        const result = transcript.indexOf("▸ 2 tool calls");
+        expect(result).toBeGreaterThan(transcript.indexOf("Vou conferir."));
+        expect(transcript.indexOf("Verificação concluída.")).toBeGreaterThan(result);
+      });
+
+      send("assistant.delta", { text: Array.from({ length: 60 }, (_, i) => `Line ${i}`).join("\n") });
+      await waitFor(() => expect(frame()).toContain("Line 59"));
+      for (const action of ["\x1bb", "\x1b", "click"]) {
+        input("\x1b[5~");
+        await waitFor(() => expect(frame()).toContain("↓ Latest"));
+        if (action === "click") {
+          const row = screen.findIndex((line) => line.includes("↓ Latest"));
+          const column = screen[row]!.indexOf("Latest") + 1;
+          input(`\x1b[<0;${column};${row + 1}M`);
+          input(`\x1b[<0;${column};${row + 1}m`);
+        } else {
+          input(action);
+        }
+        await waitFor(() => {
+          expect(frame()).toContain("Line 59");
+          expect(frame()).not.toContain("↓ Latest");
+          expect(frame()).toContain("draft");
+        });
+      }
 
     } finally {
       tui.close();
@@ -830,6 +1057,7 @@ describe("slash commands & autocomplete", () => {
     let currentModel = "orchestrator";
     let currentMode: ApprovalMode = "normal";
     let planMode = false;
+    let goal: string | undefined;
     let quitCalled = false;
 
     const ctx: SlashCommandContext = {
@@ -847,6 +1075,9 @@ describe("slash commands & autocomplete", () => {
       get planMode() {
         return planMode;
       },
+      get goal() {
+        return goal;
+      },
       color: false,
       setSession: (s) => {
         currentSession = s;
@@ -859,6 +1090,9 @@ describe("slash commands & autocomplete", () => {
       },
       setPlanMode: (p) => {
         planMode = p;
+      },
+      setGoal: (g) => {
+        goal = g;
       },
       print: (txt) => outputs.push(txt),
       printError: (txt) => errors.push(txt),
@@ -897,6 +1131,19 @@ describe("slash commands & autocomplete", () => {
       expect(planMode).toBe(true);
       await executeSlashCommand(ctx, "/plan review this change");
       expect(mock.state.sentMessages.at(-1)).toMatchObject({ text: "review this change", planMode: true });
+
+      await executeSlashCommand(ctx, "/goal");
+      expect(outputs.at(-1)).toContain("No goal set");
+      await executeSlashCommand(ctx, "/goal Ship the release");
+      expect(goal).toBe("Ship the release");
+      expect(outputs.at(-1)).toContain("Goal set: Ship the release");
+      expect(mock.state.sentMessages.at(-1)?.text).toContain("set_goal");
+      expect(mock.state.sentMessages.at(-1)?.text).toContain("Ship the release");
+      await executeSlashCommand(ctx, "/goal");
+      expect(outputs.at(-1)).toContain("Goal: Ship the release");
+      await executeSlashCommand(ctx, "/goal clear");
+      expect(goal).toBeUndefined();
+      expect(mock.state.sentMessages.at(-1)?.text).toContain("paused");
 
       await executeSlashCommand(ctx, "/compact");
       expect(mock.state.sentMessages.some((m) => m.text === "/compact")).toBe(true);
@@ -1169,6 +1416,7 @@ describe("/update and TUI update notice", () => {
         setModel: () => {},
         setApprovalMode: () => {},
         setPlanMode: () => {},
+        setGoal: () => {},
         setShowTools: () => {},
         print: (msg) => outputs.push(msg),
         printError: (msg) => errors.push(msg),
