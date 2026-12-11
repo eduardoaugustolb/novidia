@@ -11,6 +11,14 @@ use novidia_agent::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
 use novidia_skill::{SkillCatalog, render_catalog_block, render_skill_content};
 use serde_json::{Value, json};
 
+pub(crate) fn model_skills(catalog: &SkillCatalog) -> Vec<&novidia_skill::Skill> {
+    catalog
+        .list()
+        .into_iter()
+        .filter(|skill| skill.invocation.model_invocable)
+        .collect()
+}
+
 /// Tool that lists and loads the skills of the harness.
 pub struct SkillTool {
     catalog: Arc<SkillCatalog>,
@@ -72,7 +80,7 @@ impl Tool for SkillTool {
             .to_owned();
         match action.as_str() {
             "list" => {
-                let skills = self.catalog.list();
+                let skills = model_skills(&self.catalog);
                 if skills.is_empty() {
                     return Ok(ToolOutput::text("Nenhuma skill disponível."));
                 }
@@ -83,9 +91,15 @@ impl Tool for SkillTool {
                     .get("name")
                     .and_then(Value::as_str)
                     .ok_or_else(|| ToolError::new("a ação `load` exige o campo `name`"))?;
-                let skill = self.catalog.get(name).ok_or_else(|| {
-                    ToolError::new(format!("a skill `{name}` não existe no catálogo"))
-                })?;
+                let skill = self
+                    .catalog
+                    .get(name)
+                    .filter(|skill| skill.invocation.model_invocable)
+                    .ok_or_else(|| {
+                        ToolError::new(format!(
+                            "a skill `{name}` não está disponível para invocação pelo modelo"
+                        ))
+                    })?;
                 Ok(ToolOutput::text(render_skill_content(skill)))
             }
             other => Err(ToolError::new(format!(

@@ -70,12 +70,12 @@ pub async fn apply_spill_policy(spill_dir: &Path, mut output: ToolOutput) -> Too
         full_text
     } else {
         format!(
-            "{}\n\n... [output spilled: {} bytes saved to {}; inspect slices with run_command (`sed -n '1,120p' {}` or `tail -n 100 {}`)] ...\n\n{}",
-            &full_text[..head_end],
+            "... [output spilled: {} bytes saved to {}; inspect slices with run_command (`sed -n '1,120p' {}` or `tail -n 100 {}`)] ...\n\n{}\n\n{}",
             total_bytes,
             spill_path.display(),
             spill_path.display(),
             spill_path.display(),
+            &full_text[..head_end],
             &full_text[tail_start..]
         )
     };

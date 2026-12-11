@@ -83,6 +83,64 @@ async fn stops_replayed_tool_calls_even_with_new_ids_and_interleaving() {
 }
 
 #[tokio::test]
+async fn nudges_then_stops_distinct_unknown_tools_without_progress() {
+    let provider = Arc::new(FakeProvider::new(
+        (0..4)
+            .map(|index| vec![ProviderEvent::ToolCall {
+                call: ToolCall::new(index.to_string(), format!("invented_{index}"), json!({})),
+            }])
+            .collect(),
+    ));
+    let outcome = AgentLoop::new(
+        Arc::new(MemorySession::new()),
+        provider.clone(),
+        Default::default(),
+        Policy::Auto,
+    )
+    .run()
+    .await
+    .expect("stop hallucinated tools");
+    assert_eq!(outcome.reason, FinishReason::ToolLoop);
+    assert_eq!(outcome.iterations, 4);
+    assert!(provider.requests()[2].messages.iter().any(|message| {
+        message.role == Role::System && message.text().contains("sem progresso")
+    }));
+}
+
+#[tokio::test]
+async fn allows_the_same_check_again_after_a_successful_edit() {
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![
+            ProviderEvent::ToolCall { call: ToolCall::new("1", "run_command", json!({"text": "verify"})) },
+            ProviderEvent::ToolCall { call: ToolCall::new("duplicate", "run_command", json!({"text": "verify"})) },
+        ],
+        vec![ProviderEvent::ToolCall { call: ToolCall::new("2", "run_command", json!({"text": "verify"})) }],
+        vec![ProviderEvent::ToolCall { call: ToolCall::new("3", "edit_file", json!({"text": "fix"})) }],
+        vec![ProviderEvent::ToolCall { call: ToolCall::new("4", "run_command", json!({"text": "verify"})) }],
+        vec![ProviderEvent::TextDelta { text: "Verificado".to_owned() }],
+    ]));
+    let registry = novidia_agent::ToolRegistry::new();
+    let checks = Arc::new(AtomicUsize::new(0));
+    for (name, counter) in [("run_command", checks.clone()), ("edit_file", Arc::default())] {
+        registry.register(Arc::new(FunctionTool::new(
+            name, "Fake workspace tool", json!({"type": "object"}), false,
+            move |_, _| {
+                let counter = counter.clone();
+                async move {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    Ok(ToolOutput::text("ok"))
+                }
+            },
+        ))).expect("register");
+    }
+    let outcome = AgentLoop::new(
+        Arc::new(MemorySession::new()), provider, registry, Policy::Auto,
+    ).run().await.expect("complete");
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(checks.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
 async fn plan_mode_changes_model_context_without_rewriting_the_user_message() {
     let session = MemorySession::new();
     session.append(ChatMessage::user("Rever o fluxo")).await.expect("append");

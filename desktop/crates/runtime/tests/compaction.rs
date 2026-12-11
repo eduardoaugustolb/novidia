@@ -263,7 +263,7 @@ async fn compact_command_rejects_arguments() {
 }
 
 #[tokio::test]
-async fn compacts_automatically_when_the_budget_is_exceeded() {
+async fn budget_pressure_preserves_the_session_history_without_summarizing() {
     let (store, session_id) = session_with_store().await;
     let recorder = Arc::new(RecordingPublisher::default());
     let publisher: Arc<dyn EventPublisher> = recorder.clone();
@@ -303,17 +303,11 @@ async fn compacts_automatically_when_the_budget_is_exceeded() {
     ));
 
     let history = sink.history().await.expect("history");
-    assert!(history.len() < 8);
-    assert!(
-        history
-            .iter()
-            .any(|message| message.text().contains("Resumo da conversa anterior:")),
-        "o histórico devolvido ao modelo traz o resumo"
-    );
+    assert_eq!(history.len(), 8);
 
     let persisted = store.open_session(&session_id).await.expect("session");
-    assert!(persisted.messages.len() < 8);
-    assert!(recorder.kinds().iter().any(|kind| kind == COMPACTED_EVENT));
+    assert_eq!(persisted.messages.len(), 8);
+    assert!(!recorder.kinds().iter().any(|kind| kind == COMPACTED_EVENT));
 }
 
 #[tokio::test]

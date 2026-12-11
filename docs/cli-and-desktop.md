@@ -72,6 +72,12 @@ Use `@arquivo` para incluir um arquivo do workspace no contexto e `$skill` para 
 
 O comando `/plan` da CLI e o botão **Plano** do Desktop enviam a mesma opção de planejamento ao harness. A opção acompanha cada envio. Ela orienta o modelo a investigar e propor um plano com ações de leitura. As permissões das ferramentas seguem o modo de aprovação da sessão.
 
+No início de um turno na CLI ou no Desktop, o modelo recebe os nomes e resumos das skills disponíveis para invocação automática no workspace. Quando uma skill se aplica, o modelo pode carregar suas instruções completas pela ferramenta `skill`. Uma skill com `disable-model-invocation: true` fica fora desse catálogo e pode ser invocada pelo usuário se aceitar invocação direta.
+
+O runtime poda saídas grandes de ferramentas na cópia enviada ao modelo e mascara observações antigas quando o histórico estimado passa de 32 mil tokens. O histórico salvo permanece disponível. Use `/compact` para substituir intencionalmente o histórico por uma versão resumida. O proxy usa 32 mil tokens estimados como alvo de redução e, quando conhece a janela do modelo, reserva espaço para a saída e aproveita a capacidade restante do modelo. Os logs do proxy registram tamanho da entrada, fila, primeiro evento e primeira saída após o despacho.
+
+O runtime bloqueia chamadas duplicadas no mesmo lote e limita repetições ao longo do turno. Após duas rodadas de falhas ou observações repetidas, orienta o modelo a mudar de abordagem ou explicar o bloqueio. Se a estagnação continuar, encerra o turno como incompleto. Uma edição por uma ferramenta de arquivo permite repetir leituras e verificações do estado alterado.
+
 ## App Desktop Nativo (`desktop/app`, gpUI)
 
 Construído em Rust com **gpUI** (sem Electron, sem navegador embutido) com a [paleta Novidia](../brand/README.md): carvão (`#171717`), superfícies em grafite (`#202020`) e acento cinza-claro (`#C6C6C6`). A variante clara usa a mesma escala neutra com contraste invertido:

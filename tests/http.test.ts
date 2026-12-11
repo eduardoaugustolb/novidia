@@ -30,6 +30,38 @@ function sse(chunks: any[]): Step[] {
 const post = (handler: (request: Request) => Promise<Response>, path: string, payload: object) =>
   handler(new Request("http://localhost/v1/" + path, { method: "POST", body: JSON.stringify({ model, ...payload }) }));
 
+test("aplica a janela em cache ao payload NVIDIA sem buscar metadados durante a geração", async () => {
+  const originalFetch = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = Object.assign(async () => {
+    fetches++;
+    return new Response('{"specifications":{"contextLength":16000}}');
+  }, originalFetch);
+  try {
+    const { predict, calls } = stub([sse([
+      { choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] },
+    ])]);
+    const handler = createHandler({} as BrowserContext, predict);
+    const catalog = await handler(new Request("http://localhost/v1/models"));
+    expect(catalog.status).toBe(200);
+    const warmedFetches = fetches;
+    expect(warmedFetches).toBeGreaterThan(0);
+    const messages = [
+      { role: "user", content: "Objetivo" },
+      { role: "assistant", content: "x".repeat(50_000) },
+      ...Array.from({ length: 8 }, (_, i) => ({ role: "assistant", content: `Passo ${i}` })),
+      { role: "user", content: "Valide o resultado." },
+    ];
+    const response = await post(handler, "chat/completions", { messages, max_tokens: 2_000 });
+    expect(response.status).toBe(200);
+    expect(fetches).toBe(warmedFetches);
+    expect(calls[0].payload.messages.at(-1)).toEqual(messages.at(-1));
+    expect(calls[0].payload.messages).not.toContainEqual(messages[1]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("preserva ferramentas e traduz a ida e volta de tool use", async () => {
   const schema = { type: "object", properties: { label: { type: "string" } } };
   const definition = { name: "lookup_number", input_schema: schema };
