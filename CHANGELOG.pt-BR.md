@@ -10,6 +10,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- As respostas do assistente são renderizadas como Markdown visual no chat da CLI (títulos, ênfase, blocos de código, listas, citações, links e tabelas), durante o streaming e ao reabrir a sessão.
+- `/goal <objetivo>` define o objetivo da sessão (mostrado com `/goal`, encerrado com `/goal clear`); o objetivo vive no estado compartilhado do planner e é reinjetado como contexto a cada turno.
+- Nova tool `wait`: bloqueia em um job em segundo plano, em um arquivo ou em um webhook local descartável (`webhook_open`/`webhook_await`), sempre com teto de `timeout_ms`, em vez de loops de polling. As descrições de `job_start` agora ensinam o padrão de segundo plano para comandos longos.
+- Subagentes em paralelo: `delegate(background=true)` cria filhos que executam concorrentemente e devolve o `child_id` na hora; a nova tool `subagent_wait` coleta resultados com timeout, e `subagent_message` coordena filhos em execução, inclusive autonomamente entre irmãos.
+
+- Ao rolar para cima, clique em **↓ Latest** ou pressione **Alt+B** ou **Esc** para voltar ao fim e acompanhar as novas mensagens.
+
+- A CLI gera títulos padrão a partir do primeiro prompt, mostra os IDs em `/sessions`, imprime o comando de retomada ao sair e lembra modelo e modo Plano por diretório de trabalho.
+
 - A CLI/TUI ganhou uma tela inicial própria: gravura do canivete em braille, centralizada e alinhada à baseline do terminal, saudação `What should we build today?` e a diretriz `A pocketknife for local AI.` A gravura é revelada linha a linha na abertura como assinatura visual (desativável com `NO_MOTION=1`).
 - O composer tem moldura arredondada em bronze, placeholder e uma linha de atalhos. As mensagens do usuário aparecem em blocos com fundo bronze escuro e rótulo `You`, e a marca na barra de status tem um brilho periódico que respeita `NO_MOTION=1`.
 - `Ctrl+V` cola texto ou anexa imagens PNG no composer. `Esc` remove a última imagem do rascunho.
@@ -19,6 +28,18 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - A CLI lista skills com `/skills`, oferece `/skill:<nome>` no autocomplete e usa o runtime compartilhado do Desktop para aplicar as instruções à sessão.
 
 ### Corrigido
+
+- Na CLI, chamadas de ferramentas consecutivas aparecem recolhidas durante a conversa e ao reabrir a sessão. Clique na contagem para ver as chamadas e os resultados ou use Ctrl+O para expandir ou recolher todos os grupos.
+
+- O comando `/sessions` lista primeiro a conversa com a mensagem de usuário ou assistente mais recente. No início do texto, ↑ recupera prompts enviados no chat ativo.
+
+- O terminal mantém as respostas do assistente e as saídas das ferramentas em ordem, inclusive a conclusão após as ferramentas terminarem.
+
+- O painel de aprovação do terminal exibe as cores corretamente, mostra o comando de shell completo e facilita a leitura das três decisões.
+
+- O seletor interativo de `/sessions` voltou a abrir e permite navegar pelo teclado.
+
+- O Kimi repete até cinco vezes após HTTP 503 da origem, com no máximo cinco segundos de espera acumulada antes de devolver o erro.
 
 - O harness sinaliza respostas vazias persistentes, streams interrompidos e limite de rodadas. Comandos distintos com saída idêntica podem avançar e verificações podem ser repetidas após outra ação no shell.
 

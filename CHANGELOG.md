@@ -10,6 +10,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Added
 
+- Assistant replies render as visual Markdown in the CLI chat (headings, emphasis, code blocks, lists, quotes, links and tables), during streaming and when reopening a session.
+- `/goal <objective>` sets the session goal (shown with `/goal`, ended with `/goal clear`); the goal lives in the shared planner state and is re-injected as context on every turn.
+- New `wait` tool: block on a background job, a file, or a one-shot local webhook (`webhook_open`/`webhook_await`), always bounded by `timeout_ms`, instead of polling loops. `job_start` descriptions now teach the background pattern for long-running commands.
+- Parallel subagents: `delegate(background=true)` spawns children that run concurrently and return a `child_id` immediately; the new `subagent_wait` tool collects results with a timeout, and `subagent_message` coordinates running children, including autonomously between siblings.
+
+- After scrolling up, click **↓ Latest** or press **Alt+B** or **Esc** to jump to the end and follow incoming messages.
+
+- The CLI derives default chat titles from the first prompt, shows chat IDs in `/sessions`, prints a resume command on exit, and remembers the model and Plan mode per working directory.
+
 - The CLI/TUI gained its own home screen: the pocketknife engraving in braille, centered and aligned to the terminal baseline, the greeting `What should we build today?` and the tagline `A pocketknife for local AI.` The engraving is revealed line by line on opening as a visual signature (can be disabled with `NO_MOTION=1`).
 - The composer has a rounded bronze frame, a placeholder and a shortcut row. User messages appear in blocks with a dark bronze background and the `You` label, and the brand in the status bar has a periodic glow that respects `NO_MOTION=1`.
 - `Ctrl+V` pastes text or attaches PNG images in the composer. `Esc` removes the last image from the draft.
@@ -19,6 +28,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 - The CLI lists skills with `/skills`, offers `/skill:<name>` in autocomplete and uses the Desktop's shared runtime to apply the instructions to the session.
 
 ### Fixed
+
+- In the CLI, consecutive tool calls are collapsed during streaming and when reopening a session. Click the count to see calls and results, or press Ctrl+O to expand or collapse all groups.
+
+- The `/sessions` command lists conversations by their latest user or assistant message, newest first. At the start of the input, ↑ recalls prompts sent in the active chat.
+
+- The terminal keeps assistant replies and tool output in order, including the final reply after tools finish.
+
+- The terminal approval panel displays valid colors, shows the full shell command, and makes the three decisions easier to scan.
+
+- The interactive `/sessions` picker opens again and supports keyboard navigation.
+
+- Kimi retries upstream HTTP 503 up to five times with at most five seconds of total retry delay before returning the error.
 
 - The harness signals persistent empty responses, interrupted streams and the round limit. Distinct commands with identical output can advance, and checks can be repeated after another action in the shell.
 

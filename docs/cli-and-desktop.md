@@ -16,7 +16,23 @@ The composer has a rounded bronze frame, a placeholder and a shortcut line. Sent
 
 `Ctrl+V` pastes text or adds PNG images to the draft, with a total limit of 1 MiB per send. On Linux, the TUI uses `wl-paste` on Wayland or `xclip` on X11. The image only leaves the TUI when the message is sent, when it travels as base64 to the configured backend. The host writes the files to `attachments/` in the workspace and makes the path and metadata available to the agent.
 
-`/new` clears the displayed history and returns to the new session home. `/sessions <id>` does the same and rehydrates the messages of the chosen session.
+`/new` opens a fresh conversation. A conversation with a default title takes up to 150 characters from the first user prompt. The `/sessions` picker shows each title with its session ID. `/sessions <id>` switches directly to that conversation. On exit, the CLI prints `novidia --session <id>` to reopen the active chat with its saved history.
+
+The `/sessions` command lists conversations by their latest user or assistant message, newest first. At the start of the input, ↑ recalls prompts sent in the active chat.
+
+In the CLI, consecutive tool calls are collapsed during streaming and when reopening a session. Click the count to see calls and results, or press Ctrl+O to expand or collapse all groups.
+
+After scrolling up, click **↓ Latest** or press **Alt+B** or **Esc** to jump to the end and follow incoming messages.
+
+Assistant replies render as visual Markdown in the chat, during streaming and when a session is reopened: headings, bold/italic/strikethrough, inline code, fenced code blocks with a side bar, lists and task lists, blockquotes, rules, links and tables wrap to the current terminal width (`NO_COLOR` disables styling right away, structure stays).
+
+`/goal <objective>` sets the current session goal, `/goal` shows it and `/goal clear` ends it. The goal is kept in the shared planner state, shown in the Desktop **Plano** panel, and re-injected as context on every turn, so the agent keeps working toward it across messages and records progress with the `progress` tool only with real evidence.
+
+Long-running work no longer needs polling loops. `job_start` runs a command in the background and returns a job id right away; `wait` blocks on events instead of polling — `wait(mode="job", job_id=…)`, `wait(mode="file", path=…, contains=…)`, or a one-shot local webhook (`wait(mode="webhook_open")` returns a loopback URL to hand to the external service, then `wait(mode="webhook_await", id=…)`). Every wait takes `timeout_ms`: on timeout it returns the current state so the agent can inspect, change strategy or declare the blocker instead of staying stuck. `job_inspect` reads output so far and `job_kill` stops a job.
+
+Delegation runs in parallel. `delegate` with `background=true` spawns a subagent and returns its `child_id` immediately; several `delegate(background=true)` calls run at the same time while the parent keeps working. `subagent_wait` (also time-bounded) collects each child's final answer, `subagent_message` delivers follow-ups to a running child — including between sibling subagents, which coordinate autonomously through the ids in `subagent_list` and report to the parent through their final answers — and `subagent_interrupt` stops a child's current turn. The tool descriptions teach this pattern to the model.
+
+The CLI saves the interactive model and Plan mode by working directory when it exits. Preferences live locally in `$NOVIDIA_HOME/cli/workspaces/` (`~/.novidia/cli/workspaces/` by default). `--model` overrides the saved model. Approval mode remains a shared backend setting.
 
 ### Command-line options
 
@@ -55,13 +71,14 @@ bun run cli --prompt "Explain backend/backend-hub.ts" --model orchestrator
 | Command | Aliases | Purpose |
 | --- | --- | --- |
 | `/new [title]` | — | Creates a new session in the current workspace |
-| `/sessions [id]` | `/session` | Lists workspace sessions or switches to the given session |
+| `/sessions [id]` | `/session` | Opens the workspace session picker (↑/↓, Enter, Esc) or switches by ID or list number |
 | `/model [id]` | `/m` | Switches the active model or opens the picker |
 | `/skills` | — | Refreshes and lists the skills that accept direct invocation |
 | `/skill:<name> [arguments]` | — | Sends the invocation to the current session with the active model |
 | `/mode [normal\|accept_edits\|yolo]` | `/approval` | Shows or changes the tool approval mode |
 | `/btw <question>` | — | Asks a side question without interrupting the main session |
 | `/plan [on\|off\|task]` | — | Toggles plan mode or requests an implementation plan |
+| `/goal [objective\|show\|clear]` | — | Sets, shows or clears the current session goal |
 | `/compact` | — | Compacts the session's conversation history |
 | `/diff` | — | Shows the file diffs recorded in the current session |
 | `/backend` | `/status` | Inspects the shared backend and orchestrator state |

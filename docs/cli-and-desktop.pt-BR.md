@@ -16,7 +16,23 @@ O composer tem moldura arredondada em bronze, placeholder e uma linha de atalhos
 
 `Ctrl+V` cola texto ou adiciona imagens PNG ao rascunho, com limite total de 1 MiB por envio. No Linux, a TUI usa `wl-paste` no Wayland ou `xclip` no X11. A imagem só sai da TUI ao enviar a mensagem, quando segue em base64 para o backend configurado. O host grava os arquivos em `attachments/` no workspace e disponibiliza ao agente o caminho e os metadados.
 
-`/new` limpa o histórico exibido e volta para a home da nova sessão. `/sessions <id>` faz o mesmo e reidrata as mensagens da sessão escolhida.
+`/new` abre uma conversa nova. Uma conversa com título padrão usa até 150 caracteres do primeiro prompt do usuário. O seletor de `/sessions` mostra o título e o ID de cada sessão. `/sessions <id>` abre a conversa diretamente. Ao sair, a CLI imprime `novidia --session <id>` para retomar o chat ativo com o histórico salvo.
+
+O comando `/sessions` lista primeiro a conversa com a mensagem de usuário ou assistente mais recente. No início do texto, ↑ recupera prompts enviados no chat ativo.
+
+Na CLI, chamadas de ferramentas consecutivas aparecem recolhidas durante a conversa e ao reabrir a sessão. Clique na contagem para ver as chamadas e os resultados ou use Ctrl+O para expandir ou recolher todos os grupos.
+
+Ao rolar para cima, clique em **↓ Latest** ou pressione **Alt+B** ou **Esc** para voltar ao fim e acompanhar as novas mensagens.
+
+As respostas do assistente são renderizadas como Markdown visual no chat, durante o streaming e ao reabrir a sessão: títulos, negrito/itálico/tachado, código inline, blocos de código com barra lateral, listas e listas de tarefas, citações, linhas horizontais, links e tabelas respeitam a largura atual do terminal (`NO_COLOR` desliga o estilo na hora, a estrutura permanece).
+
+`/goal <objetivo>` define o objetivo atual da sessão, `/goal` o mostra e `/goal clear` o encerra. O objetivo fica no estado compartilhado do planner, aparece no painel **Plano** do Desktop e é reinjetado como contexto a cada turno, para o agente seguir trabalhando nele entre mensagens e registrar progresso com a tool `progress` somente com evidência real.
+
+Trabalhos longos não precisam mais de loops de polling. `job_start` executa um comando em segundo plano e devolve o id na hora; `wait` bloqueia em eventos em vez de sondar — `wait(mode="job", job_id=…)`, `wait(mode="file", path=…, contains=…)` ou um webhook local descartável (`wait(mode="webhook_open")` devolve uma URL loopback para entregar ao serviço externo, depois `wait(mode="webhook_await", id=…)`). Toda espera aceita `timeout_ms`: no estouro, devolve o estado atual para o agente inspecionar, mudar de estratégia ou declarar o bloqueio em vez de ficar travado. `job_inspect` lê a saída até o momento e `job_kill` encerra um job.
+
+A delegação executa em paralelo. `delegate` com `background=true` cria um subagente e devolve seu `child_id` na hora; várias chamadas `delegate(background=true)` rodam ao mesmo tempo enquanto o pai segue trabalhando. `subagent_wait` (também com teto de tempo) coleta a resposta final de cada filho, `subagent_message` entrega continuações a um filho em execução — inclusive entre subagentes irmãos, que se coordenam autonomamente pelos ids em `subagent_list` e reportam ao pai pelas respostas finais — e `subagent_interrupt` para o turno atual de um filho. As descrições das tools ensinam esse padrão ao modelo.
+
+A CLI salva o modelo interativo e o modo Plano por diretório de trabalho ao sair. As preferências ficam localmente em `$NOVIDIA_HOME/cli/workspaces/` (`~/.novidia/cli/workspaces/` por padrão). A opção `--model` tem prioridade. O modo de aprovação continua sendo uma configuração compartilhada do backend.
 
 ### Opções de linha de comando
 
@@ -55,13 +71,14 @@ bun run cli --prompt "Explique backend/backend-hub.ts" --model orchestrator
 | Comando | Aliases | Finalidade |
 | --- | --- | --- |
 | `/new [título]` | — | Cria uma nova sessão no workspace atual |
-| `/sessions [id]` | `/session` | Lista sessões do workspace ou troca para a sessão informada |
+| `/sessions [id]` | `/session` | Abre o seletor de sessões do workspace (↑/↓, Enter, Esc) ou troca por ID ou número da lista |
 | `/model [id]` | `/m` | Troca o modelo ativo ou abre o seletor |
 | `/skills` | — | Atualiza e lista as skills que aceitam invocação direta |
 | `/skill:<nome> [argumentos]` | — | Envia a invocação à sessão atual com o modelo ativo |
 | `/mode [normal\|accept_edits\|yolo]` | `/approval` | Exibe ou altera o modo de aprovação de ferramentas |
 | `/btw <pergunta>` | — | Faz uma pergunta lateral sem interromper a sessão principal |
 | `/plan [on\|off\|tarefa]` | — | Alterna modo planejamento ou solicita um plano de implementação |
+| `/goal [objetivo\|show\|clear]` | — | Define, mostra ou encerra o objetivo atual da sessão |
 | `/compact` | — | Compacta o histórico de conversa da sessão |
 | `/diff` | — | Mostra os diffs de arquivos gravados na sessão atual |
 | `/backend` | `/status` | Inspeciona o estado do backend compartilhado e do orquestrador |

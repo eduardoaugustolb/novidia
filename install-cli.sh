@@ -178,7 +178,7 @@ ensure_repo_tree() {
   fi
   SRC_TREE="$TMP_DIR/repo"
   if [[ -n "$FROM_REPO" ]]; then
-    [[ -d "$FROM_REPO" && -f "$FROM_REPO/cli/src/index.ts" ]] || {
+    [[ -d "$FROM_REPO" && -f "$FROM_REPO/tui/src/index.ts" ]] || {
       echo "Repositório local inválido em --from-repo: $FROM_REPO" >&2
       exit 1
     }
@@ -202,7 +202,17 @@ ensure_repo_tree() {
 }
 
 backend_is_installed() {
-  [[ -f "$BACKEND_DIR/src/cli.ts" && -f "$BACKEND_DIR/package.json" && -d "$BACKEND_DIR/node_modules" ]]
+  [[ -f "$BACKEND_DIR/package.json" && -d "$BACKEND_DIR/node_modules" ]] || return 1
+  [[ -f "$BACKEND_DIR/backend/cli.ts" || -f "$BACKEND_DIR/src/cli.ts" ]]
+}
+
+# Entrada do servidor no layout instalado (novo: backend/cli.ts; legado: src/cli.ts).
+backend_entry() {
+  if [[ -f "$BACKEND_DIR/backend/cli.ts" ]]; then
+    printf 'backend/cli.ts\n'
+  else
+    printf 'src/cli.ts\n'
+  fi
 }
 
 backend_revision_file() {
@@ -266,10 +276,11 @@ if [[ ! -x "\$BUN_EXEC" ]]; then
   BUN_EXEC="\$(command -v bun || echo "\$HOME/.bun/bin/bun")"
 fi
 cd "$BACKEND_DIR"
+BACKEND_ENTRY="$(backend_entry)"
 if [[ \$# -eq 0 ]]; then
-  exec "\$BUN_EXEC" src/cli.ts serve --all-accounts
+  exec "\$BUN_EXEC" "\$BACKEND_ENTRY" serve --all-accounts
 fi
-exec "\$BUN_EXEC" src/cli.ts "\$@"
+exec "\$BUN_EXEC" "\$BACKEND_ENTRY" "\$@"
 EOF
   chmod +x "$BACKEND_WRAPPER"
 }
@@ -300,10 +311,15 @@ ensure_backend() {
   fi
 
   ensure_repo_tree
-  [[ -f "$SRC_TREE/src/cli.ts" && -f "$SRC_TREE/package.json" ]] || {
+  # Novo layout: backend/ + tui/; legado: src/.
+  if [[ -f "$SRC_TREE/backend/cli.ts" ]]; then
+    BACKEND_SRC_DIR="backend"
+  elif [[ -f "$SRC_TREE/src/cli.ts" ]]; then
+    BACKEND_SRC_DIR="src"
+  else
     echo "Arquivos do backend ausentes na fonte baixada." >&2
     exit 1
-  }
+  fi
 
   local stage_dir="$TMP_DIR/backend-stage"
   mkdir -p "$stage_dir"
@@ -311,7 +327,10 @@ ensure_backend() {
   if [[ -f "$SRC_TREE/bun.lock" ]]; then
     cp "$SRC_TREE/bun.lock" "$stage_dir/bun.lock"
   fi
-  cp -R "$SRC_TREE/src" "$stage_dir/src"
+  cp -R "$SRC_TREE/$BACKEND_SRC_DIR" "$stage_dir/$BACKEND_SRC_DIR"
+  if [[ -d "$SRC_TREE/tui" ]]; then
+    cp -R "$SRC_TREE/tui" "$stage_dir/tui"
+  fi
   if [[ -d "$SRC_TREE/dashboard" ]]; then
     cp -R "$SRC_TREE/dashboard" "$stage_dir/dashboard"
   fi
@@ -350,7 +369,7 @@ ensure_backend() {
 ensure_backend
 
 ensure_repo_tree
-[[ -f "$SRC_TREE/cli/src/index.ts" ]] || {
+[[ -f "$SRC_TREE/tui/src/index.ts" ]] || {
   echo "Arquivos da CLI ausentes na fonte baixada." >&2
   exit 1
 }
@@ -358,7 +377,7 @@ ensure_repo_tree
 echo "Instalando cliente CLI em $CLI_DIR..."
 CLI_STAGE="$TMP_DIR/cli-stage"
 mkdir -p "$CLI_STAGE"
-cp -R "$SRC_TREE/cli/src" "$CLI_STAGE/src"
+cp -R "$SRC_TREE/tui/src" "$CLI_STAGE/src"
 if [[ -f "$SRC_TREE/brand/engraving.png" ]]; then
   mkdir -p "$CLI_STAGE/src/brand"
   cp "$SRC_TREE/brand/engraving.png" "$CLI_STAGE/src/brand/engraving.png"

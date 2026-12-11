@@ -180,7 +180,17 @@ find_bun() {
 }
 
 backend_is_installed() {
-  [[ -f "$BACKEND_DIR/src/cli.ts" && -f "$BACKEND_DIR/package.json" && -d "$BACKEND_DIR/node_modules" ]]
+  [[ -f "$BACKEND_DIR/package.json" && -d "$BACKEND_DIR/node_modules" ]] || return 1
+  [[ -f "$BACKEND_DIR/backend/cli.ts" || -f "$BACKEND_DIR/src/cli.ts" ]]
+}
+
+# Entrada do servidor no layout instalado (novo: backend/cli.ts; legado: src/cli.ts).
+backend_entry() {
+  if [[ -f "$BACKEND_DIR/backend/cli.ts" ]]; then
+    printf 'backend/cli.ts\n'
+  else
+    printf 'src/cli.ts\n'
+  fi
 }
 
 backend_revision_file() {
@@ -245,10 +255,11 @@ if [[ ! -x "\$BUN_EXEC" ]]; then
   BUN_EXEC="\$(command -v bun || echo "\$HOME/.bun/bin/bun")"
 fi
 cd "$BACKEND_DIR"
+BACKEND_ENTRY="$(backend_entry)"
 if [[ \$# -eq 0 ]]; then
-  exec "\$BUN_EXEC" src/cli.ts serve --all-accounts
+  exec "\$BUN_EXEC" "\$BACKEND_ENTRY" serve --all-accounts
 fi
-exec "\$BUN_EXEC" src/cli.ts "\$@"
+exec "\$BUN_EXEC" "\$BACKEND_ENTRY" "\$@"
 EOF
   chmod +x "$BACKEND_WRAPPER"
 }
@@ -262,10 +273,10 @@ trap cleanup EXIT
 fetch_repo_tree() {
   local out_dir="$1"
   if [[ -n "$FROM_REPO" ]]; then
-    [[ -d "$FROM_REPO" && -f "$FROM_REPO/src/cli.ts" ]] || {
+  if [[ ! -d "$FROM_REPO" || ( ! -f "$FROM_REPO/backend/cli.ts" && ! -f "$FROM_REPO/src/cli.ts" ) ]]; then
       echo "Repositório local inválido em --from-repo: $FROM_REPO" >&2
       exit 1
-    }
+  fi
     echo "Usando repositório local: $FROM_REPO"
     mkdir -p "$out_dir"
     tar --exclude='.git' --exclude='node_modules' --exclude='.playground' --exclude='desktop/target*' -C "$FROM_REPO" -cf - . | tar -C "$out_dir" -xf -
@@ -325,7 +336,20 @@ ensure_backend() {
   if [[ -f "$src_tree/bun.lock" ]]; then
     cp "$src_tree/bun.lock" "$stage_dir/bun.lock"
   fi
-  cp -R "$src_tree/src" "$stage_dir/src"
+  # Novo layout: backend/ + tui/; legado: src/.
+  local backend_src
+  if [[ -f "$src_tree/backend/cli.ts" ]]; then
+    backend_src="backend"
+  elif [[ -f "$src_tree/src/cli.ts" ]]; then
+    backend_src="src"
+  else
+    echo "Arquivos do backend ausentes na fonte baixada." >&2
+    exit 1
+  fi
+  cp -R "$src_tree/$backend_src" "$stage_dir/$backend_src"
+  if [[ -d "$src_tree/tui" ]]; then
+    cp -R "$src_tree/tui" "$stage_dir/tui"
+  fi
   if [[ -d "$src_tree/dashboard" ]]; then
     cp -R "$src_tree/dashboard" "$stage_dir/dashboard"
   fi
