@@ -371,7 +371,7 @@ fn parse_object(request: &HttpRequest, field: &str) -> Option<Value> {
 }
 
 /// MIME pela extensão do arquivo servido (equivalente ao `Bun.file` do TS).
-fn mime_for_path(path: &std::path::Path) -> String {
+pub(crate) fn mime_for_path(path: &std::path::Path) -> String {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "html" | "htm" => "text/html; charset=utf-8",

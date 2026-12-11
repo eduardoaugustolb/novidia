@@ -86,6 +86,54 @@ async fn start_sobe_geracao_1_e_restart_all_avanca_sem_respawn_no_dashboard() {
 }
 
 #[tokio::test]
+async fn dashboard_assets_do_supervisor_tem_content_type() {
+    // O supervisor é quem serve o painel publicamente; sem Content-Type +
+    // nosniff o navegador mostrava o HTML como texto puro.
+    let dir = std::env::temp_dir().join(format!("novidia-sup-dash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html><title>painel</title>").unwrap();
+    std::fs::write(dir.join("assets").join("style.css"), "body{}").unwrap();
+
+    let calls: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
+    let sup = Supervisor::new(SupervisorOptions {
+        dashboard_dir: dir.clone(),
+        spawn_core: fake_spawn(calls, None),
+        build_dashboard: Arc::new(|| Box::pin(async { Ok(()) })),
+        validate_core: None,
+        drain_timeout_ms: Some(5_000),
+        readiness_timeout_ms: Some(5_000),
+        public_origin: Some("http://127.0.0.1:8788".to_string()),
+    });
+
+    let get = |path: &str| novidia_backend::http::types::HttpRequest {
+        method: "GET".to_string(),
+        url: format!("http://127.0.0.1:8788{path}"),
+        path: path.to_string(),
+        query: Vec::new(),
+        headers: vec![("host".to_string(), "127.0.0.1:8788".to_string())],
+        body: Vec::new(),
+        signal: novidia_backend::proxy::signal::AbortSignal::new(),
+    };
+    let content_type = |resp: &novidia_backend::http::types::HttpResponse| {
+        resp.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| v.clone())
+    };
+
+    let resp = sup.handle_fetch(&get("/")).await.expect("resposta /");
+    assert_eq!(resp.status, 200);
+    assert_eq!(content_type(&resp).as_deref(), Some("text/html; charset=utf-8"));
+
+    let resp = sup.handle_fetch(&get("/assets/style.css")).await.expect("resposta css");
+    assert_eq!(resp.status, 200);
+    assert_eq!(content_type(&resp).as_deref(), Some("text/css; charset=utf-8"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn falha_no_build_do_dashboard_retorna_erro_sem_travar_nem_respawn() {
     let calls: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
     let sup = Supervisor::new(SupervisorOptions {

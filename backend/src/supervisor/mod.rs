@@ -852,6 +852,10 @@ impl Supervisor {
             }
             let data = std::fs::read(&file).unwrap_or_default();
             let mut resp = HttpResponse::new(200, ResponseBody::Bytes(data));
+            resp.headers.push((
+                "content-type".to_string(),
+                crate::http::routes::mime_for_path(&file),
+            ));
             resp.headers.push(("content-security-policy".to_string(), CSP.to_string()));
             resp.headers.push(("x-content-type-options".to_string(), "nosniff".to_string()));
             if pathname == "/" {
