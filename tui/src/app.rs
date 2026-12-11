@@ -2562,8 +2562,10 @@ impl AppInner {
     }
 
     fn check_update_notice(&mut self) {
+        // force=true: olhar o GitHub a cada abertura (o cache de 6h do
+        // backend mostrava release antiga depois de vários pushes no dia).
         if let Some(status) =
-            crate::update::fetch_backend_update_status(&self.client.base_url, false)
+            crate::update::fetch_backend_update_status(&self.client.base_url, true)
         {
             if status.update_available {
                 if let Some(tag) = &status.tag {

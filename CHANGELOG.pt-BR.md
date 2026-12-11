@@ -32,6 +32,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- O aviso de atualização da TUI agora sempre revalida no GitHub ao abrir, em vez de mostrar o status cacheado de 6 horas do backend.
+- O fundo dos balões de mensagem do usuário não vaza mais para as linhas seguintes (o reset de linha era cortado em largura exata do terminal).
 - Os assets do dashboard agora são servidos com `Content-Type` por extensão do arquivo (HTML/CSS/JS/imagens). Sem ele, o navegador mostrava o HTML do painel como texto puro em vez de renderizá-lo.
 - Fechar a janela do Chromium durante um login do Playground não trava mais o backend: os envios CDP agora abortam quando a conexão morre e as páginas reportam fechadas a partir da conexão morta, então o login assistido termina com “O Chromium foi fechado antes de o Playground confirmar o login.” em vez de girar para sempre.
 - A CLI agora lembra o último modelo, o modo Plano e o objetivo por workspace da sessão (salvos imediatamente a cada mudança, inclusive ao retomar com `--session` de outro diretório), e o modo de aprovação persiste nos settings do host em vez de voltar para Normal a cada reinício.

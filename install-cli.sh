@@ -468,6 +468,13 @@ build_backend_from_source() {
   if [[ -d "$SRC_TREE/brand" ]]; then
     cp -R "$SRC_TREE/brand" "$stage_dir/brand"
   fi
+  if [[ -f "$SRC_TREE/package.json" ]]; then
+    local ver
+    ver="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC_TREE/package.json" | head -n 1)"
+    if [[ -n "$ver" ]]; then
+      printf '{"version":"%s"}\n' "$ver" > "$stage_dir/version.json"
+    fi
+  fi
   BACKEND_STAGE_DIR="$stage_dir"
 }
 
@@ -581,6 +588,12 @@ if [[ "$INSTALL_MODE" == "source" || $SKIP_BACKEND -eq 1 ]]; then
   chmod +x "$CLI_STAGE/bin/novidia"
   if [[ -d "$SRC_TREE/brand" ]]; then
     cp -R "$SRC_TREE/brand" "$CLI_STAGE/brand"
+  fi
+  if [[ -f "$SRC_TREE/package.json" ]]; then
+    ver="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC_TREE/package.json" | head -n 1)"
+    if [[ -n "$ver" ]]; then
+      printf '{"version":"%s"}\n' "$ver" > "$CLI_STAGE/version.json"
+    fi
   fi
 fi
 

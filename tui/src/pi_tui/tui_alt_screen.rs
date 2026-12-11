@@ -2112,7 +2112,14 @@ pub fn apply_line_resets_line(line: &str, width: usize) -> String {
     let cleaned = line.replace(CURSOR_MARKER, "");
     let normalized = utils::normalize_terminal_output(&cleaned);
     let with_reset = format!("{}{}", normalized, SEGMENT_RESET);
-    utils::slice_by_column(&with_reset, 0, width, false)
+    // Como no TS: o reset só é cortado pelo slice quando a linha passa da
+    // largura. Cortar sempre descartava o reset em linhas de largura exata
+    // (o balão do usuário) e o fundo vazava para as linhas seguintes.
+    if utils::visible_width(&with_reset) <= width {
+        with_reset
+    } else {
+        utils::slice_by_column(&with_reset, 0, width, true)
+    }
 }
 
 pub(crate) fn strip_osc133_zone_prefix(line: &str) -> String {
@@ -2418,6 +2425,24 @@ mod tests {
         alt.stop();
         let out2 = out_handle.borrow().join("");
         assert!(out2.contains("\x1b[?1049l"), "{out2:?}");
+    }
+
+    #[test]
+    fn line_resets_preserva_reset_em_largura_exata() {
+        // Linhas do balão do usuário têm exatamente `width` colunas; o
+        // slice incondicional descartava o SEGMENT_RESET e o fundo vazava
+        // para as linhas seguintes no terminal.
+        let line = format!("\x1b[48;2;64;53;42m{}\x1b[49m", "x".repeat(20));
+        let out = apply_line_resets_line(&line, 20);
+        assert!(out.ends_with(SEGMENT_RESET), "reset perdido: {out:?}");
+
+        // Linha mais longa que a largura continua cortada (como no TS).
+        let long = apply_line_resets_line(&"y".repeat(30), 20);
+        assert_eq!(utils::visible_width(&long), 20, "{long:?}");
+
+        // Linha curta mantém o reset anexado.
+        let short = apply_line_resets_line("oi", 20);
+        assert!(short.ends_with(SEGMENT_RESET), "{short:?}");
     }
 
     #[test]
