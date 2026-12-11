@@ -51,6 +51,8 @@ pub enum ProviderEvent {
 /// Errors produced by the provider boundary.
 #[derive(Debug, Error)]
 pub enum ProviderError {
+    #[error("Limite de saída do provedor ({0})")]
+    OutputLimit(String),
     #[error("provider request failed: {0}")]
     Request(String),
     #[error("provider stream failed: {0}")]

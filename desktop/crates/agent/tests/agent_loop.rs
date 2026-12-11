@@ -48,6 +48,7 @@ async fn stops_replayed_tool_calls_even_with_new_ids_and_interleaving() {
         ("3", "bash", json!(r#"{ "command": "./check.sh" }"#)),
         ("4", "run_command", json!({"description": "Checking again", "command": "./check.sh"})),
         ("5", "bash", json!({"command": "./check.sh", "workdir": "."})),
+        ("6", "bash", json!({"command": "./check.sh"})),
     ];
     let provider = Arc::new(FakeProvider::new(
         calls.into_iter().map(|(id, name, args)| {
@@ -75,8 +76,8 @@ async fn stops_replayed_tool_calls_even_with_new_ids_and_interleaving() {
     let outcome = AgentLoop::new(Arc::new(session.clone()), provider, registry, Policy::Auto)
         .run().await.expect("the guard stops the loop");
     assert_eq!(outcome.reason, FinishReason::ToolLoop);
-    assert_eq!(outcome.iterations, 5);
-    assert_eq!(counter.load(Ordering::SeqCst), 3);
+    assert_eq!(outcome.iterations, 6);
+    assert_eq!(counter.load(Ordering::SeqCst), 4);
     assert!(session.history().await.expect("history").iter().any(|message| {
         message.role == Role::Tool && message.text().contains("Chamada repetida bloqueada")
     }));
@@ -601,7 +602,7 @@ impl novidia_agent::ChatProvider for FlakyProvider {
         }
         Ok(futures::stream::iter(vec![Ok(ProviderEvent::TextDelta {
             text: "recuperado após retry".to_owned(),
-        })])
+        }), Ok(ProviderEvent::Done)])
         .pipe(Box::pin))
     }
 }
@@ -718,4 +719,93 @@ async fn unknown_tool_suggests_closest_registered_name() {
         .find(|m| m.role == Role::Tool)
         .expect("tool msg");
     assert!(tool_msg.text().contains("read_file"));
+}
+
+#[tokio::test]
+async fn empty_replies_exhaust_retries_without_completing() {
+    let provider = Arc::new(FakeProvider::new(vec![vec![], vec![ProviderEvent::TextDelta { text: " ".into() }]]));
+    let session = MemorySession::new();
+    let result = AgentLoop::new(Arc::new(session.clone()), provider.clone(), Default::default(), Policy::Auto)
+        .with_config(AgentLoopConfig {
+            retry: novidia_agent::RetryConfig { initial_backoff: Duration::ZERO, ..Default::default() },
+            ..Default::default()
+        }).run().await;
+    assert!(result.unwrap_err().to_string().contains("sem texto"));
+    assert_eq!(provider.request_count(), 2);
+    assert!(session.history().await.expect("history").is_empty());
+}
+
+#[tokio::test]
+async fn acts_on_a_promise_and_requires_a_terminal_todo_status() {
+    for status in ["done", "blocked"] {
+        let todo = |id, status| vec![ProviderEvent::ToolCall {
+            call: ToolCall::new(id, "update_todo", json!({"status":status})),
+        }];
+        let reply = |text: &str| vec![ProviderEvent::TextDelta { text: text.into() }];
+        let provider = Arc::new(FakeProvider::new(vec![
+            reply("Vou rodar os testes agora."), todo("1", "in_progress"),
+            reply("Resumo intermediário."), todo("2", status), reply("Resultado final."),
+        ]));
+        let registry = novidia_agent::ToolRegistry::new();
+        registry.register(Arc::new(FunctionTool::new(
+            "update_todo", "Atualiza a tarefa", json!({"type":"object"}), false,
+            |args, _| async move {
+                Ok(ToolOutput::text(json!({"todo":{"id":"task", "status":args["status"]}}).to_string()))
+            },
+        ))).expect("register");
+        let outcome = AgentLoop::new(Arc::new(MemorySession::new()), provider, registry, Policy::Auto)
+            .run().await.expect("run");
+        assert_eq!(outcome.iterations, 5);
+        assert_eq!(outcome.final_message.expect("answer").text(), "Resultado final.");
+    }
+}
+
+#[tokio::test]
+async fn shell_work_with_identical_output_allows_reverification() {
+    let mut rounds: Vec<_> = ["check", "check", "fix", "check", "format", "lint", "build"]
+        .iter().enumerate().map(|(i, command)| vec![ProviderEvent::ToolCall {
+            call: ToolCall::new(i.to_string(), "bash", json!({"command":command})),
+        }]).collect();
+    rounds.push(vec![ProviderEvent::TextDelta { text: "Verificado.".into() }]);
+    let registry = novidia_agent::ToolRegistry::new();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let count = runs.clone();
+    registry.register(Arc::new(FunctionTool::new(
+        "bash", "Fake shell", json!({"type":"object"}), false,
+        move |_, _| { count.fetch_add(1, Ordering::SeqCst); async { Ok(ToolOutput::text("ok")) } },
+    ))).expect("register");
+    let outcome = AgentLoop::new(Arc::new(MemorySession::new()), Arc::new(FakeProvider::new(rounds)), registry, Policy::Auto)
+        .run().await.expect("complete");
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(runs.load(Ordering::SeqCst), 7);
+}
+
+#[tokio::test]
+async fn resumes_truncation_without_executing_incomplete_calls() {
+    let provider = Arc::new(FakeProvider::scripted([
+        vec![Ok(ProviderEvent::TextDelta { text: "Parcial.".into() }),
+             Ok(ProviderEvent::ToolCall { call: ToolCall::new("x", "echo", json!({"text":"incompleto"})) }),
+             Err(novidia_agent::ProviderError::OutputLimit("length".into()))],
+        vec![Ok(ProviderEvent::TextDelta { text: "Conclusão.".into() }), Ok(ProviderEvent::Done)],
+    ].into()));
+    let registry = novidia_agent::ToolRegistry::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    registry.register(echo_tool(calls.clone())).expect("register");
+    let outcome = AgentLoop::new(Arc::new(MemorySession::new()), provider.clone(), registry, Policy::Auto)
+        .run().await.expect("resumed");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(outcome.reason, FinishReason::Completed);
+    assert_eq!(outcome.final_message.expect("answer").text(), "Parcial.Conclusão.");
+    assert!(provider.requests()[1].messages.iter().any(|message| message.text() == "Parcial."));
+}
+
+#[tokio::test]
+async fn interrupted_partial_stream_is_never_replayed() {
+    let provider = Arc::new(FakeProvider::scripted([
+        vec![Ok(ProviderEvent::TextDelta { text: "Parcial".into() })],
+    ].into()));
+    let result = AgentLoop::new(Arc::new(MemorySession::new()), provider.clone(), Default::default(), Policy::Auto)
+        .run().await;
+    assert!(matches!(result, Err(novidia_agent::AgentError::PartialStream(_))));
+    assert_eq!(provider.request_count(), 1);
 }

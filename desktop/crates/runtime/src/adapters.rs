@@ -63,7 +63,11 @@ impl LlmChatProvider {
                     completion_tokens: usage.completion_tokens,
                 },
             }),
-            StreamEvent::Done { .. } => Ok(ProviderEvent::Done),
+            StreamEvent::Done { finish_reason } => match finish_reason.as_deref() {
+                None | Some("stop" | "tool_calls" | "function_call" | "end_turn" | "tool_use" | "stop_sequence") => Ok(ProviderEvent::Done),
+                Some(reason @ ("length" | "max_tokens" | "model_length")) => Err(ProviderError::OutputLimit(reason.into())),
+                Some(reason) => Err(ProviderError::Stream(format!("Geração interrompida pelo provedor ({reason})."))),
+            },
             StreamEvent::Error(message) => Err(ProviderError::Stream(message)),
         }
     }

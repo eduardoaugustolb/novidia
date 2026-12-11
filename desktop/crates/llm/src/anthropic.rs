@@ -522,8 +522,10 @@ pub(crate) fn anthropic_events(
             }
             match state.source.next_event().await {
                 Ok(Some(event)) => state.on_event(&event),
+                Ok(None) if state.finish_reason.is_some() => state.finish(),
                 Ok(None) => {
-                    state.finish();
+                    state.queue.push_back(StreamEvent::Error("unexpected EOF antes do evento terminal".into()));
+                    state.done = true;
                 }
                 Err(error) => {
                     state.queue.push_back(StreamEvent::Error(error.to_string()));

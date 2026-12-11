@@ -403,3 +403,12 @@ async fn honours_request_timeout() {
         "unexpected error: {error}"
     );
 }
+
+#[tokio::test]
+async fn premature_eof_after_text_reports_stream_failure() {
+    let chunk = b"data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n";
+    let base_url = spawn_server(vec![ScriptedResponse::sse(vec![chunk.to_vec()])]).await;
+    let events: Vec<_> = openai_adapter(&base_url).stream(ChatRequest::new("test"))
+        .await.expect("stream").collect().await;
+    assert!(matches!(events.as_slice(), [StreamEvent::TextDelta(_), StreamEvent::Error(_)]));
+}

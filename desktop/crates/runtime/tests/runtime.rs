@@ -435,3 +435,13 @@ async fn endpoint_file_is_written_atomically_with_private_permissions_and_owned_
     ));
     assert!(!endpoint_path.exists());
 }
+
+#[test]
+fn truncated_generations_report_the_provider_reason() {
+    for reason in ["length", "max_tokens", "content_filter"] {
+        let result = LlmChatProvider::map_stream_event(StreamEvent::Done {
+            finish_reason: Some(reason.into()),
+        });
+        assert!(result.unwrap_err().to_string().contains(reason));
+    }
+}
