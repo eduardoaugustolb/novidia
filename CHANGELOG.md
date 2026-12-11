@@ -18,6 +18,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- O harness sinaliza respostas vazias persistentes, streams interrompidos e limite de rodadas. Comandos distintos com saída idêntica podem avançar e verificações podem ser repetidas após outra ação no shell.
+
 - A TUI mantém o pedido de aprovação fora do histórico e exibe ações clicáveis com atalhos `Y`, `A` e `N`, inclusive em terminais com protocolo Kitty. O compositor volta após a resolução e o pedido continua disponível para tentar novamente se o envio falhar.
 
 - O comando instalado `novidia-backend`, quando chamado sem argumentos, inclui todos os perfis locais no rodízio ao iniciar.

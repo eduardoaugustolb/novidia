@@ -24,8 +24,12 @@ impl FakeProvider {
     pub fn new(responses: Vec<Vec<ProviderEvent>>) -> Self {
         let responses = responses
             .into_iter()
-            .map(|events| events.into_iter().map(Ok).collect())
+            .map(|events| events.into_iter().chain([ProviderEvent::Done]).map(Ok).collect())
             .collect();
+        Self::scripted(responses)
+    }
+
+    pub fn scripted(responses: VecDeque<Vec<Result<ProviderEvent, ProviderError>>>) -> Self {
         Self {
             responses: Mutex::new(responses),
             requests: Mutex::new(Vec::new()),

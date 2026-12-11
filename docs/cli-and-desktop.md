@@ -77,7 +77,9 @@ No início de um turno na CLI ou no Desktop, o modelo recebe os nomes e resumos 
 
 O runtime poda saídas grandes de ferramentas na cópia enviada ao modelo e mascara observações antigas quando o histórico estimado passa de 32 mil tokens. O histórico salvo permanece disponível. Use `/compact` para substituir intencionalmente o histórico por uma versão resumida. O proxy usa 32 mil tokens estimados como alvo de redução e, quando conhece a janela do modelo, reserva espaço para a saída e aproveita a capacidade restante do modelo. Os logs do proxy registram tamanho da entrada, fila, primeiro evento e primeira saída após o despacho.
 
-O runtime bloqueia chamadas duplicadas no mesmo lote e limita repetições ao longo do turno. Após duas rodadas de falhas ou observações repetidas, orienta o modelo a mudar de abordagem ou explicar o bloqueio. Se a estagnação continuar, encerra o turno como incompleto. Uma edição por uma ferramenta de arquivo permite repetir leituras e verificações do estado alterado.
+O runtime bloqueia chamadas duplicadas no mesmo lote e limita repetições ao longo do turno. Após duas rodadas sem chamadas bem-sucedidas, orienta o modelo a mudar de abordagem ou explicar o bloqueio. Se a estagnação continuar, encerra o turno como incompleto. Após uma edição ou outro comando de shell bem-sucedido, o agente pode repetir leituras e verificações.
+
+O harness repete uma resposta vazia uma vez. Se ela continuar vazia, o turno termina com erro. Ao atingir o limite de saída do modelo, o agente pede uma continuação concisa até duas vezes seguidas, dentro do orçamento do turno. Itens que o agente criou ou atualizou no turno devem ser concluídos, cancelados ou marcados como bloqueados antes da resposta final em modo de execução. Uma interrupção depois de saída parcial preserva o texto já exibido e descarta chamadas de ferramenta pendentes. Ao atingir o limite de rodadas, a sessão registra que a tarefa ficou incompleta.
 
 ## App Desktop Nativo (`desktop/app`, gpUI)
 

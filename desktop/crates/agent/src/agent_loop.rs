@@ -1,6 +1,6 @@
 //! The agent loop: LLM → tool calls → results → LLM, until a final answer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,6 +30,10 @@ use crate::types::{
 pub enum AgentError {
     #[error("provider failed: {0}")]
     Provider(#[from] ProviderError),
+    #[error("Resposta truncada pelo provedor ({reason})")]
+    OutputLimit { reason: String, partial: String },
+    #[error("Resposta interrompida após saída parcial: {0}")]
+    PartialStream(String),
     #[error("session failed: {0}")]
     Session(#[from] SessionError),
     #[error("compaction failed: {0}")]
@@ -164,7 +168,10 @@ impl AgentLoop {
         let max_iterations = self.config.max_iterations.max(1);
         let mut tool_attempts = HashMap::new();
         let mut blocked_rounds = 0;
-        let mut observations = std::collections::HashSet::new();
+        let mut needs_action = false;
+        let mut truncations = 0;
+        let mut partial_answer = String::new();
+        let mut open_todos = HashSet::new();
         let mut stalled_rounds = 0;
 
         for iteration in 1..=max_iterations {
@@ -184,6 +191,19 @@ impl AgentLoop {
             }
 
             let mut history = self.session.history().await?;
+            if truncations > 0 {
+                if !partial_answer.is_empty() {
+                    history.push(ChatMessage::assistant(partial_answer.clone()));
+                }
+                history.push(ChatMessage::system(
+                    "A resposta anterior atingiu o limite de saída. Continue de forma concisa a partir do trecho recebido. Nenhuma ferramenta daquela resposta foi executada. Reenvie chamadas necessárias por inteiro.",
+                ));
+            }
+            if needs_action {
+                history.push(ChatMessage::system(
+                    "Respeite o escopo do pedido. Se a ação anunciada foi solicitada, execute-a com a próxima ferramenta. Atualize as tarefas deste turno com o resultado real. Se alguma depender do usuário, marque-a como bloqueada e explique o motivo.",
+                ));
+            }
             if stalled_rounds >= 2 {
                 history.push(ChatMessage::system(
                     "As últimas rodadas de ferramentas repetiram observações ou falharam sem progresso. Use a evidência já obtida. Se ainda faltar algo, escolha uma ação materialmente diferente ou explique o bloqueio específico. Não declare trabalho ou verificações que não ocorreram.",
@@ -196,13 +216,23 @@ impl AgentLoop {
             }
             let mut tools = self.tools.schemas();
             tools.sort_by(|left, right| left.name.cmp(&right.name));
+            let has_tools = !tools.is_empty();
             let request = ChatRequest {
                 model: self.config.model.clone(),
                 messages: history,
                 tools,
             };
 
-            let Some((text, tool_calls)) = self.stream_with_retry(request).await? else {
+            let reply = match self.stream_with_retry(request).await {
+                Err(AgentError::OutputLimit { partial, .. }) if truncations < 2 => {
+                    partial_answer.push_str(&partial);
+                    truncations += 1;
+                    continue;
+                }
+                result => result?,
+            };
+            truncations = 0;
+            let Some((text, tool_calls)) = reply else {
                 self.emit_finished(FinishReason::Cancelled).await?;
                 return Ok(RunOutcome {
                     reason: FinishReason::Cancelled,
@@ -211,6 +241,8 @@ impl AgentLoop {
                 });
             };
 
+            partial_answer.push_str(&text);
+            let text = std::mem::take(&mut partial_answer);
             let mut content = Vec::new();
             if !text.is_empty() {
                 content.push(ContentBlock::text(text.clone()));
@@ -221,6 +253,12 @@ impl AgentLoop {
             let assistant = ChatMessage::new(Role::Assistant, content);
             self.session.append(assistant.clone()).await?;
 
+            if tool_calls.is_empty() && !self.config.plan_mode && (!open_todos.is_empty() || (has_tools && announces_action(&text)))
+            {
+                needs_action = true;
+                continue;
+            }
+            needs_action = false;
             if tool_calls.is_empty() {
                 self.emit_finished(FinishReason::Completed).await?;
                 return Ok(RunOutcome {
@@ -260,7 +298,7 @@ impl AgentLoop {
                 };
                 let signature = (key.0.to_owned(), key.1);
                 let attempts = tool_attempts.entry(signature.clone()).or_insert(0);
-                let blocked = *attempts >= 2 || !round_calls.insert(signature);
+                let blocked = *attempts >= 2 || !round_calls.insert(signature.clone());
                 if !blocked {
                     *attempts += 1;
                     all_blocked = false;
@@ -269,14 +307,15 @@ impl AgentLoop {
                 if result.is_error {
                     continue;
                 }
-                if matches!(call.name.as_str(), "write_file" | "edit_file" | "move_file" | "delete_file" | "create_directory") {
-                    tool_attempts.retain(|(name, _), _| !is_observation_tool(name));
-                    observations.clear();
-                    made_progress = true;
-                } else if is_observation_tool(key.0) {
-                    made_progress |= observations.insert((key.0.to_owned(), result.text()));
-                } else {
-                    made_progress = true;
+                made_progress = true;
+                if matches!(call.name.as_str(), "create_todo" | "update_todo") {
+                    track_todo_result(&result, &mut open_todos);
+                }
+                if key.0 == "run_command" || matches!(key.0,
+                    "write_file" | "edit_file" | "move_file" | "delete_file" | "create_directory")
+                {
+                    // A successful mutation can invalidate previous reads and checks.
+                    tool_attempts.retain(|entry, _| entry == &signature || !is_observation_tool(&entry.0));
                 }
             }
             blocked_rounds = if all_blocked { blocked_rounds + 1 } else { 0 };
@@ -297,11 +336,15 @@ impl AgentLoop {
             }
         }
 
+        let text = "Limite de rodadas atingido. O harness interrompeu a tarefa antes da conclusão.";
+        let message = ChatMessage::assistant(text);
+        self.session.append(message.clone()).await?;
+        self.session.emit(SessionEvent::TextDelta { text: text.to_owned() }).await?;
         self.emit_finished(FinishReason::MaxIterations).await?;
         Ok(RunOutcome {
             reason: FinishReason::MaxIterations,
             iterations: max_iterations,
-            final_message: None,
+            final_message: Some(message),
         })
     }
 
@@ -319,8 +362,10 @@ impl AgentLoop {
                 Ok(Some((text, tool_calls))) => {
                     if text.trim().is_empty()
                         && tool_calls.is_empty()
-                        && empty_attempts < self.config.retry.max_empty_retries
                     {
+                        if empty_attempts >= self.config.retry.max_empty_retries {
+                            return Err(ProviderError::Stream("O provedor encerrou a resposta sem texto ou ferramentas.".into()).into());
+                        }
                         empty_attempts += 1;
                         if !self.sleep_with_cancel(self.config.retry.initial_backoff).await {
                             return Ok(None);
@@ -418,7 +463,11 @@ impl AgentLoop {
         &self,
         request: ChatRequest,
     ) -> Result<Option<(String, Vec<ToolCall>)>, AgentError> {
-        let mut stream = self.provider.stream(request).await?;
+        let mut stream = tokio::select! {
+            biased;
+            _ = self.cancellation.cancelled() => return Ok(None),
+            stream = self.provider.stream(request) => stream?,
+        };
         let mut text = String::new();
         let mut tool_calls = Vec::new();
 
@@ -429,9 +478,7 @@ impl AgentLoop {
                 event = stream.next() => event,
             };
 
-            let Some(event) = next else {
-                break;
-            };
+            let event = next.unwrap_or_else(|| Err(ProviderError::Stream("unexpected EOF antes do evento terminal".into())));
 
             match event {
                 Ok(ProviderEvent::TextDelta { text: delta }) => {
@@ -443,6 +490,12 @@ impl AgentLoop {
                 Ok(ProviderEvent::ToolCall { call }) => tool_calls.push(call),
                 Ok(ProviderEvent::Usage { .. }) => {}
                 Ok(ProviderEvent::Done) => break,
+                Err(ProviderError::OutputLimit(reason)) => {
+                    return Err(AgentError::OutputLimit { reason, partial: text });
+                }
+                Err(error) if !text.is_empty() || !tool_calls.is_empty() => {
+                    return Err(AgentError::PartialStream(error.to_string()));
+                }
                 Err(error) => return Err(AgentError::Provider(error)),
             }
         }
@@ -626,6 +679,24 @@ enum ProviderFailureClass {
     Transient,
     ContextOverflow,
     Fatal,
+}
+
+fn track_todo_result(result: &ToolCallResult, open: &mut HashSet<String>) {
+    let Ok(payload) = serde_json::from_str::<Value>(&result.text()) else { return };
+    let Some(id) = payload.pointer("/todo/id").and_then(Value::as_str) else { return };
+    match payload.pointer("/todo/status").and_then(Value::as_str) {
+        Some("pending" | "in_progress") => { open.insert(id.to_owned()); }
+        Some("done" | "cancelled" | "blocked") => { open.remove(id); }
+        _ => {}
+    }
+}
+
+fn announces_action(text: &str) -> bool {
+    let line = text.trim().to_lowercase();
+    !line.contains('\n') && line.split_whitespace().count() <= 32
+        && ["vou executar ", "vou rodar ", "vou verificar ", "vou corrigir ", "vou testar ",
+            "i'll run ", "i will run ", "i'll check ", "i'll fix ", "i'll test "]
+            .iter().any(|prefix| line.starts_with(prefix))
 }
 
 fn is_observation_tool(name: &str) -> bool {
