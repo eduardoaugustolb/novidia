@@ -1,0 +1,27 @@
+[package]
+name = "novidia-tui-rust"
+version = "0.1.0"
+edition = "2021"
+description = "Reconstrucao em Rust da TUI do Novidia (baseada na pi-tui do pi), em pasta separada de tui/."
+license = "MIT"
+
+[[bin]]
+name = "novidia-tui-rust"
+path = "src/main.rs"
+
+[lib]
+name = "novidia_tui_rust"
+path = "src/lib.rs"
+
+[dependencies]
+crossterm = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-width = "0.2"
+ureq = "3"
+unicode-segmentation = "1"
+sha2 = "0.10"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3

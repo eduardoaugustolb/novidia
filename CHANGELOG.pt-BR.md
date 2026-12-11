@@ -10,6 +10,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Pasta separada `tui-rust/` reconstruindo toda a CLI/TUI em Rust (port da pi-tui: alt-screen, editor, autocomplete, busca, mouse; app: home, chat, slash commands, cliente SSE do backend) com testes de paridade — ver `tui-rust/PARITY.md`. A TUI em TypeScript de `tui/` permanece inalterada.
 - As respostas do assistente são renderizadas como Markdown visual no chat da CLI (títulos, ênfase, blocos de código, listas, citações, links e tabelas), durante o streaming e ao reabrir a sessão.
 - `/goal <objetivo>` define o objetivo da sessão (mostrado com `/goal`, encerrado com `/goal clear`); o objetivo vive no estado compartilhado do planner e é reinjetado como contexto a cada turno.
 - Nova tool `wait`: bloqueia em um job em segundo plano, em um arquivo ou em um webhook local descartável (`webhook_open`/`webhook_await`), sempre com teto de `timeout_ms`, em vez de loops de polling. As descrições de `job_start` agora ensinam o padrão de segundo plano para comandos longos.

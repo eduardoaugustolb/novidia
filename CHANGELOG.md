@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Added
 
+- Separate `tui-rust/` folder reconstructing the full CLI/TUI in Rust (pi-tui port: alt-screen, editor, autocomplete, search, mouse; app: home, chat, slash commands, backend SSE client) with parity tests — see `tui-rust/PARITY.md`. The TypeScript TUI under `tui/` is unchanged.
 - Assistant replies render as visual Markdown in the CLI chat (headings, emphasis, code blocks, lists, quotes, links and tables), during streaming and when reopening a session.
 - `/goal <objective>` sets the session goal (shown with `/goal`, ended with `/goal clear`); the goal lives in the shared planner state and is re-injected as context on every turn.
 - New `wait` tool: block on a background job, a file, or a one-shot local webhook (`webhook_open`/`webhook_await`), always bounded by `timeout_ms`, instead of polling loops. `job_start` descriptions now teach the background pattern for long-running commands.
