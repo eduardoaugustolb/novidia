@@ -111,7 +111,10 @@ impl CdpPage {
         &self.0.target_id
     }
     pub fn is_closed(&self) -> bool {
-        *self.0.closed.lock().unwrap()
+        // Além do detach dirigido por evento: com o Chromium morto (kill,
+        // janela fechada), o evento nunca chega — a conexão encerrada é a
+        // fonte de verdade que destrava esperas como wait_for_locator.
+        *self.0.closed.lock().unwrap() || self.0.client.is_closed()
     }
     pub fn mark_closed(&self) {
         *self.0.closed.lock().unwrap() = true;

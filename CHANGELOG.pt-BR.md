@@ -32,6 +32,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Fechar a janela do Chromium durante um login do Playground não trava mais o backend: os envios CDP agora abortam quando a conexão morre e as páginas reportam fechadas a partir da conexão morta, então o login assistido termina com “O Chromium foi fechado antes de o Playground confirmar o login.” em vez de girar para sempre.
 - A CLI agora lembra o último modelo, o modo Plano e o objetivo por workspace da sessão (salvos imediatamente a cada mudança, inclusive ao retomar com `--session` de outro diretório), e o modo de aprovação persiste nos settings do host em vez de voltar para Normal a cada reinício.
 
 - Na CLI, chamadas de ferramentas consecutivas aparecem recolhidas durante a conversa e ao reabrir a sessão. Clique na contagem para ver as chamadas e os resultados ou use Ctrl+O para expandir ou recolher todos os grupos.

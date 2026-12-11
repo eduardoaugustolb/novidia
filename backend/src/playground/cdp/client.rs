@@ -4,7 +4,7 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{broadcast, oneshot, Mutex as AsyncMutex};
+use tokio::sync::{broadcast, oneshot, watch, Mutex as AsyncMutex};
 use tokio_tungstenite::tungstenite::Message;
 
 type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
@@ -21,7 +21,12 @@ pub struct CdpClient {
     pending: PendingMap,
     next_id: Arc<Mutex<u64>>,
     events: broadcast::Sender<CdpEvent>,
-    closed: Arc<Mutex<bool>>,
+    /// `true` quando a task de leitura termina (EOF/erro/close do peer).
+    /// `watch` (não `Notify`) para que um `send` que comece depois do
+    /// fechamento veja o sinal imediatamente, sem corrida com o drain.
+    /// O emissor vive aqui (a task de leitura guarda um clone).
+    _closed_tx: watch::Sender<bool>,
+    closed_rx: watch::Receiver<bool>,
 }
 
 impl CdpClient {
@@ -31,16 +36,17 @@ impl CdpClient {
             .map_err(|e| format!("falha ao conectar ao CDP: {e}"))?;
         let (sink, mut source) = stream.split();
         let (events_tx, _rx) = broadcast::channel::<CdpEvent>(512);
+        let (closed_tx, closed_rx) = watch::channel(false);
         let client = Arc::new(CdpClient {
             sender: Arc::new(AsyncMutex::new(sink)),
             pending: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(Mutex::new(0)),
             events: events_tx,
-            closed: Arc::new(Mutex::new(false)),
+            _closed_tx: closed_tx.clone(),
+            closed_rx,
         });
         let pending2 = client.pending.clone();
         let events2 = client.events.clone();
-        let closed2 = client.closed.clone();
         tokio::spawn(async move {
             while let Some(msg) = source.next().await {
                 match msg {
@@ -72,7 +78,10 @@ impl CdpClient {
                     _ => {}
                 }
             }
-            *closed2.lock().unwrap() = true;
+            // Sinaliza o fechamento ANTES de drenar: sends que acordem pelo
+            // sinal removem a própria entrada; os que já estavam no rx
+            // recebem o Err do drain.
+            let _ = closed_tx.send(true);
             let mut pending = pending2.lock().unwrap();
             for (_, sender) in pending.drain() {
                 let _ = sender.send(Err("conexão CDP encerrada".to_string()));
@@ -86,10 +95,14 @@ impl CdpClient {
     }
 
     pub fn is_closed(&self) -> bool {
-        *self.closed.lock().unwrap()
+        *self.closed_rx.borrow()
     }
 
     pub async fn send(&self, method: &str, params: Value, session_id: Option<&str>) -> Result<Value, String> {
+        const CLOSED_ERR: &str = "conexão CDP encerrada";
+        if self.is_closed() {
+            return Err(CLOSED_ERR.to_string());
+        }
         let id = {
             let mut next = self.next_id.lock().unwrap();
             *next += 1;
@@ -102,13 +115,33 @@ impl CdpClient {
             msg["sessionId"] = json!(session);
         }
         let text = msg.to_string();
-        {
+
+        let mut closed_rx = self.closed_rx.clone();
+        let write = async {
             let mut sink = self.sender.lock().await;
-            if let Err(e) = sink.send(Message::Text(text.into())).await {
+            sink.send(Message::Text(text.into())).await
+        };
+        tokio::select! {
+            biased;
+            _ = closed_rx.wait_for(|v| *v) => {
                 self.pending.lock().unwrap().remove(&id);
-                return Err(format!("falha ao enviar CDP: {e}"));
+                return Err(CLOSED_ERR.to_string());
+            }
+            write_res = write => {
+                if let Err(e) = write_res {
+                    self.pending.lock().unwrap().remove(&id);
+                    return Err(format!("falha ao enviar CDP: {e}"));
+                }
             }
         }
-        rx.await.unwrap_or_else(|_| Err("resposta CDP perdida".to_string()))
+
+        tokio::select! {
+            biased;
+            _ = closed_rx.wait_for(|v| *v) => {
+                self.pending.lock().unwrap().remove(&id);
+                Err(CLOSED_ERR.to_string())
+            }
+            result = rx => result.unwrap_or_else(|_| Err("resposta CDP perdida".to_string())),
+        }
     }
 }
