@@ -1,43 +1,45 @@
-# Política de segurança
+# Security policy
 
-## Versões suportadas
+<sub><b>English</b> · <a href="SECURITY.pt-BR.md">Português (BR)</a></sub>
 
-A branch `main` recebe as correções de segurança. Não há versões estáveis publicadas nem suporte garantido para versões anteriores.
+## Supported versions
 
-## Como relatar uma vulnerabilidade
+The `main` branch receives the security fixes. There are no published stable versions and no guaranteed support for previous versions.
 
-Não abra issues públicas para relatar vulnerabilidades. Use o recurso **Report a vulnerability** na aba **Security** do repositório para criar um relatório privado por GitHub Security Advisory.
+## How to report a vulnerability
 
-Inclua, quando possível:
+Do not open public issues to report vulnerabilities. Use the **Report a vulnerability** feature on the repository's **Security** tab to create a private report through a GitHub Security Advisory.
 
-- Descrição do problema e do impacto.
-- Versão ou commit afetado.
-- Passos mínimos para reprodução.
-- Comportamento esperado e comportamento observado.
-- Sugestão de mitigação, se houver.
+Include, when possible:
 
-Remova cookies, tokens, prompts privados e dados pessoais dos exemplos. Não envie o perfil do Chromium.
+- Description of the problem and its impact.
+- Affected version or commit.
+- Minimal steps to reproduce.
+- Expected behavior and observed behavior.
+- Suggested mitigation, if any.
 
-O mantenedor analisará o relato, confirmará o recebimento quando possível e informará as próximas etapas. Não há prazo contratual de resposta ou recompensa financeira.
+Remove cookies, tokens, private prompts and personal data from the examples. Do not send the Chromium profile.
 
-## Escopo
+The maintainer will analyze the report, confirm receipt when possible and inform the next steps. There is no contractual response deadline or financial reward.
 
-São especialmente relevantes para este projeto:
+## Scope
 
-- Exposição de cookies, tokens ou outros dados da sessão.
-- Acesso remoto não autorizado ao proxy local.
-- Vazamento de prompts, respostas ou capturas de diagnóstico.
-- Execução de código ou navegação fora dos domínios necessários.
-- Falhas que permitam contornar limites de concorrência e provocar uso não autorizado.
+Especially relevant to this project:
 
-## Uso seguro
+- Exposure of cookies, tokens or other session data.
+- Unauthorized remote access to the local proxy.
+- Leakage of prompts, responses or diagnostic captures.
+- Code execution or navigation outside the required domains.
+- Failures that allow bypassing concurrency limits and causing unauthorized use.
 
-- Mantenha o servidor restrito a `127.0.0.1` e não o exponha à internet.
-- Proteja o diretório de estado e nunca o inclua em commits.
-- Revise capturas de diagnóstico antes de compartilhá-las.
-- Use somente contas e sessões que você está autorizado a utilizar.
-- Mantenha Bun, Chromium, Playwright e as dependências atualizados.
+## Safe use
 
-## Divulgação
+- Keep the server restricted to `127.0.0.1` and do not expose it to the internet.
+- Protect the state directory and never include it in commits.
+- Review diagnostic captures before sharing them.
+- Use only accounts and sessions you are authorized to use.
+- Keep Bun, Chromium, Playwright and the dependencies up to date.
 
-Aguarde a análise e a disponibilização de uma correção antes de divulgar detalhes técnicos que possam facilitar a exploração.
+## Disclosure
+
+Wait for the analysis and the availability of a fix before disclosing technical details that could facilitate exploitation.

@@ -1,6 +1,6 @@
 ---
 name: NOVIDIA
-description: "Painel local de uso, conexões e operações do proxy."
+description: "Local panel for proxy usage, connections and operations."
 colors:
   accent: "#c6c6c6"
   accent-ink: "#1a1a1a"
@@ -100,72 +100,74 @@ components:
 
 # Design System: NOVIDIA
 
+<sub><b>English</b> · <a href="DESIGN.pt-BR.md">Português (BR)</a></sub>
+
 ## Overview
 
-**Creative North Star: "Operar"**
+**Creative North Star: "Operate"**
 
-A leitura começa pelo uso e pelo estado do rodízio. A navegação divide o painel em abas — Atividade, Telemetria, Recursos, Ferramentas, Perfis, Modelos e Logs — para investigar uma conexão, o consumo de CPU/RAM ou agir sobre os perfis. Carvão neutro, linhas finas e cinza claro tornam visíveis os controles e a seleção sem competir com os dados.
+Reading begins with usage and with the state of the rotation. Navigation splits the panel into tabs — Activity, Telemetry, Resources, Tools, Profiles, Models and Logs — to investigate a connection, CPU/RAM consumption, or act on profiles. Neutral charcoal, thin lines and light gray make controls and selection visible without competing with the data.
 
 **Key Characteristics**
 
-- Superfícies em carvão neutro com cinza claro para ações, foco e seleção.
-- Barra lateral fixa em telas largas e barra superior aderente no celular.
-- Abas que ocupam a altura inteira da área de conteúdo: a página nunca rola.
-- Filtro de conexão compartilhado entre Atividade e Rodízio; filtro por modelo nas abas de telemetria.
-- Gráficos em SVG próprio, na rampa de cinza da escala do calendário.
-- Movimento breve para confirmar uma ação.
+- Neutral charcoal surfaces with light gray for actions, focus and selection.
+- Fixed sidebar on wide screens and a sticky top bar on mobile.
+- Tabs that fill the full height of the content area: the page never scrolls.
+- Connection filter shared between Activity and Rotation; per-model filter in the telemetry tabs.
+- Hand-built SVG charts, on the gray ramp of the calendar scale.
+- Brief motion to confirm an action.
 
 ## Colors
 
-A identidade segue o [guia de marca da NOVIDIA](brand/README.md). Use o monograma compacto na navegação e a gravura ASCII em superfícies amplas.
+The identity follows the [NOVIDIA brand guide](brand/README.md). Use the compact monogram in navigation and the ASCII engraving on wide surfaces.
 
-O cinza claro destaca a ação principal e o foco. A seleção combina fundo cinza e um indicador visível. O calendário usa cinco degraus ordenados, do cinza escuro ao claro.
+Light gray highlights the primary action and focus. Selection combines a gray background and a visible indicator. The calendar uses five ordered steps, from dark gray to light gray.
 
-Use apenas branco, cinza e preto. O fundo, a barra lateral e os painéis usam camadas neutras. Branco suave destaca o conteúdo principal e cinza médio indica rótulos e detalhes. Identifique conexão livre, erro e ações destrutivas por rótulo e ícone. Diferencie as prévias de mascotes por tom e silhueta.
+Use only white, gray and black. The background, the sidebar and the panels use neutral layers. Soft white highlights the main content and mid gray marks labels and details. Identify an available connection, errors and destructive actions by label and icon. Distinguish mascot previews by tone and silhouette.
 
 ## Typography
 
-A interface usa `system-ui, sans-serif`. O título do painel tem `1.9rem` e reduz para `1.55rem` até `640px`. Títulos compactos de seção usam `1.02rem`. Na aba Configurações, a legenda principal do formulário usa `1.32rem`. Números de uso, contadores do rodízio e horários dos logs usam algarismos tabulares para manter o alinhamento ao atualizar.
+The interface uses `system-ui, sans-serif`. The panel title is `1.9rem` and shrinks to `1.55rem` up to `640px`. Compact section titles use `1.02rem`. In the Settings tab, the form's main heading uses `1.32rem`. Usage numbers, rotation counters and log timestamps use tabular figures to keep alignment while updating.
 
 ## Layout
 
-O painel ocupa a altura inteira da janela: o corpo não rola, e cada aba se acomoda na área de conteúdo. A partir de `1130px`, a barra fixa de `186px` reserva espaço na lateral e as abas ficam empilhadas na vertical. Abaixo desse limiar, a barra aderente divide o topo entre identificação, abas em rolagem horizontal e estado da conexão, e o conteúdo passa a ocupar a linha seguinte. Até `900px`, as grades de Telemetria e Ferramentas empilham em uma coluna e rolam dentro do próprio painel. Até `640px`, o cabeçalho e os indicadores se reorganizam em uma ou duas colunas.
+The panel fills the full height of the window: the body does not scroll, and each tab fits inside the content area. From `1130px`, the fixed `186px` bar reserves space on the side and the tabs stack vertically. Below that threshold, the sticky bar splits the top between identity, horizontally scrolling tabs and connection state, and the content moves to the following row. Up to `900px`, the Telemetry and Tools grids stack into one column and scroll inside their own panel. Up to `640px`, the header and the gauges reorganize into one or two columns.
 
-Atividade divide a área entre uso e Rodízio, com `14px` de espaço. A coluna do Rodízio mede de `230px` a `270px`. A largura mínima de `480px` do calendário fica contida em sua área rolável, que abre nas datas mais recentes.
+Activity splits the area between usage and Rotation, with `14px` of space. The Rotation column measures from `230px` to `270px`. The calendar's minimum width of `480px` is contained in its scrollable area, which opens on the most recent dates.
 
-Configurações deixa origem e prioridade visíveis. Parâmetros avançados e configuração em uso ficam em seções expansíveis, fechadas por padrão. O retorno do salvamento fica junto ao botão.
+Settings keeps origin and priority visible. Advanced parameters and the configuration in use live in expandable sections, closed by default. Save feedback sits next to the button.
 
-Telemetria e Recursos usam quatro faixas: filtros/controles, indicadores, gráficos e tabelas. Os gráficos dividem a linha em duas colunas — distribuição por categoria e série diária em Telemetria; série temporal ao vivo e distribuição por parte/núcleo/memória em Recursos — e as tabelas dividem a linha seguinte com rolagem interna. Ferramentas usa três colunas de índice (tools, MCPs e skills) e uma tabela de execuções. Perfis, Modelos e Logs ocupam a área restante com rolagem interna.
+Telemetry and Resources use four bands: filters/controls, gauges, charts and tables. The charts split the row into two columns — distribution by category and daily series in Telemetry; live time series and distribution by part/core/memory in Resources — and the tables share the following row with internal scrolling. Tools uses three index columns (tools, MCPs and skills) and a runs table. Profiles, Models and Logs take the remaining area with internal scrolling.
 
 ## Elevation & Depth
 
-Bordas de um pixel e mudanças de tom definem as superfícies em repouso. A barra superior usa fundo translúcido e desfoque de `16px`. As preferências de menor transparência ou maior contraste aplicam fundo opaco. Seletores abertos usam a sombra `0 11px 28px #0008`. Diálogos isolam o formulário com a camada `#000a` atrás dele.
+One-pixel borders and tone shifts define surfaces at rest. The top bar uses a translucent background and a `16px` blur. Lower-transparency or higher-contrast preferences apply an opaque background. Open selectors use the shadow `0 11px 28px #0008`. Dialogs isolate the form with the `#000a` layer behind it.
 
 ## Shapes
 
-As células quadradas do calendário usam raio de `3px`. Linhas selecionáveis e áreas de navegação usam `7px`, controles `8px` e menus `9px`. Os painéis de uso e rodízio usam `13px`, e os diálogos `15px`. Formas de mascote variam entre arredondada, gato e robô.
+The calendar's square cells use a `3px` radius. Selectable rows and navigation areas use `7px`, controls `8px` and menus `9px`. The usage and rotation panels use `13px`, and dialogs `15px`. Mascot shapes vary between rounded, cat and robot.
 
 ## Components
 
-- **Navegação.** Abas com estado atual indicado por texto claro e fundo cinza com indicador de seleção. A barra lateral mostra ícones ao lado dos rótulos. Setas, Home e End percorrem as abas; cada aba tem um painel correspondente.
-- **Gráficos.** SVG próprio em quatro formas: série temporal multi-linha com área para CPU e RAM em tempo real, barra segmentada para proporção por categoria/componente, colunas empilhadas para série diária e barras horizontais para índices de uso. A rampa de cinza organiza as séries. Use também traços, marcadores ou rótulos para distingui-las. Nenhum gráfico usa biblioteca externa.
-- **Tabelas.** Cabeçalho fixo, algarismos tabulares e coluna de participação com barra fina. Linhas extensas rolam dentro do painel, nunca a página.
-- **Botões e campos.** A ação principal tem preenchimento cinza claro. Alternativas usam fundo carvão, com fundo transparente nas ações de perfil. Os campos do diálogo têm contorno próprio e destacam o grupo em foco. Opções de mascote mostram prévias com seleção e foco visíveis.
-- **Seletores.** A conexão tem prévia no botão e nas opções. O seletor menor troca a métrica do calendário. Listas usam seleção visível e controles por teclado.
-- **Calendário.** Os dias têm cinco intensidades e nome acessível com data e total. Setas percorrem a grade e o rodapé exibe o detalhe do dia. A legenda mantém a ordem da escala em cada métrica.
-- **Rodízio.** Contadores mostram requisições ativas, conexões com vaga e itens na fila. Até cinco conexões aparecem como botões com identidade, origem e estado textual. Pressionar novamente a conexão selecionada retorna a Todas as conexões. O foco acompanha a linha durante a atualização. A lista completa fica em Perfis.
-- **Logs.** Hora, nível e descrição ficam em colunas. Os níveis usam rótulos textuais. O botão Pausar logs mantém estado pressionado enquanto a atualização estiver pausada.
-- **Movimento.** A pressão reduz botões, seletores e linhas do Rodízio para `.98` em `140ms`. A troca de aba entra com `220ms` de opacidade e deslocamento de `6px`. O diálogo aparece em `180ms` com escala e opacidade. As barras de gráfico animam a largura em `320ms`. A preferência por movimento reduzido desativa essas transições, a animação do diálogo e a rolagem suave.
+- **Navigation.** Tabs with the current state marked by light text and a gray background with a selection indicator. The sidebar shows icons next to the labels. Arrow keys, Home and End move through the tabs; each tab has a matching panel.
+- **Charts.** Hand-built SVG in four forms: multi-line time series with an area for live CPU and RAM, segmented bar for proportion by category/component, stacked columns for the daily series and horizontal bars for usage indexes. The gray ramp organizes the series. Also use dashes, markers or labels to tell them apart. No chart uses an external library.
+- **Tables.** Fixed header, tabular figures and a share column with a thin bar. Long rows scroll inside the panel, never the page.
+- **Buttons and fields.** The primary action has a light gray fill. Alternatives use a charcoal background, with a transparent background for profile actions. Dialog fields have their own outline and highlight the focused group. Mascot options show previews with visible selection and focus.
+- **Selectors.** The connection has a preview in the button and in the options. The smaller selector changes the calendar metric. Lists use visible selection and keyboard controls.
+- **Calendar.** Days have five intensities and an accessible name with date and total. Arrow keys move across the grid and the footer shows the day's detail. The legend keeps the scale order in each metric.
+- **Rotation.** Counters show active requests, connections with a free slot and items in the queue. Up to five connections appear as buttons with identity, origin and textual state. Pressing the selected connection again returns to All connections. Focus follows the row during refresh. The full list lives in Profiles.
+- **Logs.** Time, level and description sit in columns. Levels use textual labels. The Pause logs button keeps a pressed state while refresh is paused.
+- **Motion.** Press shrinks buttons, selectors and Rotation rows to `.98` in `140ms`. Tab switches enter with `220ms` of opacity and a `6px` offset. The dialog appears in `180ms` with scale and opacity. Chart bars animate width in `320ms`. The reduced-motion preference disables these transitions, the dialog animation and smooth scrolling.
 
 ## Do's and Don'ts
 
 ### Do
 
-- Identifique estados com rótulos e ícones. Mantenha contraste mínimo de 4,5:1 para texto comum e 3:1 para indicadores de foco.
-- Mostre prévias em escolhas com resultado visual.
-- Preserve o foco visível e a navegação por teclado.
+- Identify states with labels and icons. Keep a minimum contrast of 4.5:1 for regular text and 3:1 for focus indicators.
+- Show previews on choices with a visual result.
+- Preserve visible focus and keyboard navigation.
 
 ### Don't
 
-- Evite menus, botões e campos com a aparência padrão do navegador.
-- Reserve as variações dos mascotes para as prévias de identidade.
+- Avoid menus, buttons and fields with the browser's default appearance.
+- Reserve mascot variations for identity previews.

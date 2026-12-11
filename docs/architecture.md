@@ -1,70 +1,71 @@
-# Arquitetura do Novidia
+# Novidia Architecture
 
-O **Novidia** opera com uma arquitetura **local-first** e **zero nuvem própria**: todo o estado de sessões, perfis, telemetria, aprovações e terminais permanece na sua máquina, e apenas o tráfego de inferência é enviado aos transportes da NVIDIA autorizados por você (Playground via Chromium/Playwright ou API oficial da NVIDIA).
+<sub><b>English</b> · <a href="architecture.pt-BR.md">Português (BR)</a></sub>
 
-## Visão geral
+**Novidia** runs on a **local-first** architecture with **no cloud of its own**: all session, profile, telemetry, approval, and terminal state stays on your machine, and only inference traffic is sent to the NVIDIA transports you authorize (Playground via Chromium/Playwright or the official NVIDIA API).
+
+## Overview
 
 ```text
   ┌─────────────────────┐   ┌─────────────────────┐   ┌─────────────────────┐
-  │  Desktop Nativo     │   │  CLI Interativa TUI │   │  Dashboard Web SPA  │
+  │  Native Desktop     │   │ Interactive CLI TUI │   │  Dashboard Web SPA  │
   │  gpUI (novidia-app) │   │  bun run cli        │   │  Vite / Browser     │
   └──────────┬──────────┘   └──────────┬──────────┘   └──────────┬──────────┘
              │ HTTP + SSE + WS         │ HTTP + SSE + WS         │ HTTP + SSE
              └─────────────────────────┼─────────────────────────┘
                                        ▼
              ┌───────────────────────────────────────────────────┐
-             │  Backend Local Unificado (http://127.0.0.1:8788)  │
-             │  Supervisor + Núcleo Bun (src/http.ts + hub)      │
+             │  Unified Local Backend (http://127.0.0.1:8788)    │
+             │  Supervisor + Bun core (backend/http.ts + hub)    │
              │  ~/.novidia/backend.json                          │
              └───────────┬───────────────────────────┬───────────┘
                          │                           │
          ┌───────────────▼─────────────┐   ┌─────────▼─────────────────────┐
-         │  Roteamento & Transportes   │   │  Harness Rust Compartilhado   │
-         │  - Garçom Inteligente       │   │  novidia-host / novidia-runtime│
+         │  Routing & Transports       │   │  Shared Rust Harness          │
+         │  - Smart Waiter             │   │  novidia-host / novidia-runtime│
          │  - Vision Bridge            │   │  $NOVIDIA_HOME/host.json      │
-         │  - Chromium Pool / API Key  │   │  Sessões, Tools, MCP, PTY     │
+         │  - Chromium Pool / API Key  │   │  Sessions, Tools, MCP, PTY    │
          └─────────────────────────────┘   └───────────────────────────────┘
 ```
 
-## Backend local unificado (`http://127.0.0.1:8788`)
+## Unified local backend (`http://127.0.0.1:8788`)
 
-Ao iniciar `bun run backend` (ou `bun run playground serve` / `bun run novidia serve`), o Novidia sobe um supervisor local em `127.0.0.1:8788` à frente do núcleo HTTP e do hub de sincronização (`src/backend-hub.ts`).
+When you start `bun run backend` (or `bun run playground serve` / `bun run novidia serve`), Novidia brings up a local supervisor on `127.0.0.1:8788` in front of the HTTP core and the synchronization hub (`backend/backend-hub.ts`).
 
-- **Zero nuvem própria:** o servidor escuta exclusivamente em loopback (`127.0.0.1`) e aplica validação de cabeçalho `Host`, `Origin` e `Sec-Fetch-Site` contra DNS rebinding e requisições cross-site.
-- **Descoberta local (`~/.novidia/backend.json`):** gravado atomicamente com permissão `0600` em `$NOVIDIA_HOME/backend.json` (padrão `~/.novidia/backend.json`). Contém `url`, `pid`, `host_url`, `host_connected`, `version` e `started_at`, permitindo que o app desktop gpUI, a CLI TUI e clientes externos descubram automaticamente a instância ativa.
-- **Reinício sem queda (`restart`):** o supervisor valida os módulos e recompila o dashboard antes de tocar no tráfego. Com `bun run playground restart` (ou `SIGUSR2` / menu **Reiniciar**), ele drena requisições ativas, segura novas requisições na fila sem rejeitá-las, encerra o núcleo antigo (Chromium/Playwright/SQLite) e entrega as conexões pendentes ao novo núcleo. Com `--dashboard-only`, apenas a interface web é recompilada e recarregada na hora.
+- **No cloud of its own:** the server listens exclusively on loopback (`127.0.0.1`) and validates the `Host`, `Origin`, and `Sec-Fetch-Site` headers against DNS rebinding and cross-site requests.
+- **Local discovery (`~/.novidia/backend.json`):** written atomically with `0600` permission at `$NOVIDIA_HOME/backend.json` (default `~/.novidia/backend.json`). It contains `url`, `pid`, `host_url`, `host_connected`, `version`, and `started_at`, allowing the gpUI desktop app, the TUI CLI, and external clients to automatically discover the active instance.
+- **Restart without downtime (`restart`):** the supervisor validates the modules and rebuilds the dashboard before touching traffic. With `bun run playground restart` (or `SIGUSR2` / the **Reiniciar** (Restart) menu), it drains active requests, holds new requests in the queue without rejecting them, shuts down the old core (Chromium/Playwright/SQLite), and hands pending connections to the new core. With `--dashboard-only`, only the web interface is rebuilt and reloaded on the spot.
 
-## Sincronização em tempo real (SSE + WebSocket)
+## Real-time synchronization (SSE + WebSocket)
 
-Inspirado na arquitetura de eventos em tempo real do OpenCode, o hub (`src/backend-hub.ts`) conecta múltiplos clientes simultâneos (CLI TUI, desktop gpUI e dashboard web) ao mesmo estado:
+Inspired by OpenCode's real-time event architecture, the hub (`backend/backend-hub.ts`) connects multiple simultaneous clients (TUI CLI, gpUI desktop, and web dashboard) to the same state:
 
-- **Barramento SSE (`GET /api/events`):** mantém um buffer circular de até `1024` eventos com suporte a reconexão sem perda via `Last-Event-ID` (ou query `?lastEventId=` / `?last_event_id=`) e keepalive a cada `15s`. Emite snapshots diferenciais a cada `2s` (`backend.state`, `backend.resources`, `backend.telemetry`, `backend.orchestrator`, `backend.logs`), eventos de projetos (`project.changed`) e eventos repassados do harness Rust, como `agent.*`, `session.*`, `approval.*`, `question.*` e `schedule.*`. Quando o host identifica a conversa, o envelope inclui `sessionId` tanto em SSE quanto em WebSocket.
-- **Barramento SSE (`GET /api/events`):** mantém um buffer circular de até `1024` eventos com suporte a reconexão sem perda via `Last-Event-ID` (ou query `?lastEventId=` / `?last_event_id=`) e keepalive a cada `15s`. Emite snapshots diferenciais a cada `2s` (`backend.state`, `backend.resources`, `backend.telemetry`, `backend.orchestrator`, `backend.logs`), eventos de projetos (`project.changed`) e eventos repassados do harness Rust, como `agent.*`, `session.*`, `approval.*`, `question.*` e `schedule.*`. O envelope dos eventos de sessão preserva `sessionId` tanto em SSE quanto em WebSocket, usado pela CLI/TUI para exibir a resposta na conversa correspondente.
-- **WebSocket (`ws://127.0.0.1:8788/api/ws`):** recebe os mesmos snapshots em tempo real, responde `ping`/`pong` e gerencia sessões interativas de terminal PTY (`terminal.subscribe`, `terminal.unsubscribe`, `terminal.input`, `terminal.resize`, recebendo `terminal.output`, `terminal.ack` e `terminal.error`).
+- **SSE bus (`GET /api/events`):** keeps a circular buffer of up to `1024` events with lossless reconnection support via `Last-Event-ID` (or the `?lastEventId=` / `?last_event_id=` query) and a keepalive every `15s`. It emits differential snapshots every `2s` (`backend.state`, `backend.resources`, `backend.telemetry`, `backend.orchestrator`, `backend.logs`), project events (`project.changed`), and events forwarded from the Rust harness, such as `agent.*`, `session.*`, `approval.*`, `question.*`, and `schedule.*`. When the host identifies the conversation, the envelope includes `sessionId` in both SSE and WebSocket.
+- **WebSocket (`ws://127.0.0.1:8788/api/ws`):** receives the same real-time snapshots, answers `ping`/`pong`, and manages interactive PTY terminal sessions (`terminal.subscribe`, `terminal.unsubscribe`, `terminal.input`, `terminal.resize`, receiving `terminal.output`, `terminal.ack`, and `terminal.error`).
 
-## Harness Rust compartilhado (`novidia-host` / `novidia-runtime`)
+## Shared Rust harness (`novidia-host` / `novidia-runtime`)
 
-CLI e Desktop são dois frontends do mesmo harness Novidia. A CLI renderiza a TUI, e o Desktop renderiza a interface gpUI. Ambos enviam mensagens e decisões ao mesmo host local, onde o runtime monta o contexto, executa o loop do agente, aplica as aprovações e grava as sessões. A CLI chega ao host pelo hub local. O Desktop pode usar o hub ou acessar diretamente o mesmo host descoberto no arquivo de endpoint.
+The CLI and the Desktop are two frontends of the same Novidia harness. The CLI renders the TUI, and the Desktop renders the gpUI interface. Both send messages and decisions to the same local host, where the runtime assembles the context, runs the agent loop, applies approvals, and records sessions. The CLI reaches the host through the local hub. The Desktop can use the hub or access the same host directly, discovered from the endpoint file.
 
-O Kimi Code é referência para a interface de terminal. Comportamentos de execução que precisem valer nas duas interfaces pertencem ao harness compartilhado.
+Kimi Code is the reference for the terminal interface. Execution behaviors that must hold in both interfaces belong to the shared harness.
 
-O loop do agente permite até duas tentativas da mesma chamada de ferramenta por turno. Para shell, `bash` e `run_command` compartilham o limite por comando e diretório. Chamadas bloqueadas recebem um resultado que orienta o modelo a aproveitar a saída anterior ou mudar de abordagem. O turno encerra quando o modelo insiste por duas rodadas em que todas as chamadas são bloqueadas.
+The agent loop allows up to two attempts of the same tool call per turn. For shell, `bash` and `run_command` share the limit per command and directory. Blocked calls receive a result that guides the model to use the previous output or change approach. The turn ends when the model insists for two rounds in which every call is blocked.
 
-O motor de agente, sessões, ferramentas de workspace, aprovações, terminais PTY, MCP, compaction, skills e agendamentos vive no workspace Rust em [`desktop/`](../desktop/README.md) (veja detalhes dos crates em [`desktop/ARCHITECTURE.md`](../desktop/ARCHITECTURE.md)):
+The agent engine, sessions, workspace tools, approvals, PTY terminals, MCP, compaction, skills, and schedules live in the Rust workspace under [`desktop/`](../desktop/README.md) (see crate details in [`desktop/ARCHITECTURE.md`](../desktop/ARCHITECTURE.md)):
 
-- **`novidia-host` (`desktop/crates/host`):** servidor Axum em `127.0.0.1` com credencial aleatória gerada em memória por processo (enviada via `x-novidia-host-token` ou `Authorization: Bearer`).
-- **`novidia-runtime` (`desktop/crates/runtime`):** compõe os plugins `novidia-cordis`, `novidia-agent`, `novidia-llm`, `novidia-session`, `novidia-tools`, `novidia-mcp`, `novidia-terminal`, `novidia-ptc`, `novidia-deliverables`, `novidia-compaction` e `novidia-team`.
-- **Descoberta do host (`$NOVIDIA_HOME/host.json`):** quando o `backend-hub` precisa encaminhar rotas `/api/sessions*`, `/api/approvals*`, `/api/terminals*` ou `/api/workspace/*`, ele descobre um host saudável via `NOVIDIA_HOST_URL` / `host.json` ou inicia automaticamente `novidia-app --internal-host` (ou o binário `novidia`) com watchdog de `stdin` anti-órfão.
+- **`novidia-host` (`desktop/crates/host`):** Axum server on `127.0.0.1` with a random credential generated in memory per process (sent via `x-novidia-host-token` or `Authorization: Bearer`).
+- **`novidia-runtime` (`desktop/crates/runtime`):** composes the plugins `novidia-cordis`, `novidia-agent`, `novidia-llm`, `novidia-session`, `novidia-tools`, `novidia-mcp`, `novidia-terminal`, `novidia-ptc`, `novidia-deliverables`, `novidia-compaction`, and `novidia-team`.
+- **Host discovery (`$NOVIDIA_HOME/host.json`):** when `backend-hub` needs to forward `/api/sessions*`, `/api/approvals*`, `/api/terminals*`, or `/api/workspace/*` routes, it discovers a healthy host via `NOVIDIA_HOST_URL` / `host.json` or automatically starts `novidia-app --internal-host` (or the `novidia` binary) with an anti-orphan `stdin` watchdog.
 
-## Motor de navegador e transportes NVIDIA
+## Browser engine and NVIDIA transports
 
-As chamadas de inferência chegam por endpoints compatíveis com OpenAI (`/v1/chat/completions`) e Anthropic (`/v1/messages`) e são atendidas por dois transportes intercambiáveis:
+Inference calls arrive through OpenAI-compatible (`/v1/chat/completions`) and Anthropic-compatible (`/v1/messages`) endpoints and are served by two interchangeable transports:
 
-1. **Perfis do Playground (Playwright + Chromium):** todas as contas rodam em um único processo `chrome-headless-shell` compartilhado, com cada perfil isolado em seu próprio `BrowserContext` (cookies, storage, proxy e máscara de dispositivo próprios). Um pool de páginas pré-hidratadas reduz a latência de navegação.
-2. **API oficial da NVIDIA (`--nvidia-api`):** utiliza chaves `NVIDIA_API_KEY*` exportadas ou lidas de `.playground/keys.env` contra `integrate.api.nvidia.com` e `ai.api.nvidia.com`.
+1. **Playground profiles (Playwright + Chromium):** all accounts run in a single shared `chrome-headless-shell` process, with each profile isolated in its own `BrowserContext` (its own cookies, storage, proxy, and device mask). A pool of pre-hydrated pages reduces navigation latency.
+2. **Official NVIDIA API (`--nvidia-api`):** uses `NVIDIA_API_KEY*` keys exported or read from `.playground/keys.env` against `integrate.api.nvidia.com` and `ai.api.nvidia.com`.
 
-Para saber mais:
+To learn more:
 
-- [Instalação e primeiros passos](installation.md)
-- [Garçom Inteligente e Orquestrador](orchestrator.md)
-- [Endpoints HTTP, SSE, WebSocket e Telemetria](api-and-telemetry.md)
+- [Installation and getting started](installation.md)
+- [Smart Waiter (Garçom Inteligente) and Orchestrator](orchestrator.md)
+- [HTTP endpoints, SSE, WebSocket, and Telemetry](api-and-telemetry.md)

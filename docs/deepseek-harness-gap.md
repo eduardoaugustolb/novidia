@@ -1,35 +1,37 @@
-# Auditoria de Paridade: DeepSeek Harness vs. Novidia Harness
+# Parity Audit: DeepSeek Harness vs. Novidia Harness
 
-O workspace Rust em `desktop/` porta o modelo modular de plugins do [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) para Rust nativo (sem Electron/Node), adicionando integração direta com o backend NVIDIA e o shell gpUI.
+<sub><b>English</b> · <a href="deepseek-harness-gap.pt-BR.md">Português (BR)</a></sub>
 
-Para o mapa completo de crates e contratos de interface, consulte [`desktop/ARCHITECTURE.md`](../desktop/ARCHITECTURE.md).
+The Rust workspace in `desktop/` ports the modular plugin model of [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) to native Rust (no Electron/Node), adding direct integration with the NVIDIA backend and the gpUI shell.
 
-## Recursos implementados no Novidia Harness
+For the complete map of crates and interface contracts, see [`desktop/ARCHITECTURE.md`](../desktop/ARCHITECTURE.md).
 
-| Capacidade | Implementação no Novidia | Referência no repositório |
+## Features implemented in the Novidia Harness
+
+| Capability | Implementation in Novidia | Repository reference |
 | --- | --- | --- |
-| **Runtime de plugins Cordis** | Registry tipado, ciclo de vida `start`/`dispose`, efeitos reversíveis (`ctx.effect()`), event bus e overlays YAML (`profiles`/`bundles`/`patches`) | `desktop/crates/cordis` |
-| **Disciplina de prefix-cache** | Montagem determinística de contexto (`AGENTS.md`/`CLAUDE.md`, blocos de instrução, hora do sistema) preservando prefixo estável | `desktop/crates/context-tools`, `desktop/crates/runtime/src/context.rs` |
-| **Spill policy (> 16 KB)** | Saídas de tools acima de `SPILL_THRESHOLD_BYTES` (`16 * 1024`) são gravadas por SHA-256 em `$NOVIDIA_HOME/spill/<sha256>.txt` com preview head/tail de 4 KB | `desktop/crates/runtime/src/harness_features.rs`, `desktop/crates/lsp/src/spill.rs` |
-| **Deadline por tool** | Enforcer de prazo por execução de ferramenta e por chamada MCP/job, evitando travamento do agent loop | `desktop/crates/runtime/src/timeout.rs`, `desktop/crates/mcp/src/client.rs`, `desktop/crates/jobs/src/registry.rs` |
-| **Diffs por turno (`DiffRecorder`)** | Registro automático de diffs unificados compactos em mutações de arquivo, exposto via `/sessions/:id/diffs` e comando `/diff` | `desktop/crates/runtime/src/harness_features.rs`, `desktop/crates/host/src/server.rs` |
-| **Pergunta lateral (`/btw`)** | Pergunta paralela sobre a sessão ativa sem poluir ou interromper o histórico principal (`POST /sessions/:id/btw`) | `desktop/crates/host/src/server.rs`, `cli/src/commands.ts` |
-| **Hooks de ciclo de vida** | Hooks configuráveis em `$NOVIDIA_HOME/hooks.json` (`pre_tool` bloqueante, `post_tool` e `on_stop` com timeout e filtro por ferramenta) | `desktop/crates/runtime/src/harness_features.rs` |
-| **Barramento SSE/WS global** | `/events` no `novidia-host` e hub unificado `/api/events` (SSE com replay `Last-Event-ID`) + `/api/ws` (WebSocket + PTY) | `desktop/crates/host/src/server.rs`, `src/backend-hub.ts` |
-| **Cliente MCP completo** | JSON-RPC 2.0, handshake, transportes stdio/HTTP/SSE, supervisor com reconexão e registro agregado de tools | `desktop/crates/mcp` |
-| **Subagentes & Workflow/Team** | Delegação hierárquica com controle de profundidade, grafo de fases/etapas (`workflow`) e lembrete de repetição (`guard-tools`) | `desktop/crates/subagent`, `desktop/crates/team`, `desktop/crates/workflow-tools`, `desktop/crates/guard-tools` |
-| **Compactação de contexto** | Poda de resultados antigos e resumo via LLM ou fallback determinístico (`/compact`) | `desktop/crates/compaction`, `desktop/crates/agent/src/compaction.rs` |
-| **Entregáveis (`deliverables`)** | Tools `present` e `workspace_changes` integradas ao painel de entregáveis (`/deliverables`) | `desktop/crates/deliverables`, `desktop/crates/runtime/src/deliverables.rs` |
-| **Agendamentos (`schedules`)** | Scheduler nativo + tools `schedule_create/list/view/edit/cancel/run_now/history` e rotas `/schedules*` | `desktop/crates/schedule-tools`, `desktop/crates/runtime/src/schedule.rs` |
-| **Programmatic Tool Calling (PTC)** | Lexer, parser e avaliador próprio em Rust para a tool `run_code` (sem dependência de Node) | `desktop/crates/ptc` |
-| **Agent Client Protocol (ACP)** | Servidor JSON-RPC sobre stdio (`novidia acp`) e tipos no SDK | `desktop/crates/sdk/src/acp`, `desktop/crates/cli/src/main.rs` |
-| **Modos e resumos de aprovação** | Modos dinâmicos `Normal`, `Accept Edits` e `YOLO` com `format_tool_natural_summary` | `desktop/crates/agent/src/approval.rs`, `desktop/crates/host/src/model.rs` |
+| **Cordis plugin runtime** | Typed registry, `start`/`dispose` lifecycle, reversible effects (`ctx.effect()`), event bus and YAML overlays (`profiles`/`bundles`/`patches`) | `desktop/crates/cordis` |
+| **Prefix-cache discipline** | Deterministic context assembly (`AGENTS.md`/`CLAUDE.md`, instruction blocks, system time) preserving a stable prefix | `desktop/crates/context-tools`, `desktop/crates/runtime/src/context.rs` |
+| **Spill policy (> 16 KB)** | Tool outputs above `SPILL_THRESHOLD_BYTES` (`16 * 1024`) are written by SHA-256 to `$NOVIDIA_HOME/spill/<sha256>.txt` with a 4 KB head/tail preview | `desktop/crates/runtime/src/harness_features.rs`, `desktop/crates/lsp/src/spill.rs` |
+| **Per-tool deadline** | Deadline enforcer per tool execution and per MCP call/job, preventing the agent loop from hanging | `desktop/crates/runtime/src/timeout.rs`, `desktop/crates/mcp/src/client.rs`, `desktop/crates/jobs/src/registry.rs` |
+| **Per-turn diffs (`DiffRecorder`)** | Automatic recording of compact unified diffs on file mutations, exposed via `/sessions/:id/diffs` and the `/diff` command | `desktop/crates/runtime/src/harness_features.rs`, `desktop/crates/host/src/server.rs` |
+| **Side question (`/btw`)** | Parallel question about the active session without polluting or interrupting the main history (`POST /sessions/:id/btw`) | `desktop/crates/host/src/server.rs`, `tui/src/commands.ts` |
+| **Lifecycle hooks** | Hooks configurable in `$NOVIDIA_HOME/hooks.json` (blocking `pre_tool`, `post_tool` and `on_stop` with timeout and per-tool filter) | `desktop/crates/runtime/src/harness_features.rs` |
+| **Global SSE/WS bus** | `/events` on `novidia-host` and unified hub `/api/events` (SSE with `Last-Event-ID` replay) + `/api/ws` (WebSocket + PTY) | `desktop/crates/host/src/server.rs`, `backend/backend-hub.ts` |
+| **Full MCP client** | JSON-RPC 2.0, handshake, stdio/HTTP/SSE transports, supervisor with reconnection and aggregated tool registry | `desktop/crates/mcp` |
+| **Subagents & Workflow/Team** | Hierarchical delegation with depth control, phase/step graph (`workflow`) and repetition reminder (`guard-tools`) | `desktop/crates/subagent`, `desktop/crates/team`, `desktop/crates/workflow-tools`, `desktop/crates/guard-tools` |
+| **Context compaction** | Pruning of old results and summarization via LLM or deterministic fallback (`/compact`) | `desktop/crates/compaction`, `desktop/crates/agent/src/compaction.rs` |
+| **Deliverables (`deliverables`)** | `present` and `workspace_changes` tools integrated with the deliverables panel (`/deliverables`) | `desktop/crates/deliverables`, `desktop/crates/runtime/src/deliverables.rs` |
+| **Schedules (`schedules`)** | Native scheduler + `schedule_create/list/view/edit/cancel/run_now/history` tools and `/schedules*` routes | `desktop/crates/schedule-tools`, `desktop/crates/runtime/src/schedule.rs` |
+| **Programmatic Tool Calling (PTC)** | Own lexer, parser and evaluator in Rust for the `run_code` tool (no Node dependency) | `desktop/crates/ptc` |
+| **Agent Client Protocol (ACP)** | JSON-RPC server over stdio (`novidia acp`) and types in the SDK | `desktop/crates/sdk/src/acp`, `desktop/crates/cli/src/main.rs` |
+| **Approval modes and summaries** | Dynamic `Normal`, `Accept Edits` and `YOLO` modes with `format_tool_natural_summary` | `desktop/crates/agent/src/approval.rs`, `desktop/crates/host/src/model.rs` |
 
-## Itens restantes no roadmap / diferenças intencionais
+## Remaining roadmap items / intentional differences
 
-| Item no original | Estado no Novidia | Observação |
+| Item in the original | State in Novidia | Note |
 | --- | --- | --- |
-| **Worker remoto completo via SSH** | Parcial (blocos em `crates/lsp` e protocolo em `crates/remote`) | O protocolo remoto tipado (`/remote/call`, `/remote/events`) e primitivas SSH existem; a orquestração completa de workers remotos via SSH segue no roadmap |
-| **Modo criador quente no Cordis** | Não implementado | O carregamento de plugins/bundles/patches ocorre na inicialização do runtime sem hot-reload interativo de código de plugin em execução |
-| **Renderização de documentos Office** | Não implementado | O navegador de arquivos e preview do app gpUI foca texto/código (até 1 MiB); visualizadores dedicados para `.docx`/`.xlsx`/`.pdf` ficam para etapas futuras |
-| **Paridade item a item com `packages/experimental`** | Não aplicável | Os módulos experimentais do repositório de referência não são replicados em bloco; apenas capacidades utilizadas pelo harness são portadas |
+| **Full remote worker via SSH** | Partial (blocks in `crates/lsp` and protocol in `crates/remote`) | The typed remote protocol (`/remote/call`, `/remote/events`) and SSH primitives exist; full orchestration of remote workers via SSH remains on the roadmap |
+| **Hot creator mode in Cordis** | Not implemented | Plugin/bundle/patch loading happens at runtime startup, without interactive hot-reload of running plugin code |
+| **Office document rendering** | Not implemented | The gpUI app's file browser and preview focus on text/code (up to 1 MiB); dedicated viewers for `.docx`/`.xlsx`/`.pdf` are left for future steps |
+| **Item-by-item parity with `packages/experimental`** | Not applicable | The experimental modules of the reference repository are not replicated wholesale; only the capabilities used by the harness are ported |

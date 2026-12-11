@@ -1,63 +1,65 @@
-# Configuração, Contas, Chaves e Rede
+# Configuration, Accounts, Keys, and Network
 
-Esta página lista todas as variáveis de ambiente verificadas no código, o gerenciamento multi-conta, a sincronização a quente de chaves da NVIDIA, o compartilhamento de gerações em voo e as máscaras de dispositivo/IP.
+<sub><b>English</b> · <a href="configuration.pt-BR.md">Português (BR)</a></sub>
 
-## Variáveis de ambiente
+This page lists every environment variable checked in the code, multi-account management, hot sync of NVIDIA keys, sharing of in-flight generations, and the device/IP masks.
 
-### Proxy, Pool de Navegador e Limites
+## Environment variables
 
-| Variável | Padrão | Finalidade |
+### Proxy, browser pool, and limits
+
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `PLAYGROUND_PORT` | `8788` | Porta do servidor local em `127.0.0.1` |
-| `PLAYGROUND_STATE_DIR` | `.playground/` | Diretório de estado, perfis, chaves e `dashboard.sqlite` |
-| `PLAYGROUND_ACCOUNTS` | `default` | Perfis a carregar no `serve`, separados por vírgula |
-| `PLAYGROUND_CONCURRENCY` | Máx. entre `2` e nº de perfis | Concorrência global entre conexões |
-| `PLAYGROUND_MODEL_CONCURRENCY` | `1` | Concorrência por modelo em cada conexão |
-| `PLAYGROUND_ACCOUNT_CONCURRENCY` | `1` com várias conexões | Gerações simultâneas por conta ou chave |
-| `PLAYGROUND_WARM_PAGES` | `1` (`0`–`6`) | Páginas ociosas pré-hidratadas por contexto (`0` desativa) |
-| `PLAYGROUND_WARM_POOL` | `-1` (auto, máx. `16`) | Teto global de abas aquecidas no Chromium compartilhado (`-1` = máx. entre `2` e `PLAYGROUND_WARM_PAGES`) |
-| `PLAYGROUND_WARM_TTL` | `120000` | Tempo em ms que uma aba aquecida ociosa permanece pronta |
-| `PLAYGROUND_CONTEXT_IDLE_TTL` | `300000` | Tempo em ms antes de salvar `storage-state.json` e fechar contexto ocioso |
-| `PLAYGROUND_FLIGHT_REUSE` | `30000` | Janela em ms para reaproveitar geração recém-concluída idêntica (`0` desativa) |
-| `PLAYGROUND_FLIGHT_ABANDON` | `120000` | Tempo em ms que uma geração continua ativa após desconexão do cliente |
-| `PLAYGROUND_RESTART_DRAIN_TIMEOUT` | `600000` | Tempo máximo em ms aguardando gerações em voo durante `restart` |
-| `PLAYGROUND_KEYS_FILE` | `.playground/keys.env` | Arquivo `NOME=valor` com chaves NVIDIA lido no boot e na sincronização |
-| `PLAYGROUND_GLM_STREAM_REASONING` | desligado | Libera `reasoning_content` do GLM durante o streaming |
-| `PLAYGROUND_QUEUE` | `16` | Quantidade máxima de requisições aguardando na fila |
-| `PLAYGROUND_QUEUE_TIMEOUT` | `60000` | Espera máxima na fila, em ms |
-| `PLAYGROUND_FIRST_BYTE_TIMEOUT` | `300000` | Espera máxima pelos cabeçalhos da geração no upstream, em ms |
-| `PLAYGROUND_STALL_TIMEOUT` | `300000` | Intervalo máximo sem dados do upstream após cabeçalhos, em ms |
-| `PLAYGROUND_BLOCK_NOISE` | ativo | Controle do filtro de requisições de ruído no Playground |
-| `PLAYGROUND_SLIM_ASSETS` | ativo | Controle de redução de assets pesados no Playground |
-| `CHROMIUM_PATH` | Detecção automática | Caminho opcional para executável do Chromium |
+| `PLAYGROUND_PORT` | `8788` | Local server port on `127.0.0.1` |
+| `PLAYGROUND_STATE_DIR` | `.playground/` | State directory, profiles, keys, and `dashboard.sqlite` |
+| `PLAYGROUND_ACCOUNTS` | `default` | Profiles to load on `serve`, comma-separated |
+| `PLAYGROUND_CONCURRENCY` | Max. between `2` and the number of profiles | Global concurrency across connections |
+| `PLAYGROUND_MODEL_CONCURRENCY` | `1` | Concurrency per model on each connection |
+| `PLAYGROUND_ACCOUNT_CONCURRENCY` | `1` with multiple connections | Simultaneous generations per account or key |
+| `PLAYGROUND_WARM_PAGES` | `1` (`0`–`6`) | Idle pages pre-hydrated per context (`0` disables) |
+| `PLAYGROUND_WARM_POOL` | `-1` (auto, max `16`) | Global cap of warmed tabs in the shared Chromium (`-1` = max between `2` and `PLAYGROUND_WARM_PAGES`) |
+| `PLAYGROUND_WARM_TTL` | `120000` | Time in ms that an idle warmed tab stays ready |
+| `PLAYGROUND_CONTEXT_IDLE_TTL` | `300000` | Time in ms before saving `storage-state.json` and closing an idle context |
+| `PLAYGROUND_FLIGHT_REUSE` | `30000` | Window in ms to reuse an identical recently completed generation (`0` disables) |
+| `PLAYGROUND_FLIGHT_ABANDON` | `120000` | Time in ms that a generation stays active after the client disconnects |
+| `PLAYGROUND_RESTART_DRAIN_TIMEOUT` | `600000` | Maximum time in ms waiting for in-flight generations during `restart` |
+| `PLAYGROUND_KEYS_FILE` | `.playground/keys.env` | `NAME=value` file with NVIDIA keys read at boot and on sync |
+| `PLAYGROUND_GLM_STREAM_REASONING` | disabled | Releases GLM `reasoning_content` during streaming |
+| `PLAYGROUND_QUEUE` | `16` | Maximum number of requests waiting in the queue |
+| `PLAYGROUND_QUEUE_TIMEOUT` | `60000` | Maximum wait in the queue, in ms |
+| `PLAYGROUND_FIRST_BYTE_TIMEOUT` | `300000` | Maximum wait for the upstream generation headers, in ms |
+| `PLAYGROUND_STALL_TIMEOUT` | `300000` | Maximum interval without upstream data after the headers, in ms |
+| `PLAYGROUND_BLOCK_NOISE` | enabled | Controls the noise request filter in the Playground |
+| `PLAYGROUND_SLIM_ASSETS` | enabled | Controls the heavy asset reduction in the Playground |
+| `CHROMIUM_PATH` | Automatic detection | Optional path to the Chromium executable |
 
-### Máscara de dispositivo e Proxies de saída
+### Device mask and egress proxies
 
-| Variável | Padrão | Finalidade |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `PLAYGROUND_DEVICE_MASK` | `on` | Máscara de dispositivo por conta (`off` desativa) |
-| `PLAYGROUND_DEVICE_MASK_ROTATE` | `on` | Troca a máscara após stall local no Playground (`off` desativa) |
-| `PLAYGROUND_PROXY` | — | Proxy único (`http://`, `https://`, `socks5://` ou `host:porta`) |
-| `PLAYGROUND_PROXIES` | — | Lista de proxies separada por vírgula distribuída entre contas |
-| `PLAYGROUND_PROXY_<CONTA>` | — | Proxy específico por conta ou chave (ex.: `PLAYGROUND_PROXY_EQUIPE_B`) |
-| `PLAYGROUND_TIMEZONE` / `_<CONTA>` | Sorteado | Fuso horário da identidade para alinhar com o IP do proxy |
-| `PLAYGROUND_LOCALE` / `_<CONTA>` | Sorteado | Idioma da identidade (`pt-BR`, `en-US`) |
+| `PLAYGROUND_DEVICE_MASK` | `on` | Per-account device mask (`off` disables) |
+| `PLAYGROUND_DEVICE_MASK_ROTATE` | `on` | Rotates the mask after a local stall in the Playground (`off` disables) |
+| `PLAYGROUND_PROXY` | — | Single proxy (`http://`, `https://`, `socks5://`, or `host:port`) |
+| `PLAYGROUND_PROXIES` | — | Comma-separated proxy list distributed across accounts |
+| `PLAYGROUND_PROXY_<ACCOUNT>` | — | Proxy specific to an account or key (e.g. `PLAYGROUND_PROXY_EQUIPE_B`) |
+| `PLAYGROUND_TIMEZONE` / `_<ACCOUNT>` | Randomized | Identity timezone to align with the proxy IP |
+| `PLAYGROUND_LOCALE` / `_<ACCOUNT>` | Randomized | Identity language (`pt-BR`, `en-US`) |
 
-### Backend Unificado, CLI e Harness Rust
+### Unified backend, CLI, and Rust harness
 
-| Variável | Padrão | Finalidade |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `NOVIDIA_HOME` | `~/.novidia` (ou `$XDG_STATE_HOME/novidia` na CLI Rust) | Diretório de `backend.json`, `host.json`, `projects.json`, sessões e spills |
-| `NOVIDIA_BACKEND_URL` / `PLAYGROUND_ORIGIN` | `http://127.0.0.1:8788` | URL do backend unificado usada pela CLI TUI |
-| `NOVIDIA_HOST_URL` | — | URL explícita de um `novidia-host` em execução |
-| `NOVIDIA_HOST_TOKEN` | — | Token de autenticação do host Rust |
-| `NOVIDIA_HOST_BIN` | Autodetectado em `desktop/target/` ou `PATH` | Caminho explícito do binário `novidia-app` ou `novidia` |
-| `NOVIDIA_MODEL` | `moonshotai/kimi-k3.1-pro` | Modelo padrão repassado pelo script [`run-app.sh`](../run-app.sh) |
-| `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, ... | — | Chaves da API oficial da NVIDIA carregadas com `--nvidia-api` |
+| `NOVIDIA_HOME` | `~/.novidia` (or `$XDG_STATE_HOME/novidia` in the Rust CLI) | Directory for `backend.json`, `host.json`, `projects.json`, sessions, and spills |
+| `NOVIDIA_BACKEND_URL` / `PLAYGROUND_ORIGIN` | `http://127.0.0.1:8788` | Unified backend URL used by the TUI CLI |
+| `NOVIDIA_HOST_URL` | — | Explicit URL of a running `novidia-host` |
+| `NOVIDIA_HOST_TOKEN` | — | Authentication token for the Rust host |
+| `NOVIDIA_HOST_BIN` | Auto-detected in `desktop/target/` or `PATH` | Explicit path to the `novidia-app` or `novidia` binary |
+| `NOVIDIA_MODEL` | `moonshotai/kimi-k3.1-pro` | Default model passed through by the [`run-app.sh`](../run-app.sh) script |
+| `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, ... | — | Official NVIDIA API keys loaded with `--nvidia-api` |
 
-> Limites e preferências alterados pela aba **Configurações** do dashboard são salvos em `.playground/dashboard.sqlite` e têm precedência sobre os padrões e variáveis de ambiente nas inicializações seguintes. A porta pública e `PLAYGROUND_KEYS_FILE` são definidas na inicialização.
+> Limits and preferences changed in the dashboard **Configurações** (Settings) tab are stored in `.playground/dashboard.sqlite` and take precedence over defaults and environment variables on subsequent starts. The public port and `PLAYGROUND_KEYS_FILE` are set at startup.
 
-Exemplo de inicialização com limites customizados:
+Example startup with custom limits:
 
 ```sh
 PLAYGROUND_CONCURRENCY=6 \
@@ -67,26 +69,24 @@ PLAYGROUND_PORT=8788 \
 bun run playground serve --all-accounts --nvidia-api
 ```
 
-Aumentar `PLAYGROUND_MODEL_CONCURRENCY` pode elevar a frequência de respostas `429` e `529` e invalidar captchas. O padrão (`1`) prioriza estabilidade.
+Raising `PLAYGROUND_MODEL_CONCURRENCY` can increase the frequency of `429` and `529` responses and invalidate captchas. The default (`1`) prioritizes stability.
 
-## Configuração do harness por usuário e projeto
+## Per-user and per-project harness configuration
 
-A CLI e o Desktop leem a configuração pelo mesmo host Rust. Em uma instalação padrão, `~/.agents` e `~/.novidia` são globais. `<workspace>/.agents` e `<workspace>/.novidia` valem para as sessões daquele workspace. Um `NOVIDIA_HOME` personalizado usa esse diretório e a pasta `.agents` vizinha para isolar o teste ou a instalação.
+The CLI and the Desktop read configuration through the same Rust host. In a standard installation, `~/.agents` and `~/.novidia` are global. `<workspace>/.agents` and `<workspace>/.novidia` apply to the sessions of that workspace. A custom `NOVIDIA_HOME` uses that directory and the neighboring `.agents` folder to isolate the test or the installation.
 
-| Entrada | Comportamento |
+| Entry | Behavior |
 | --- | --- |
-| `skills/<nome>/SKILL.md` ou `skills/<nome>.md` | Inclui a skill no catálogo. Em colisões, a versão do projeto prevalece. |
-| `mcp.json` ou `mcp.yaml` | Configura servidores MCP. A versão do projeto prevalece para um servidor com o mesmo nome. Reinicie o host para recarregar as conexões do workspace inicial. |
-| `hooks.json` | Carrega `preTool`, `postTool` e `onStop` globais e depois os do projeto. |
-| `AGENTS.md` | Inclui instruções do diretório no contexto do agente. |
+| `skills/<name>/SKILL.md` or `skills/<name>.md` | Adds the skill to the catalog. On collisions, the project version wins. |
+| `mcp.json` or `mcp.yaml` | Configures MCP servers. The project version wins for a server with the same name. Restart the host to reload the initial workspace connections. |
+| `hooks.json` | Loads global `preTool`, `postTool`, and `onStop` hooks, then the project ones. |
+| `AGENTS.md` | Adds the directory instructions to the agent context. |
 
-No mesmo escopo, `.novidia` prevalece sobre `.agents` para nomes duplicados de skills e servidores MCP. A leitura de `.dsh/skills` e `.mcp.json` na raiz do projeto segue disponível. Hooks e servidores MCP do tipo stdio podem executar comandos locais. Use configurações de projetos que você confia.
+Within the same scope, `.novidia` takes precedence over `.agents` for duplicate skill and MCP server names. Reading `.dsh/skills` and `.mcp.json` at the project root remains available. Hooks and stdio MCP servers can run local commands. Use project configurations you trust.
 
-## Multi-conta e ciclo de vida de perfis
+## Multi-account and profile lifecycle
 
-O comando instalado `novidia-backend`, sem argumentos, inicia o proxy com todos os perfis locais. Para selecionar perfis no comando instalado, use `novidia-backend serve --account NOME`.
-
-Autentique cada perfil antes de subir o servidor:
+Authenticate each profile before starting the server:
 
 ```sh
 bun run playground login --account equipe-a
@@ -94,32 +94,32 @@ bun run playground login --account equipe-b
 bun run playground serve --all-accounts
 ```
 
-Para selecionar um subconjunto específico de contas (precede `PLAYGROUND_ACCOUNTS`):
+To select a specific subset of accounts (takes precedence over `PLAYGROUND_ACCOUNTS`):
 
 ```sh
 bun run playground serve --account default --account equipe-b
 ```
 
-Renomear ou remover uma sessão local (com o proxy parado):
+Rename or remove a local session (with the proxy stopped):
 
 ```sh
 bun run playground rename equipe-b equipe-c
 bun run playground logout --account equipe-c
 ```
 
-O comando `rename` preserva cookies, `storage-state.json`, o fluxo de login, o email e o mascote no SQLite. O comando `logout` apaga os cookies, o fluxo de login, o email e os dados locais do perfil selecionado. Você também pode adicionar, validar, renomear, remover e personalizar mascotes pela aba **Perfis** do dashboard.
+The `rename` command preserves cookies, `storage-state.json`, the login flow, the email, and the mascot in SQLite. The `logout` command deletes the cookies, the login flow, the email, and the local data of the selected profile. You can also add, validate, rename, remove, and customize mascots from the dashboard **Perfis** (Profiles) tab.
 
-### Login assistido e reprodução automática
+### Assisted login and automatic replay
 
-O primeiro `login` de uma conta abre o Chromium e grava as ações do usuário em `<conta>/login-flow.json`. As renovações seguintes tentam reproduzir esse fluxo sem interação; se a página mudar e a reprodução falhar, o login assistido abre sozinho e regrava o fluxo. Use `--record` para ignorar o fluxo atual e gravar um novo a partir de uma sessão limpa.
+The first `login` for an account opens Chromium and records the user's actions in `<account>/login-flow.json`. Subsequent renewals try to replay that flow without interaction; if the page changes and the replay fails, assisted login opens on its own and re-records the flow. Use `--record` to ignore the current flow and record a new one from a clean session.
 
-O email da conta é lido do cookie `__ngc_ui` (com fallback para o `localStorage` do Playground) e gravado em `<conta>/account.json`. Ele aparece somente na aba **Perfis**, ao lado do nome da conta, e nunca é enviado a um transporte NVIDIA.
+The account email is read from the `__ngc_ui` cookie (with a fallback to the Playground `localStorage`) and stored in `<account>/account.json`. It appears only in the **Perfis** (Profiles) tab, next to the account name, and is never sent to an NVIDIA transport.
 
-> **Privacidade:** `login-flow.json` contém os valores digitados na gravação, inclusive a senha quando ela foi digitada. `login-flow.json`, `account.json`, `storage-state.json` e `keys.env` ficam com modo `0600` e não devem ser compartilhados nem versionados.
+> **Privacy:** `login-flow.json` contains the values typed during recording, including the password when it was typed. `login-flow.json`, `account.json`, `storage-state.json`, and `keys.env` are kept with mode `0600` and must not be shared or versioned.
 
-## Sincronização a quente de API Keys
+## Hot sync of API keys
 
-Com `--nvidia-api`, o Novidia lê `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, etc. do ambiente e também do arquivo apontado por `PLAYGROUND_KEYS_FILE` (padrão `.playground/keys.env`, que tem precedência e pode ser editado sem reiniciar o servidor):
+With `--nvidia-api`, Novidia reads `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, etc. from the environment and also from the file pointed to by `PLAYGROUND_KEYS_FILE` (default `.playground/keys.env`, which takes precedence and can be edited without restarting the server):
 
 ```sh
 mkdir -p -m 700 .playground
@@ -130,23 +130,23 @@ EOF
 chmod 600 .playground/keys.env
 ```
 
-Ao clicar em **Sincronizar API keys** no painel (ou enviar `POST /dashboard/accounts` com `{"action":"sync"}`), o backend relê o arquivo e o ambiente: adiciona chaves novas, atualiza chaves rotacionadas e retira as removidas sem interromper gerações em andamento (uma chave removida só sai do pool após concluir sua última requisição ativa).
+When you click **Sincronizar API keys** (Sync API keys) in the panel (or send `POST /dashboard/accounts` with `{"action":"sync"}`), the backend re-reads the file and the environment: it adds new keys, updates rotated keys, and withdraws keys that were removed without interrupting ongoing generations (a removed key only leaves the pool after finishing its last active request).
 
-Em **Origens para novas requisições** (`transportMode`) e **Prioridade de transporte** (`priority`), você escolhe usar somente perfis do Playground, somente chaves da API ou ambos (com preferência para Playground, API NVIDIA ou mesma prioridade).
+In **Origens para novas requisições** (Origins for new requests, `transportMode`) and **Prioridade de transporte** (Transport priority, `priority`), you choose to use only Playground profiles, only API keys, or both (preferring Playground, NVIDIA API, or the same priority).
 
-## Gerações compartilhadas (In-Flight Reuse)
+## Shared generations (in-flight reuse)
 
-Como a fila da NVIDIA no Playground pode demorar dezenas de segundos antes do primeiro evento, o proxy deduplica pedidos idênticos (`src/proxy/flights.ts`):
+Since the NVIDIA queue in the Playground can take tens of seconds before the first event, the proxy deduplicates identical requests (`backend/proxy/flights.ts`):
 
-- Se o cliente estourar o timeout e repetir exatamente o mesmo pedido (mesmo modelo e corpo), a segunda tentativa se conecta à geração já em voo sem abrir uma nova página nem voltar ao fim da fila.
-- Se todos os clientes desconectarem, a geração continua viva por `PLAYGROUND_FLIGHT_ABANDON` ms (`120.000` ms por padrão) antes de ser cancelada.
-- Após concluída, a resposta permanece disponível por `PLAYGROUND_FLIGHT_REUSE` ms (`30.000` ms por padrão; `0` desativa) para retentativas idênticas.
+- If the client hits the timeout and repeats exactly the same request (same model and body), the second attempt connects to the generation already in flight without opening a new page or going back to the end of the queue.
+- If all clients disconnect, the generation stays alive for `PLAYGROUND_FLIGHT_ABANDON` ms (`120,000` ms by default) before being canceled.
+- Once completed, the response remains available for `PLAYGROUND_FLIGHT_REUSE` ms (`30,000` ms by default; `0` disables) for identical retries.
 
-## Máscara de dispositivo, proxies e recuperação de falhas
+## Device mask, proxies, and failure recovery
 
-Cada conta do Playground e cada chave `NVIDIA_API_KEY*` recebe uma identidade determinística derivada do seu nome, coerente entre user agent, plataforma, idioma, `Accept-Language`, tela, viewport, DPR, núcleos/RAM, fuso horário, WebGL/Client Hints, `navigator.webdriver` oculto e WebRTC restrito a tráfego proxiado.
+Each Playground account and each `NVIDIA_API_KEY*` key receives a deterministic identity derived from its name, consistent across user agent, platform, language, `Accept-Language`, screen, viewport, DPR, cores/RAM, timezone, WebGL/Client Hints, hidden `navigator.webdriver`, and WebRTC restricted to proxied traffic.
 
-- **Proxy por conta:** defina `PLAYGROUND_PROXY_<CONTA>` (ex.: `PLAYGROUND_PROXY_EQUIPE_B=http://usuario:senha@proxy.exemplo:8080`), `PLAYGROUND_PROXY` ou `PLAYGROUND_PROXIES`.
-- **Cooldown de 429/529:** coloca apenas a conexão atingida em cooldown exponencial com jitter e respeito ao cabeçalho `Retry-After`, permitindo que os demais perfis e chaves continuem atendendo.
-- **Falha 503/504:** se ainda não houve conteúdo enviado ao cliente, o proxy tenta uma vez no transporte alternativo. Duas falhas desse tipo no mesmo modelo em até `15 s` pausam novos envios por `15 s` até uma geração de teste confirmar recuperação.
-- **Troca automática de máscara:** após stall local no Playground, o contexto é fechado após persistir a sessão e reaberto com outra variante de identidade (desative com `PLAYGROUND_DEVICE_MASK_ROTATE=off`).
+- **Per-account proxy:** set `PLAYGROUND_PROXY_<ACCOUNT>` (e.g. `PLAYGROUND_PROXY_EQUIPE_B=http://user:password@proxy.example:8080`), `PLAYGROUND_PROXY`, or `PLAYGROUND_PROXIES`.
+- **429/529 cooldown:** puts only the affected connection into exponential cooldown with jitter, respecting the `Retry-After` header, allowing the other profiles and keys to keep serving.
+- **503/504 failure:** if no content has been sent to the client yet, the proxy tries once on the alternative transport. Two failures of this kind on the same model within `15 s` pause new submissions for `15 s` until a test generation confirms recovery.
+- **Automatic mask rotation:** after a local stall in the Playground, the context is closed after persisting the session and reopened with another identity variant (disable with `PLAYGROUND_DEVICE_MASK_ROTATE=off`).

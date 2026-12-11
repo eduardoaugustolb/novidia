@@ -1,62 +1,64 @@
-# Usar o navegador principal por meio de uma extensão
+# Using the main browser through an extension
 
-## Resumo
+<sub><b>English</b> · <a href="extensao-navegador.pt-BR.md">Português (BR)</a></sub>
 
-É tecnicamente possível criar uma extensão auxiliar, mas ela **não é uma substituição simples nem necessariamente mais rápida** para o Chromium controlado pelo Playwright. A geração precisa de um documento do Playground autenticado e de um token hCaptcha novo por requisição. Uma extensão em segundo plano, por si só, não elimina esses requisitos.
+## Summary
 
-A opção recomendada continua sendo o perfil dedicado atual. Se for indispensável reutilizar o navegador principal, uma extensão pode ser avaliada como experimento separado, com fallback para o modo atual.
+It is technically possible to create an auxiliary extension, but it **is neither a simple replacement nor necessarily faster** than the Chromium controlled by Playwright. Generation requires an authenticated Playground document and a fresh hCaptcha token per request. A background extension, by itself, does not eliminate these requirements.
 
-## O que uma extensão conseguiria fazer
+The recommended option remains the current dedicated profile. If reusing the main browser is indispensable, an extension can be evaluated as a separate experiment, with a fallback to the current mode.
 
-Uma arquitetura possível teria três partes:
+## What an extension could do
 
-1. **Extensão**: recebe pedidos do proxy e conversa com uma página do Playground.
-2. **Native messaging host**: processo local pequeno que conecta a extensão ao proxy, pois uma extensão não deve abrir um servidor TCP arbitrário. WebSocket para `127.0.0.1` também pode ser considerado, com validação rigorosa da origem.
-3. **Proxy atual**: mantém os endpoints OpenAI/Anthropic, a fila, a conversão de ferramentas e o streaming.
+A possible architecture would have three parts:
 
-O navegador real já teria cookies, cache, hCaptcha carregado e um ambiente menos artificial. Isso poderia reduzir navegação e hidratação, mas não removeria o tempo de geração nem o rate limit da NVIDIA.
+1. **Extension**: receives requests from the proxy and talks to a Playground page.
+2. **Native messaging host**: small local process that connects the extension to the proxy, since an extension should not open an arbitrary TCP server. A WebSocket to `127.0.0.1` can also be considered, with strict origin validation.
+3. **Current proxy**: keeps the OpenAI/Anthropic endpoints, the queue, tool conversion and streaming.
 
-## Restrições importantes
+The real browser would already have cookies, cache, hCaptcha loaded and a less artificial environment. This could reduce navigation and hydration, but it would not remove generation time or NVIDIA's rate limit.
 
-### Segundo plano não significa página invisível
+## Important constraints
 
-Manifest V3 limita service workers e documentos em segundo plano. Firefox e Chromium têm diferenças de ciclo de vida e APIs. Um service worker pode ser suspenso e não oferece o DOM completo do Playground.
+### Background does not mean invisible page
 
-Uma aba real continua sendo a alternativa mais compatível para manter o aplicativo oficial hidratado. A aba pode ser dedicada e reutilizada, mas não há garantia multi-navegador de criar uma aba completamente invisível. Minimizar uma janela, ocultar uma aba ou manter um worker ativo indefinidamente não deve ser requisito do projeto.
+Manifest V3 limits service workers and background documents. Firefox and Chromium have differences in lifecycle and APIs. A service worker can be suspended and does not offer the Playground's full DOM.
 
-### hCaptcha não é automático por estar no navegador principal
+A real tab remains the most compatible alternative for keeping the official application hydrated. The tab can be dedicated and reused, but there is no cross-browser guarantee of creating a completely invisible tab. Minimizing a window, hiding a tab or keeping a worker active indefinitely should not be a project requirement.
 
-O token é de uso único e precisa ser obtido para cada tentativa. O navegador real pode reduzir atrito, mas desafios interativos continuam possíveis. A extensão não deve tentar contornar o captcha: quando houver desafio, precisa sinalizar que é necessária uma ação do usuário.
+### hCaptcha is not automatic just because it is in the main browser
 
-### Offscreen document não é solução universal
+The token is single-use and must be obtained for every attempt. The real browser can reduce friction, but interactive challenges remain possible. The extension must not try to bypass the captcha: when there is a challenge, it must signal that user action is required.
 
-Chromium oferece documentos offscreen para alguns casos de uso, mas isso não garante que o aplicativo do Playground, seus iframes e o hCaptcha funcionem nesse contexto. Firefox não oferece a mesma API. Essa alternativa exigiria um protótipo antes de qualquer compromisso de compatibilidade.
+### Offscreen document is not a universal solution
 
-### Navegação e privacidade
+Chromium offers offscreen documents for some use cases, but this does not guarantee that the Playground application, its iframes and hCaptcha work in that context. Firefox does not offer the same API. This alternative would require a prototype before any compatibility commitment.
 
-A extensão não deve ler outras abas, alterar a navegação ou enviar cookies ao proxy. Permissões devem ficar restritas a `build.nvidia.com`, aos endpoints necessários da NVIDIA e ao canal local. O usuário precisa instalar e habilitar a integração explicitamente.
+### Navigation and privacy
 
-## Comportamento aceitável para um experimento
+The extension must not read other tabs, change navigation or send cookies to the proxy. Permissions should be restricted to `build.nvidia.com`, the necessary NVIDIA endpoints and the local channel. The user must explicitly install and enable the integration.
 
-- nenhuma aba aberta em segundo plano de forma repetida;
-- uma única aba dedicada, criada somente por ação do usuário;
-- nenhuma alteração nas abas existentes;
-- reconexão e fila no proxy, sem múltiplas gerações simultâneas;
-- botão para desconectar e apagar o estado local da integração;
-- falha explícita quando a aba dedicada não existir ou houver captcha interativo;
-- fallback automático para o perfil Playwright dedicado;
-- nenhum cookie ou token persistido pela extensão.
+## Acceptable behavior for an experiment
 
-## Decisão
+- no tab opened repeatedly in the background;
+- a single dedicated tab, created only by user action;
+- no changes to existing tabs;
+- reconnection and queue in the proxy, without multiple simultaneous generations;
+- a button to disconnect and erase the integration's local state;
+- explicit failure when the dedicated tab does not exist or there is an interactive captcha;
+- automatic fallback to the dedicated Playwright profile;
+- no cookie or token persisted by the extension.
 
-Não implementar agora. O ganho esperado é principalmente a reutilização de uma página quente, benefício que o pool de páginas já busca oferecer sem modificar o navegador pessoal. Uma extensão passa a valer um protótipo se o modo headless apresentar captchas frequentes ou se a sessão dedicada se mostrar instável.
+## Decision
 
-Se isso acontecer, o primeiro protótipo deve medir separadamente:
+Not to implement this now. The expected gain is mainly the reuse of a hot page, a benefit the page pool already aims to offer without modifying the personal browser. An extension becomes worth a prototype if headless mode presents frequent captchas or if the dedicated session proves unstable.
 
-1. tempo até o token hCaptcha;
-2. frequência de desafio interativo;
-3. tempo até o primeiro token;
-4. frequência de 429/529;
-5. impacto visível na navegação.
+If that happens, the first prototype must measure separately:
 
-Sem essas medições, trocar o driver atual por uma extensão adicionaria complexidade sem evidência de melhoria.
+1. time to the hCaptcha token;
+2. frequency of interactive challenge;
+3. time to the first token;
+4. frequency of 429/529;
+5. visible impact on navigation.
+
+Without these measurements, replacing the current driver with an extension would add complexity without evidence of improvement.

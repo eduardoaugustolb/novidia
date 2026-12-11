@@ -1,15 +1,17 @@
-# Instalação e Primeiros Passos
+# Installation and First Steps
 
-Este guia cobre os requisitos, a instalação a partir do código-fonte, a autenticação no NVIDIA Playground e a execução do backend unificado, da CLI interativa e do app desktop nativo gpUI.
+<sub><b>English</b> · <a href="installation.pt-BR.md">Português (BR)</a></sub>
 
-## Requisitos
+This guide covers the requirements, installing from source, authenticating in the NVIDIA Playground, and running the unified backend, the interactive CLI, and the native gpUI desktop app.
 
-- **[Bun](https://bun.sh/) `1.4.2`** (mesma versão usada no CI).
-- **Chromium** instalado no sistema (via `CHROMIUM_PATH`) ou gerenciado pelo Playwright (`chrome-headless-shell` no modo sem janela).
-- **Rust `1.85+` (edition 2024)** e sessão **Linux com Wayland** (`XDG_RUNTIME_DIR` configurado) caso queira compilar o aplicativo nativo gpUI (`novidia-app`) ou o binário `novidia`.
-- Conta com acesso autorizado ao [NVIDIA Playground](https://build.nvidia.com/) e/ou chaves `NVIDIA_API_KEY*`.
+## Requirements
 
-## Instalação do repositório
+- **[Bun](https://bun.sh/) `1.4.2`** (same version used in CI).
+- **Chromium** installed on the system (via `CHROMIUM_PATH`) or managed by Playwright (`chrome-headless-shell` in headless mode).
+- **Rust `1.85+` (edition 2024)** and a **Linux session with Wayland** (`XDG_RUNTIME_DIR` set) if you want to compile the native gpUI application (`novidia-app`) or the `novidia` binary.
+- An account with authorized access to [NVIDIA Playground](https://build.nvidia.com/) and/or `NVIDIA_API_KEY*` keys.
+
+## Repository installation
 
 ```sh
 git clone https://github.com/eduardoaugustolb/novidia.git
@@ -18,151 +20,151 @@ bun install --frozen-lockfile
 bunx --bun playwright install chromium
 ```
 
-Se já houver um Chromium instalado no sistema, aponte `CHROMIUM_PATH` para o executável quando necessário.
+If a Chromium is already installed on the system, point `CHROMIUM_PATH` to the executable when needed.
 
-## Autenticação no Playground
+## Playground authentication
 
-Para usar perfis do Playground, faça o login interativo em um terminal:
+To use Playground profiles, log in interactively in a terminal:
 
 ```sh
 bun run playground login
 ```
 
-Clique em **Login** na janela do Chromium e conclua a autenticação na NVIDIA. A janela fecha automaticamente quando o Playground exibe o menu de perfil.
+Click **Login** in the Chromium window and complete authentication with NVIDIA. The window closes automatically when the Playground shows the profile menu.
 
-O primeiro login é **assistido e gravado**: cada clique e cada campo preenchido viram um fluxo em `.playground/accounts/<nome>/login-flow.json` (modo `0600`). Nas próximas renovações o `login` reproduz esse fluxo sozinho, com variação de tempo e posição dos cliques, sem pedir interação. Se a reprodução falhar (por exemplo, uma tela nova ou um código de verificação), o login assistido abre automaticamente e grava um fluxo novo.
+The first login is **assisted and recorded**: every click and every field filled become a flow in `.playground/accounts/<name>/login-flow.json` (mode `0600`). On the next renewals, `login` replays that flow on its own, with variation in the timing and position of the clicks, without asking for interaction. If the replay fails (for example, a new screen or a verification code), the assisted login opens automatically and records a new flow.
 
 ```sh
-bun run playground login --record            # ignora o fluxo antigo e grava um novo
-bun run playground login --account equipe-a  # reproduz o fluxo gravado de equipe-a
+bun run playground login --record            # ignores the old flow and records a new one
+bun run playground login --account equipe-a  # replays the recorded flow of equipe-a
 ```
 
-- A sessão padrão fica salva em `.playground/storage-state.json` (ou em `.playground/accounts/<nome>/storage-state.json` para contas adicionais).
-- O email da conta é extraído do cookie `__ngc_ui` e salvo em `.playground/accounts/<nome>/account.json` para aparecer na aba **Perfis** do dashboard.
-- Perfis legados no subdiretório `nvidia-playground/` de cada conta são migrados automaticamente na primeira abertura.
-- Use `PLAYGROUND_STATE_DIR` para mover o diretório de estado.
+- The default session is saved in `.playground/storage-state.json` (or in `.playground/accounts/<name>/storage-state.json` for additional accounts).
+- The account email is extracted from the `__ngc_ui` cookie and saved in `.playground/accounts/<name>/account.json` to appear in the **Perfis** (Profiles) tab of the dashboard.
+- Legacy profiles in the `nvidia-playground/` subdirectory of each account are migrated automatically on first open.
+- Use `PLAYGROUND_STATE_DIR` to move the state directory.
 
-> **Aviso de segurança:** nunca compartilhe `.playground/` nem arquivos `storage-state.json`, `login-flow.json`, `account.json` ou `keys.env`. O `login-flow.json` guarda os valores digitados durante a gravação — inclusive a senha, quando ela foi digitada — e o `storage-state.json` guarda cookies de sessão. Os dois arquivos ficam com modo `0600`, mas continuam sendo credenciais locais.
+> **Security warning:** never share `.playground/` or the `storage-state.json`, `login-flow.json`, `account.json`, or `keys.env` files. `login-flow.json` keeps the values typed during recording — including the password, when it was typed — and `storage-state.json` keeps session cookies. Both files are left with mode `0600`, but they are still local credentials.
 
-Para autenticar contas adicionais:
+To authenticate additional accounts:
 
 ```sh
 bun run playground login --account equipe-a
 bun run playground login --account equipe-b
 ```
 
-Veja os tempos de carregamento e envio no [benchmark do Playground com MiniMax](benchmark-playground.md) e a análise sobre extensão de navegador em [docs/extensao-navegador.md](extensao-navegador.md).
+See the loading and submission times in the [Playground benchmark with MiniMax](benchmark-playground.md) and the analysis on the browser extension in [docs/extensao-navegador.md](extensao-navegador.md).
 
-## Subindo o backend local unificado
+## Starting the unified local backend
 
-Inicie o servidor local (`http://127.0.0.1:8788`), que compila o dashboard com Vite e expõe os endpoints OpenAI/Anthropic, o dashboard web e o hub em tempo real:
+Start the local server (`http://127.0.0.1:8788`), which builds the dashboard with Vite and exposes the OpenAI/Anthropic endpoints, the web dashboard, and the real-time hub:
 
 ```sh
 bun run backend
 ```
 
-Comandos equivalentes e opções úteis:
+Equivalent commands and useful options:
 
 ```sh
 bun run novidia serve --all-accounts
 bun run playground serve --all-accounts --nvidia-api
-bun run playground ask "Explique o que este projeto faz"
+bun run playground ask "Explain what this project does"
 bun run playground models
 ```
 
-Consulte todos os comandos disponíveis com `bun run novidia --help` (ou `bun run playground --help`).
+Consult all available commands with `bun run novidia --help` (or `bun run playground --help`).
 
-## Instaladores separados dos clientes (CLI e Desktop)
+## Separate client installers (CLI and Desktop)
 
-O Novidia oferece dois scripts independentes — [`install-cli.sh`](../install-cli.sh) e [`install-desktop.sh`](../install-desktop.sh) — para instalar cada cliente separadamente sem duplicar o backend local.
+Novidia offers two independent scripts — [`install-cli.sh`](../install-cli.sh) and [`install-desktop.sh`](../install-desktop.sh) — to install each client separately without duplicating the local backend.
 
-Antes de instalar o cliente escolhido, **ambos os scripts verificam automaticamente** se o backend compartilhado já existe em `~/.local/share/novidia/backend` (`$NOVIDIA_BACKEND_DIR`):
+Before installing the chosen client, **both scripts automatically check** whether the shared backend already exists in `~/.local/share/novidia/backend` (`$NOVIDIA_BACKEND_DIR`):
 
-- Se o backend **já estiver instalado na mesma revisão** (commit, tag ou SHA da branch), o script o reutiliza sem baixar novamente.
-- Se **ainda não estiver instalado ou estiver desatualizado**, o script baixa o código-fonte do backend do GitHub, instala as dependências com Bun, compila o dashboard web, garante o Chromium do Playwright (exceto com `--skip-chromium`) e cria o comando auxiliar `~/.local/bin/novidia-backend`. A instalação anterior é substituída no lugar e o diretório `.playground/` é preservado.
+- If the backend **is already installed at the same revision** (commit, tag, or branch SHA), the script reuses it without downloading again.
+- If it **is not installed yet or is out of date**, the script downloads the backend source code from GitHub, installs the dependencies with Bun, builds the web dashboard, ensures Playwright's Chromium (except with `--skip-chromium`), and creates the helper command `~/.local/bin/novidia-backend`. The previous installation is replaced in place and the `.playground/` directory is preserved.
 
-### Instalar o cliente CLI (`install-cli.sh`)
+### Installing the CLI client (`install-cli.sh`)
 
-Instala a CLI interativa TUI em `~/.local/share/novidia/cli` e cria os comandos `~/.local/bin/novidia` e `~/.local/bin/novidia-cli` (além de `~/.local/bin/novidia-backend` caso o backend tenha sido baixado):
+Installs the interactive TUI CLI in `~/.local/share/novidia/cli` and creates the commands `~/.local/bin/novidia` and `~/.local/bin/novidia-cli` (plus `~/.local/bin/novidia-backend` if the backend was downloaded):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-cli.sh | bash
 ```
 
-Opções úteis:
+Useful options:
 
-- `--update-backend`: força atualização do backend compartilhado mesmo quando a revisão instalada já é a mais recente.
-- `--skip-backend`: instala apenas o cliente CLI sem verificar ou baixar o backend.
-- `--skip-chromium`: não executa `playwright install chromium` durante o setup do backend.
-- `--from-repo <dir>`: instala a partir de um clone local em vez de baixar do GitHub.
-- `--uninstall` / `--uninstall-all`: remove só a CLI (mantendo o backend para o Desktop) ou remove CLI + backend compartilhado.
+- `--update-backend`: forces an update of the shared backend even when the installed revision is already the latest.
+- `--skip-backend`: installs only the CLI client without checking or downloading the backend.
+- `--skip-chromium`: does not run `playwright install chromium` during the backend setup.
+- `--from-repo <dir>`: installs from a local clone instead of downloading from GitHub.
+- `--uninstall` / `--uninstall-all`: removes only the CLI (keeping the backend for the Desktop) or removes CLI + shared backend.
 
-### Instalar o cliente Desktop (`install-desktop.sh`)
+### Installing the Desktop client (`install-desktop.sh`)
 
-Verifica/instala o backend compartilhado em `~/.local/share/novidia/backend`, baixa o AppImage oficial (`novidia-app-x86_64.AppImage`) das GitHub Releases, valida o SHA-256, instala em `~/.local/bin/novidia-app`, registra o ícone quadrado incluído no AppImage e cria o atalho `~/.local/share/applications/novidia.desktop` já apontando `NOVIDIA_BACKEND_DIR` para o backend compartilhado:
+Checks/installs the shared backend in `~/.local/share/novidia/backend`, downloads the official AppImage (`novidia-app-x86_64.AppImage`) from the GitHub Releases, validates the SHA-256, installs it in `~/.local/bin/novidia-app`, registers the square icon included in the AppImage, and creates the shortcut `~/.local/share/applications/novidia.desktop` already pointing `NOVIDIA_BACKEND_DIR` to the shared backend:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-desktop.sh | bash
 ```
 
-Use `--from-file dist/novidia-app-x86_64.AppImage` para instalar uma build local, `--update-backend` / `--skip-backend` para controlar o backend compartilhado, ou `--uninstall` / `--uninstall-all` para remover só o Desktop ou Desktop + backend.
+Use `--from-file dist/novidia-app-x86_64.AppImage` to install a local build, `--update-backend` / `--skip-backend` to control the shared backend, or `--uninstall` / `--uninstall-all` to remove only the Desktop or the Desktop + backend.
 
-## Self-update (Backend, CLI e Desktop)
+## Self-update (Backend, CLI, and Desktop)
 
-Todos os componentes suportam atualização automática a partir das GitHub Releases (`v0.MINOR.PATCH`):
+All components support automatic updates from the GitHub Releases (`v0.MINOR.PATCH`):
 
-- **Backend**: `bun run novidia update [--check] [--tag v0.x.y] [--force]` ou via API (`GET /api/update/status`, `POST /api/update/apply`). Controlado em segundo plano por `NOVIDIA_AUTO_UPDATE=off|check|apply` (padrão `check`, checagem a cada 6h).
-- **CLI**: `novidia update [--check] [--backend]` ou o comando `/update [apply]` dentro da TUI.
-- **Desktop (AppImage)**: verificação automática em segundo plano ao abrir e botão **Verificar / Atualizar** em **Configurações → Geral**.
+- **Backend**: `bun run novidia update [--check] [--tag v0.x.y] [--force]` or via API (`GET /api/update/status`, `POST /api/update/apply`). Controlled in the background by `NOVIDIA_AUTO_UPDATE=off|check|apply` (default `check`, check every 6h).
+- **CLI**: `novidia update [--check] [--backend]` or the `/update [apply]` command inside the TUI.
+- **Desktop (AppImage)**: automatic check in the background on open and the **Verificar / Atualizar** (Check / Update) button in **Configurações → Geral** (Settings → General).
 
-> As releases são publicadas automaticamente no push para `main` pelo workflow `.github/workflows/release.yml` usando `scripts/next-version.ts`, sempre na faixa `v0.MINOR.PATCH` (nunca `1.x.x` ou superior).
+> Releases are published automatically on push to `main` by the `.github/workflows/release.yml` workflow using `scripts/next-version.ts`, always in the `v0.MINOR.PATCH` range (never `1.x.x` or higher).
 
-## CLI interativa TUI (via repositório)
+## Interactive TUI CLI (via repository)
 
-Com o repositório clonado localmente, execute a interface de terminal interativa:
+With the repository cloned locally, run the interactive terminal interface:
 
 ```sh
 bun run cli
 ```
 
-Se o backend local (`http://127.0.0.1:8788`) ainda não estiver rodando, a CLI pode iniciá-lo automaticamente em segundo plano a partir do repositório ou de `~/.local/share/novidia/backend` (use `--no-spawn` para exigir uma instância já ativa). Também suporta execução direta (one-shot):
+If the local backend (`http://127.0.0.1:8788`) is not running yet, the CLI can start it automatically in the background from the repository or from `~/.local/share/novidia/backend` (use `--no-spawn` to require an already active instance). It also supports direct (one-shot) execution:
 
 ```sh
-bun run cli --prompt "Resuma os arquivos em src/" --model orchestrator
+bun run cli --prompt "Summarize the files in backend/" --model orchestrator
 ```
 
-Veja todos os atalhos e comandos `/slash` em [CLI TUI e App Desktop](cli-and-desktop.md).
+See all shortcuts and `/slash` commands in [CLI TUI and Desktop App](cli-and-desktop.md).
 
-## App Desktop nativo (build local em gpUI)
+## Native Desktop App (local gpUI build)
 
-### Compilar e rodar localmente
+### Building and running locally
 
-A partir da raiz do repositório, use [`run-app.sh`](../run-app.sh):
+From the repository root, use [`run-app.sh`](../run-app.sh):
 
 ```sh
-./run-app.sh             # compila, garante o proxy/backend e abre o novidia-app
-./run-app.sh --ui-only   # abre apenas o novidia-app
+./run-app.sh             # builds, ensures the proxy/backend, and opens novidia-app
+./run-app.sh --ui-only   # opens novidia-app only
 ```
 
-Ou compile manualmente dentro de `desktop/`:
+Or build manually inside `desktop/`:
 
 ```sh
 cd desktop
 cargo build --workspace
 cargo build -p novidia-app
 cargo build -p novidia-cli --bin novidia
-./build-appimage.sh      # gera dist/novidia-app-x86_64.AppImage
+./build-appimage.sh      # generates dist/novidia-app-x86_64.AppImage
 ```
 
-O executável `novidia-app` detecta um backend/host saudável ou inicia seu próprio `--internal-host` isolado, encerrando-o com segurança ao fechar a janela.
+The `novidia-app` executable detects a healthy backend/host or starts its own isolated `--internal-host`, shutting it down safely when the window closes.
 
-## Binário Rust `novidia`
+## Rust `novidia` binary
 
-Após compilar `novidia-cli`, você também pode usar o binário Rust diretamente para subir o host standalone, rodar perguntas headless, inspecionar plugins ou conectar IDEs via ACP:
+After building `novidia-cli`, you can also use the Rust binary directly to bring up the standalone host, run headless questions, inspect plugins, or connect IDEs via ACP:
 
 ```sh
 novidia serve --port 8798 --model moonshotai/kimi-k3.1-pro --base-url http://127.0.0.1:8788
-novidia ask "Explique este repositório" --model moonshotai/kimi-k3.1-pro
+novidia ask "Explain this repository" --model moonshotai/kimi-k3.1-pro
 novidia acp
 novidia profiles
 novidia plugins list
@@ -170,4 +172,4 @@ novidia market list
 novidia doctor
 ```
 
-Consulte também [`desktop/README.md`](../desktop/README.md) para detalhes do workspace Rust.
+See also [`desktop/README.md`](../desktop/README.md) for details of the Rust workspace.

@@ -1,77 +1,79 @@
-# Benchmark do NVIDIA Playground com MiniMax
+# Benchmark of the NVIDIA Playground with MiniMax
 
-**3 de dezembro de 2026 · `minimaxai/minimax-m3.1-flash`**
+<sub><b>English</b> · <a href="benchmark-playground.pt-BR.md">Português (BR)</a></sub>
 
-Na captura detalhada com Chromium e janela, o `ask` esperou **16,73 s** pelo botão **Tools**, apesar de executar sem `--tools`. Do início do preenchimento até a conclusão do clique em **Send** foram **1,24 s**. O POST de geração apareceu **8,33 s** depois do clique nessa captura.
+**December 3, 2026 · `minimaxai/minimax-m3.1-flash`**
 
-## Metodologia
+In the detailed capture with Chromium and a window, `ask` waited **16.73 s** for the **Tools** button, despite running without `--tools`. From the start of filling to the completion of the click on **Send**, **1.24 s** elapsed. The generation POST appeared **8.33 s** after the click in that capture.
 
-Foram feitas capturas com a mesma sessão autenticada e o mesmo prompt, `Quanto é 2 + 2?`, usando Bun 1.4.2 e Playwright 1.64.1. Cada captura abriu um novo contexto e navegou diretamente para o MiniMax. Uma captura com janela detalhou as esperas por elementos. O arquivo da sessão permaneceu idêntico ao final de cada captura.
+## Methodology
 
-A medição usou as mesmas funções de abertura de sessão e envio da CLI. Um relógio monotônico no Bun registrou os marcos de automação e os eventos de requisição, resposta, falha e navegação emitidos pelo Playwright. Navigation Timing e Paint Timing forneceram os tempos reportados pela página. O CDP foi habilitado para observar os primeiros bytes do corpo e o fim da resposta. A coleta foi encerrada até 35 s após o clique, sem repetir automaticamente o POST.
+Captures were made with the same authenticated session and the same prompt, `Quanto é 2 + 2?` ("What is 2 + 2?"), using Bun 1.4.2 and Playwright 1.64.1. Each capture opened a new context and navigated directly to MiniMax. One capture with a window detailed the waits for elements. The session file remained identical at the end of each capture.
 
-Os comandos equivalentes para reproduzir os modos de execução são os seguintes. Eles executam a pergunta normalmente. As tabelas foram obtidas com a instrumentação descrita acima.
+The measurement used the same session-opening and send functions as the CLI. A monotonic clock in Bun recorded the automation milestones and the request, response, failure and navigation events emitted by Playwright. Navigation Timing and Paint Timing provided the times reported by the page. CDP was enabled to observe the first bytes of the body and the end of the response. Collection ended up to 35 s after the click, without automatically repeating the POST.
+
+The equivalent commands to reproduce the execution modes are as follows. They run the question normally. The tables were obtained with the instrumentation described above.
 
 ```sh
-bun run playground ask --account SUA_CONTA --headed --model minimaxai/minimax-m3.1-flash "Quanto é 2 + 2?"
-bun run playground ask --account SUA_CONTA --model minimaxai/minimax-m3.1-flash "Quanto é 2 + 2?"
+bun run playground ask --account YOUR_ACCOUNT --headed --model minimaxai/minimax-m3.1-flash "Quanto é 2 + 2?"
+bun run playground ask --account YOUR_ACCOUNT --model minimaxai/minimax-m3.1-flash "Quanto é 2 + 2?"
 ```
 
-## Tempos por etapa
+## Time per step
 
-| Etapa | Chromium com janela | Chromium headless |
+| Step | Chromium with a window | Chromium headless |
 | --- | ---: | ---: |
-| Início da medição até o contexto pronto | 4,35 s | 1,33 s |
-| Navegação até o primeiro byte do documento, segundo a página | 1,09 s | 1,16 s |
-| Navegação até a primeira pintura | 2,16 s | 2,26 s |
-| Navegação até `DOMContentLoaded` | 2,59 s | 3,04 s |
-| Navegação até `load` | 3,79 s | 5,19 s |
-| Navegação até confirmação da sessão | 3,01 s | 4,34 s |
-| Sessão confirmada até início do preenchimento | 17,07 s | 25,59 s |
-| Preenchimento até conclusão do clique | 1,17 s | 1,47 s |
-| Conclusão do clique até POST de geração | 10,22 s | 2,06 s |
+| Start of measurement to ready context | 4.35 s | 1.33 s |
+| Navigation to the first byte of the document, as reported by the page | 1.09 s | 1.16 s |
+| Navigation to first paint | 2.16 s | 2.26 s |
+| Navigation to `DOMContentLoaded` | 2.59 s | 3.04 s |
+| Navigation to `load` | 3.79 s | 5.19 s |
+| Navigation to session confirmation | 3.01 s | 4.34 s |
+| Session confirmed to start of filling | 17.07 s | 25.59 s |
+| Filling to click completion | 1.17 s | 1.47 s |
+| Click completion to generation POST | 10.22 s | 2.06 s |
 
-O documento principal retornou HTTP 200 nos dois modos, com aproximadamente 80 kB transferidos. Cada captura registrou uma resposta de documento principal e uma navegação adicional no frame principal. A captura com janela registrou essa navegação adicional para o mesmo endereço, sem outra resposta de documento principal. A causa da piscada visual ficou em aberto.
+The main document returned HTTP 200 in both modes, with approximately 80 kB transferred. Each capture recorded one main document response and one additional navigation in the main frame. The capture with a window recorded that additional navigation to the same address, with no other main document response. The cause of the visual flash remained open.
 
-### Captura detalhada com janela
+### Detailed capture with window
 
-| Espera ou ação | Tempo |
+| Wait or action | Time |
 | --- | ---: |
-| Botão com `aria-controls="tools-side-panel"` entrar no DOM | 16,73 s |
-| Aviso de uso ficar oculto | 0,17 s |
-| Aviso de privacidade ficar oculto | 0,06 s |
-| Preencher o campo e conferir o valor | 0,59 s |
-| Clicar em **Send** | 0,65 s |
-| Clique concluído até o POST de geração | 8,33 s |
+| Button with `aria-controls="tools-side-panel"` entering the DOM | 16.73 s |
+| Usage notice becoming hidden | 0.17 s |
+| Privacy notice becoming hidden | 0.06 s |
+| Fill the field and check the value | 0.59 s |
+| Click **Send** | 0.65 s |
+| Click completed to generation POST | 8.33 s |
 
-A exportação da sessão levou entre **1,09 s e 1,20 s** nas duas capturas com janela. A CLI já faz a gravação depois da tentativa de geração.
+Session export took between **1.09 s and 1.20 s** in both captures with a window. The CLI already writes the file after the generation attempt.
 
-## Requisições observadas
+## Observed requests
 
-| Métrica | Chromium com janela | Chromium headless |
+| Metric | Chromium with a window | Chromium headless |
 | --- | ---: | ---: |
-| Requisições totais | 252 | 269 |
+| Total requests | 252 | 269 |
 | Hosts | 41 | 41 |
 | Scripts | 92 | 94 |
-| Requisições `fetch`/`xhr` | 76 | 91 |
-| Falhas de rede reportadas | 12 | 12 |
-| Respostas HTTP 4xx | 1 | 1 |
-| Respostas HTTP 5xx | 0 | 0 |
-| POSTs de geração observados | 1 | 1 |
+| `fetch`/`xhr` requests | 76 | 91 |
+| Reported network failures | 12 | 12 |
+| HTTP 4xx responses | 1 | 1 |
+| HTTP 5xx responses | 0 | 0 |
+| Generation POSTs observed | 1 | 1 |
 
-As contagens incluem recursos carregados pelo site e pelos frames até o fim da janela de captura. Nenhuma captura recebeu cabeçalhos do POST de geração dentro do prazo observado, então não foi possível medir o primeiro byte do stream, o primeiro token ou o tempo de geração completa.
+The counts include resources loaded by the site and by frames until the end of the capture window. No capture received the generation POST headers within the observed period, so it was not possible to measure the first byte of the stream, the first token or the full generation time.
 
-## Limites da comparação
+## Limits of the comparison
 
-São amostras individuais, com duas execuções no modo com janela. O benchmark não inclui uso manual do site, consumo de CPU ou memória e não valida a meta de redução de consumo em 5×. A diferença na contagem de requisições indica o que o Playwright observou em cada execução.
+These are individual samples, with two runs in windowed mode. The benchmark does not include manual use of the site, CPU or memory consumption and does not validate the 5× consumption-reduction goal. The difference in request counts indicates what Playwright observed in each run.
 
-## Aba fria e aba pronta
+## Cold tab and ready tab
 
-Uma segunda medição usou Chromium headless, a mesma sessão autenticada e o mesmo prompt. A ordem foi fria, pronta, pronta, fria. Na aba fria, a contagem começou antes da abertura do contexto. Na aba pronta, começou depois de o navegador abrir o modelo e mostrar o perfil e o botão Tools. O preparo feito antes do pedido levou 22,98 s e 25,69 s.
+A second measurement used headless Chromium, the same authenticated session and the same prompt. The order was cold, ready, ready, cold. In the cold tab, counting began before the context opened. In the ready tab, it began after the browser opened the model and showed the profile and the Tools button. The preparation done before the request took 22.98 s and 25.69 s.
 
-| Até o início do POST | Rodada 1 | Rodada 2 | Média |
+| Until the start of the POST | Run 1 | Run 2 | Average |
 | --- | ---: | ---: | ---: |
-| Aba fria | 34,59 s | 37,02 s | 35,81 s |
-| Aba pronta | 13,45 s | 11,85 s | 12,65 s |
+| Cold tab | 34.59 s | 37.02 s | 35.81 s |
+| Ready tab | 13.45 s | 11.85 s | 12.65 s |
 
-Todos os POSTs receberam HTTP 200. O tempo médio até os cabeçalhos foi de 38,13 s na aba fria e 15,09 s na aba pronta. O ensaio mediu a aba preparada diretamente, com o mesmo fluxo de envio usado pelo proxy. Um teste local separado verifica se o pool começa a preparar a próxima aba antes de o POST em andamento receber os cabeçalhos.
+All POSTs received HTTP 200. The average time to headers was 38.13 s in the cold tab and 15.09 s in the ready tab. The trial measured the ready tab directly, with the same send flow used by the proxy. A separate local test checks whether the pool starts preparing the next tab before the in-flight POST receives the headers.

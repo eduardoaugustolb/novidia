@@ -1,28 +1,33 @@
 # Novidia
 
+<sub><b>English</b> · <a href="README.pt-BR.md">Português (BR)</a></sub>
+
 *A pocketknife for local AI.*
 
-Novidia é uma bancada local para conectar modelos, administrar contas e acompanhar operações. Use **Novidia** em títulos e interfaces e `novidia` em comandos e identificadores.
+Novidia is a local workbench for connecting models, managing accounts and following operations. Use **Novidia** in titles and interfaces and `novidia` in commands and identifiers.
 
-## Ativos
+## Assets
 
-| Arquivo | Aplicação |
+| File | Usage |
 | --- | --- |
-| [engraving.png](engraving.png) | Gravura oficial do canivete em PNG transparente (RGBA, sem fundo) para app desktop, dashboard e documentação. |
+| [engraving.png](engraving.png) | Official pocketknife engraving as a transparent PNG (RGBA, no background) for the desktop app, dashboard and documentation. |
+| [engraving-light.png](engraving-light.png) | Dark-ink variant for light backgrounds (used by the README hero). |
+| [engraving-dark.png](engraving-dark.png) | Soft-white variant for dark backgrounds (used by the README hero). |
 
-## Paleta
+## Palette
 
-| Papel | Valor |
+| Role | Value |
 | --- | --- |
-| Fundo carvão | `#171717` |
-| Superfície | `#202020` |
-| Texto e gravura em branco suave | `#F2F2F2` |
-| Texto secundário | `#ABABAB` |
-| Foco e destaque em cinza claro | `#C6C6C6` |
-| Texto sobre cinza claro | `#1A1A1A` |
+| Charcoal background | `#171717` |
+| Surface | `#202020` |
+| Text and engraving in soft white | `#F2F2F2` |
+| Secondary text | `#ABABAB` |
+| Focus and highlight in light gray | `#C6C6C6` |
+| Text on light gray | `#1A1A1A` |
 
-## Diretrizes rápidas
+## Quick guidelines
 
-- Preserve a silhueta diagonal do canivete com margem livre ao redor e use a versão transparente diretamente sobre fundos escuros ou neutros, sem caixas opacas.
-- Use fonte de sistema na interface e fonte monoespaçada para comandos, métricas e identificadores.
-- Respeite a preferência de movimento reduzido e mantenha estados de foco visíveis e acessíveis.
+- Preserve the pocketknife's diagonal silhouette with clear space around it, and use the transparent version directly on dark or neutral backgrounds, without opaque boxes.
+- Pair the light and dark engraving variants with `<picture>` and `prefers-color-scheme` in Markdown so the mark stays visible on both themes.
+- Use a system font in the interface and a monospaced font for commands, metrics and identifiers.
+- Respect the reduced motion preference and keep focus states visible and accessible.

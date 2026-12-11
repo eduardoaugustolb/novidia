@@ -1,43 +1,45 @@
-# Código de conduta
+# Code of conduct
 
-## Nosso compromisso
+<sub><b>English</b> · <a href="CODE_OF_CONDUCT.pt-BR.md">Português (BR)</a></sub>
 
-Queremos uma comunidade aberta, acolhedora e segura para todas as pessoas, independentemente de idade, aparência, deficiência, etnia, identidade ou expressão de gênero, nível de experiência, nacionalidade, raça, religião ou orientação sexual.
+## Our commitment
 
-## Comportamento esperado
+We want a community that is open, welcoming and safe for everyone, regardless of age, appearance, disability, ethnicity, gender identity or expression, level of experience, nationality, race, religion or sexual orientation.
 
-- Demonstrar respeito e consideração em todas as interações.
-- Aceitar críticas construtivas e discordar sem ataques pessoais.
-- Reconhecer erros e priorizar o aprendizado coletivo.
-- Respeitar a privacidade e os limites das outras pessoas.
-- Considerar o impacto das próprias palavras e ações na comunidade.
+## Expected behavior
 
-## Comportamento inaceitável
+- Demonstrate respect and consideration in all interactions.
+- Accept constructive criticism and disagree without personal attacks.
+- Acknowledge mistakes and prioritize collective learning.
+- Respect other people's privacy and boundaries.
+- Consider the impact of your own words and actions on the community.
 
-- Assédio, intimidação, discriminação ou insultos.
-- Conteúdo sexualizado e atenção ou investidas sexuais indesejadas.
-- Divulgação de informações privadas sem autorização explícita.
-- Provocações repetidas, interrupções deliberadas ou outras condutas que prejudiquem a colaboração.
-- Qualquer conduta razoavelmente considerada inadequada em um ambiente profissional.
+## Unacceptable behavior
 
-## Responsabilidades
+- Harassment, intimidation, discrimination or insults.
+- Sexualized content and unwanted sexual attention or advances.
+- Disclosure of private information without explicit authorization.
+- Repeated provocation, deliberate interruptions or other conduct that harms collaboration.
+- Any conduct reasonably considered inappropriate in a professional environment.
 
-Os mantenedores podem remover, editar ou rejeitar comentários, commits, código, issues e outras contribuições que violem este código. Eles também podem restringir a participação de pessoas que apresentarem comportamento inadequado, ameaçador, ofensivo ou prejudicial.
+## Responsibilities
 
-## Escopo
+Maintainers may remove, edit or reject comments, commits, code, issues and other contributions that violate this code. They may also restrict the participation of people who exhibit inappropriate, threatening, offensive or harmful behavior.
 
-Este código se aplica aos espaços do projeto e à representação pública do projeto ou de sua comunidade.
+## Scope
 
-## Denúncias
+This code applies to the project spaces and to the public representation of the project or its community.
 
-Relatos devem ser enviados de forma privada aos mantenedores pelos canais de contato disponíveis no perfil `eduardoaugustolb` no GitHub. Não publique informações sensíveis em issues ou pull requests. Os relatos serão analisados com respeito à privacidade das pessoas envolvidas.
+## Reports
 
-Se o relato envolver um mantenedor, encaminhe-o a outra pessoa responsável pelo projeto quando esse canal estiver disponível.
+Reports should be sent privately to the maintainers through the contact channels available on the `eduardoaugustolb` profile on GitHub. Do not publish sensitive information in issues or pull requests. Reports will be analyzed with respect for the privacy of the people involved.
 
-## Aplicação
+If the report involves a maintainer, forward it to another person responsible for the project when that channel is available.
 
-As medidas podem incluir orientação, advertência, suspensão temporária ou exclusão permanente dos espaços do projeto, conforme a gravidade e a reincidência da conduta.
+## Enforcement
 
-## Atribuição
+Measures may include guidance, a warning, temporary suspension or permanent exclusion from the project spaces, according to the severity and the recurrence of the conduct.
 
-Este código foi inspirado no Contributor Covenant, versão 2.1, disponível em https://www.contributor-covenant.org/version/2/1/code_of_conduct.html.
+## Attribution
+
+This code was inspired by the Contributor Covenant, version 2.1, available at https://www.contributor-covenant.org/version/2/1/code_of_conduct.html.
