@@ -642,18 +642,18 @@ pub struct DiscoveredBackend {
 }
 
 /// Binário do backend Rust numa raiz conhecida: layout instalado
-/// (`bin/novidia-backend`) ou build local (`backend-rust/target/<perfil>/…`).
+/// (`bin/novidia-backend`) ou build local (`backend/target/<perfil>/…`).
 fn backend_binary_in(root: &Path) -> Option<PathBuf> {
     for candidate in [
         root.join("bin").join("novidia-backend"),
-        root.join("backend-rust")
+        root.join("backend")
             .join("target")
             .join("debug")
-            .join("novidia-backend-rust"),
-        root.join("backend-rust")
+            .join("novidia-backend"),
+        root.join("backend")
             .join("target")
             .join("release")
-            .join("novidia-backend-rust"),
+            .join("novidia-backend"),
     ] {
         if candidate.is_file() {
             return Some(candidate);
@@ -663,7 +663,7 @@ fn backend_binary_in(root: &Path) -> Option<PathBuf> {
 }
 
 fn is_backend_root(dir: &Path) -> bool {
-    backend_binary_in(dir).is_some() || dir.join("backend-rust").join("Cargo.toml").exists()
+    backend_binary_in(dir).is_some() || dir.join("backend").join("Cargo.toml").exists()
 }
 
 fn default_spawn_backend(repo_root: &Path) {

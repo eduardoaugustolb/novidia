@@ -1,16 +1,16 @@
 [package]
-name = "novidia-tui-rust"
+name = "novidia-tui"
 version = "0.1.0"
 edition = "2021"
-description = "Reconstrucao em Rust da TUI do Novidia (baseada na pi-tui do pi), em pasta separada de tui/."
+description = "TUI Novidia em Rust (baseada na pi-tui do pi)"
 license = "MIT"
 
 [[bin]]
-name = "novidia-tui-rust"
+name = "novidia-tui"
 path = "src/main.rs"
 
 [lib]
-name = "novidia_tui_rust"
+name = "novidia_tui"
 path = "src/lib.rs"
 
 [dependencies]

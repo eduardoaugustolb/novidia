@@ -129,8 +129,8 @@ pub fn format_cli_help() -> String {
     "Novidia Interactive CLI\n\
 \n\
 Usage:\n\
-  novidia-tui-rust [options]\n\
-  novidia-tui-rust --prompt \"<message>\" [options]\n\
+  novidia-tui [options]\n\
+  novidia-tui --prompt \"<message>\" [options]\n\
 \n\
 Options:\n\
   -p, --prompt <text>     Run a single prompt non-interactively and exit\n\
@@ -398,7 +398,7 @@ pub fn main() -> i32 {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{}", e);
-            eprintln!("Run \"novidia-tui-rust --help\" for usage.");
+            eprintln!("Run \"novidia-tui --help\" for usage.");
             return 2;
         }
     };

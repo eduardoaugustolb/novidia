@@ -1,14 +1,14 @@
 //! Testes de paridade comportamental Rust × TS (telas e comandos principais).
 
-use novidia_tui_rust::backend_client::ApprovalMode;
-use novidia_tui_rust::cli::{format_cli_help, parse_cli_args, read_cli_version};
-use novidia_tui_rust::commands::{format_help_text, parse_slash_command};
-use novidia_tui_rust::home::{
+use novidia_tui::backend_client::ApprovalMode;
+use novidia_tui::cli::{format_cli_help, parse_cli_args, read_cli_version};
+use novidia_tui::commands::{format_help_text, parse_slash_command};
+use novidia_tui::home::{
     render_composer_hints, render_home_screen, ComposerHintsOptions, HomeScreenState,
 };
-use novidia_tui_rust::pi_tui::components::editor::{Editor, EditorOptions, EditorTheme};
-use novidia_tui_rust::pi_tui::keybindings::KeybindingsManager;
-use novidia_tui_rust::pi_tui::tui::{Component, InputContext};
+use novidia_tui::pi_tui::components::editor::{Editor, EditorOptions, EditorTheme};
+use novidia_tui::pi_tui::keybindings::KeybindingsManager;
+use novidia_tui::pi_tui::tui::{Component, InputContext};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -20,7 +20,7 @@ fn test_ctx() -> InputContext {
 }
 
 fn test_editor(borderless: bool) -> Editor {
-    novidia_tui_rust::pi_tui::keys::set_kitty_protocol_active(false);
+    novidia_tui::pi_tui::keys::set_kitty_protocol_active(false);
     Editor::new(
         EditorTheme::default(),
         EditorOptions {
@@ -148,7 +148,7 @@ fn cli_parse_help_and_version() {
 
 #[test]
 fn binary_help_and_version_smoke() {
-    let bin = env!("CARGO_BIN_EXE_novidia-tui-rust");
+    let bin = env!("CARGO_BIN_EXE_novidia-tui");
     let help = std::process::Command::new(bin)
         .arg("--help")
         .output()

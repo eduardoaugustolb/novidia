@@ -1,4 +1,4 @@
-# Paridade TS → Rust (`tui/` → `tui-rust/`)
+# Paridade TS → Rust (`tui/` → `tui/`)
 
 Registro histórico do port: a TUI TypeScript foi removida e esta implementação
 Rust é o padrão. Estado por módulo. “Idêntico” = mesmo comportamento observável
@@ -7,7 +7,7 @@ igual com diferenças listadas; “Ausente” = não portado (com motivo).
 
 ## Evidência de verificação
 
-- `cargo test` em `tui-rust/`: 79 testes unitários + 6 de integração
+- `cargo test` em `tui/`: 79 testes unitários + 6 de integração
   (renderização da home, editor/submit/kill-yank, hints, CLI `--help`/`--version`
   do binário, cards/formatters, parser SSE, keybindings, stdin buffer).
 - Comparação visual lado a lado via PTY (100×30, pyte) dirigindo TS e Rust com
