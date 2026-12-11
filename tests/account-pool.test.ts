@@ -371,9 +371,10 @@ test("respeita cooldown quando a única conta disponível toma 429 antes de repe
 
 test("503 e 504 em transportes distintos interrompem a fila apenas do modelo afetado", async () => {
   const calls: string[] = [];
+  const affectedModel = "z-ai/glm-5.3-flash";
   const healthyModel = "minimaxai/minimax-m3.1-flash";
   const fetchMock = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    if (String(input).endsWith("/models")) return Response.json({ data: [{ id: defaultModel }] });
+    if (String(input).endsWith("/models")) return Response.json({ data: [{ id: affectedModel }] });
     calls.push("api");
     return Response.json({ error: "upstream timeout" }, { status: 504 });
   });
@@ -381,18 +382,18 @@ test("503 e 504 em transportes distintos interrompem a fila apenas do modelo afe
     const api = await loadNvidiaApiSources({ NVIDIA_API_KEY: "fixture-overload" });
     const predict: Predict = async function* (_profile, model) {
       calls.push(model);
-      if (model === defaultModel) yield { kind: "meta", status: 503, headers: {} };
+      if (model === affectedModel) yield { kind: "meta", status: 503, headers: {} };
       else yield* success;
     };
     const handler = createHandler([{} as BrowserContext, {} as BrowserContext, ...api], predict, {
-      concurrency: 1, perModel: 1, queue: 128, orchestrator: { models: [defaultModel, healthyModel] },
+      concurrency: 1, perModel: 1, queue: 128, orchestrator: { models: [affectedModel, healthyModel] },
     });
-    const responses = await Promise.all(Array.from({ length: 100 }, () => complete(handler)));
+    const responses = await Promise.all(Array.from({ length: 100 }, () => complete(handler, affectedModel)));
     for (const response of responses) {
       expect(response.status).toBe(503);
       expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
     }
-    expect(calls).toEqual([defaultModel, "api"]);
+    expect(calls).toEqual([affectedModel, "api"]);
     const routed = await handler(new Request("http://localhost/v1/chat/completions", {
       method: "POST",
       body: JSON.stringify({ model: "orchestrator", messages: [{ role: "user", content: "oi" }] }),

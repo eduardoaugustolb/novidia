@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { BrowserContext } from "playwright";
 import { createHandler, parseKeysFile, planKeySync, warmPage, type Dashboard, type KeyInventory, type NvidiaApiSource, type Step } from "../backend/http";
 import { adapters } from "../backend/models";
+import { UpstreamError } from "../backend/proxy/failures";
 import { identityVariant, resetIdentityVariant } from "../backend/identity";
 
 const model = "minimaxai/minimax-m3.1-flash";
@@ -254,6 +255,62 @@ test("503 da API não gira a máscara nem repete pela mesma chave", async () => 
   const response = await post(handler, "chat/completions", { messages: [{ role: "user", content: "oi" }] });
   expect(response.status).toBe(503);
   expect(identityVariant("conta-rotacao")).toBe(0);
+  expect(calls).toBe(1);
+});
+
+test.each([true, false])("Kimi faz até cinco retries de 503 (recupera: %s)", async recovers => {
+  const kimi = "moonshotai/kimi-k3.1-pro";
+  let calls = 0;
+  const source: NvidiaApiSource = {
+    kind: "nvidia-api",
+    account: "fixture-kimi",
+    models: [kimi],
+    fingerprint: "v1",
+    async *predict() {
+      calls++;
+      if (calls < 6 || !recovers) throw new UpstreamError(503, "Indisponível");
+      yield* sse([{ choices: [{ index: 0, delta: { content: "voltei" }, finish_reason: "stop" }] }]);
+    },
+  };
+  const handler = createHandler(source, undefined, { retry: { server: { tries: 1, base: 0 } } });
+  const response = await post(handler, "chat/completions", { model: kimi, messages: [{ role: "user", content: "oi" }] });
+  expect(response.status).toBe(recovers ? 200 : 503);
+  if (recovers) expect((await response.json()).choices[0].message.content).toBe("voltei");
+  expect(calls).toBe(6);
+});
+
+test("Kimi não repete 503 depois de enviar conteúdo", async () => {
+  let calls = 0;
+  const handler = createHandler({} as BrowserContext, async function* () {
+    calls++;
+    yield* sse([{ choices: [{ index: 0, delta: { content: "parcial" } }] }]);
+    throw new UpstreamError(503, "Indisponível");
+  });
+  const response = await post(handler, "chat/completions", {
+    model: "moonshotai/kimi-k3.1-pro", stream: true, messages: [{ role: "user", content: "oi" }],
+  });
+  const body = await response.text();
+  expect(body).toContain("parcial");
+  expect(body).toContain("overloaded_error");
+  expect(calls).toBe(1);
+});
+
+test("Kimi interrompe o cooldown quando o cliente cancela", async () => {
+  let calls = 0;
+  const controller = new AbortController();
+  const handler = createHandler({} as BrowserContext, async function* () {
+    calls++;
+    setTimeout(() => controller.abort(), 10);
+    yield { kind: "meta", status: 503, headers: {} };
+  });
+  const response = await handler(new Request("http://localhost/v1/chat/completions", {
+    method: "POST",
+    signal: controller.signal,
+    body: JSON.stringify({
+      model: "moonshotai/kimi-k3.1-pro", messages: [{ role: "user", content: "oi" }],
+    }),
+  }));
+  expect(response.status).toBe(499);
   expect(calls).toBe(1);
 });
 

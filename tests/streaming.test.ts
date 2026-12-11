@@ -8,7 +8,7 @@ test("OpenAI e Anthropic recebem SSE HTTP 200 durante fila e falhas de geração
   const request = (path: string, content: string) => new Request("http://localhost" + path, {
     method: "POST",
     body: JSON.stringify({
-      model: defaultModel, max_tokens: 32, stream: true, messages: [{ role: "user", content }],
+      model: "minimaxai/minimax-m3.1-flash", max_tokens: 32, stream: true, messages: [{ role: "user", content }],
     }),
   });
   const running = Promise.withResolvers<void>();

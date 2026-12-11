@@ -86,6 +86,9 @@ export function createRunner({ accountId, gate, liveChats, log, pendingCalls, po
     let switches = 0;
     let retriedOutput = false;
     let overloadSeen = false;
+    let kimi503Retries = 0;
+    let kimi503CooldownLeft = 5_000;
+    let retryWait = 0;
     const guardReasoning = model === "z-ai/glm-5.3-flash";
     const reasoningVisible = guardReasoning && showGlmReasoning();
     for (;;) {
@@ -116,6 +119,10 @@ export function createRunner({ accountId, gate, liveChats, log, pendingCalls, po
         pending = undefined;
       };
       try {
+        if (retryWait > 0) {
+          await sleep(retryWait, signal);
+          retryWait = 0;
+        }
         await gate.waitForCooldown(signal, index);
         if (signal.aborted) throw abortError(signal);
         const circuitError = gate.circuitError?.(model, lease.recoveryProbe ? "probe" : "active");
@@ -337,9 +344,20 @@ export function createRunner({ accountId, gate, liveChats, log, pendingCalls, po
         const wait = retryDelay(sameAccountAttempt, base, error, is429 ? retry.cooldown429 : 0);
         // A API registra o status na telemetria e lança o erro antes de emitir meta.
         const upstreamStatus = status || attemptTiming.http_status;
-        const upstreamOverload = upstreamStatus === 503 || upstreamStatus === 504;
+        const kimi503 = model === "moonshotai/kimi-k3.1-pro"
+          && (upstreamStatus === 503 || (error instanceof UpstreamError && error.status === 503));
+        if (kimi503 && sent === 0 && !signal.aborted && kimi503Retries < 5) {
+          kimi503Retries++;
+          retryWait = Math.min(kimi503CooldownLeft, retryDelay(kimi503Retries, activePolicy.server.base, error));
+          kimi503CooldownLeft -= retryWait;
+          log("warn", "Nova tentativa em " + Math.round(retryWait) + " ms" + code, account, model);
+          if (chatId) liveChats?.resetAssistant(chatId);
+          reset?.();
+          continue;
+        }
+        const upstreamOverload = kimi503 || upstreamStatus === 503 || upstreamStatus === 504;
         const probeFailed = lease.recoveryProbe && (failure === "server" || failure === "stall");
-        const allowOverloadSwitch = upstreamOverload && !overloadSeen;
+        const allowOverloadSwitch = upstreamOverload && !overloadSeen && !kimi503;
         overloadSeen ||= upstreamOverload;
         if (!clientAborted && (upstreamOverload || probeFailed)) {
           gate.recordModelOutcome?.(model, false, lease.recoveryProbe === true);

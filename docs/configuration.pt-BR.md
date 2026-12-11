@@ -148,5 +148,5 @@ Cada conta do Playground e cada chave `NVIDIA_API_KEY*` recebe uma identidade de
 
 - **Proxy por conta:** defina `PLAYGROUND_PROXY_<CONTA>` (ex.: `PLAYGROUND_PROXY_EQUIPE_B=http://usuario:senha@proxy.exemplo:8080`), `PLAYGROUND_PROXY` ou `PLAYGROUND_PROXIES`.
 - **Cooldown de 429/529:** coloca apenas a conexão atingida em cooldown exponencial com jitter e respeito ao cabeçalho `Retry-After`, permitindo que os demais perfis e chaves continuem atendendo.
-- **Falha 503/504:** se ainda não houve conteúdo enviado ao cliente, o proxy tenta uma vez no transporte alternativo. Duas falhas desse tipo no mesmo modelo em até `15 s` pausam novos envios por `15 s` até uma geração de teste confirmar recuperação.
+- **Falha 503/504:** se ainda não houve conteúdo enviado ao cliente, o proxy tenta uma vez no transporte alternativo. Duas falhas desse tipo no mesmo modelo em até `15 s` pausam novos envios por `15 s` até uma geração de teste confirmar recuperação. Ao receber HTTP 503 da origem antes de enviar conteúdo, o Kimi repete na mesma conexão até cinco vezes, com no máximo cinco segundos de espera acumulada. O 503 final conta para o circuito do modelo.
 - **Troca automática de máscara:** após stall local no Playground, o contexto é fechado após persistir a sessão e reaberto com outra variante de identidade (desative com `PLAYGROUND_DEVICE_MASK_ROTATE=off`).
