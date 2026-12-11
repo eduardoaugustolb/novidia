@@ -39,6 +39,7 @@ bun run cli --prompt "Explique backend/backend-hub.ts" --model orchestrator
 | Tecla | Ação |
 | --- | --- |
 | `Shift+Tab` | Alterna o modo de aprovação (`Normal` → `Accept Edits` → `YOLO`) |
+| `Y` / `A` / `N` | No painel de aprovação, aprova uma vez, permite na sessão ou nega. As três ações também aceitam clique |
 | `Alt+M` | Abre o seletor interativo de modelos. `Ctrl+M` também funciona em terminais com suporte a teclas estendidas |
 | `Ctrl+C` | Cancela o turno ativo (pressione novamente ou quando ocioso para sair) |
 | `Ctrl+L` | Redesenha a tela |

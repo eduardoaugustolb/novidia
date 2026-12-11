@@ -18,6 +18,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- A TUI mantém o pedido de aprovação fora do histórico e exibe ações clicáveis com atalhos `Y`, `A` e `N`, inclusive em terminais com protocolo Kitty. O compositor volta após a resolução e o pedido continua disponível para tentar novamente se o envio falhar.
+
 - O comando instalado `novidia-backend`, quando chamado sem argumentos, inclui todos os perfis locais no rodízio ao iniciar.
 
 - O proxy usa a janela conhecida do modelo e reserva espaço para a saída. O runtime reduz observações antigas na cópia do prompt e preserva o histórico salvo até o usuário solicitar `/compact`. Os logs de geração separam o primeiro evento da primeira saída.

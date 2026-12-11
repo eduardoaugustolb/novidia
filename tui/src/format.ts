@@ -643,7 +643,7 @@ export function formatTurnDiffSummary(
 
 export function formatApprovalPrompt(
   approval: PendingApproval,
-  options?: FormatOptions,
+  options?: FormatOptions & { showActions?: boolean },
 ): string {
   const useColor = shouldColor(options);
   const s = makeStyle(useColor);
@@ -677,6 +677,8 @@ export function formatApprovalPrompt(
   if (summary.target) {
     rows.push(`${s.dim("Target:")} ${s.cyan(truncateWidth(summary.target, Math.max(12, inner - 8)))}`);
   }
+
+  if (options?.showActions === false) return rows.join("\n");
 
   rows.push(
     `${s.green("[y] Approve")}  ${s.cyan("[a] Always in session")}  ${s.red("[n] Deny")}`,

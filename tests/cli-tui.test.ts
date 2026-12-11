@@ -51,6 +51,7 @@ interface MockBackendState {
     sessionId: string;
   }>;
   approvalOutcomes: Array<{ id: string; decision: string; approved: boolean }>;
+  rejectApprovals: boolean;
   sentMessages: Array<{ sessionId: string; text: string; model?: string; planMode?: boolean; attachments?: unknown[] }>;
   cancelledSessions: string[];
   lastEventIdHeaders: Array<string | null>;
@@ -63,6 +64,7 @@ function createMockBackend() {
     sessions: new Map(),
     approvals: [],
     approvalOutcomes: [],
+    rejectApprovals: false,
     sentMessages: [],
     cancelledSessions: [],
     lastEventIdHeaders: [],
@@ -267,6 +269,7 @@ function createMockBackend() {
 
       const approveMatch = pathname.match(/^\/api\/approvals\/([^/]+)$/);
       if (approveMatch && req.method === "POST") {
+        if (state.rejectApprovals) return Response.json({ error: "Try again" }, { status: 400 });
         const id = decodeURIComponent(approveMatch[1]!);
         const body = (await req.json()) as {
           decision?: string;
@@ -665,6 +668,75 @@ describe("slash commands & autocomplete", () => {
       await run;
       mock.stop();
       await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("uses an interactive approval panel and restores the draft after resolution", async () => {
+    const mock = createMockBackend();
+    const client = new NovidiaBackendClient({ baseUrl: mock.url });
+    const cwd = "/tmp/novidia-preview";
+    const session = await client.createSession({ title: "Preview", workspace: cwd });
+    const tui = new NovidiaTui({ client, session, cwd, gitBranch: "main", model: "orchestrator", approvalMode: "yolo" });
+    const ready = Promise.withResolvers<void>();
+    let input = (_: string) => {};
+    let resize = () => {};
+    let screen: string[] = [];
+    const noop = () => {};
+    const terminal = {
+      start: (handler, redraw) => { input = handler; resize = redraw; ready.resolve(); },
+      write: (data) => {
+        for (const match of data.matchAll(/\x1b\[(\d+);1H\x1b\[2K([^]*?)(?=\x1b\[\d+;\d+H|\x1b\[\?25[hl]|\x1b\[\?2026l|$)/g)) {
+          screen[Number(match[1]) - 1] = stripAnsi(match[2]);
+        }
+      },
+      columns: 80, rows: 24, kittyProtocolActive: false,
+      stop: noop, drainInput: async () => {}, moveBy: noop, hideCursor: noop,
+      showCursor: noop, clearLine: noop, clearFromCursor: noop, clearScreen: noop,
+      setTitle: noop, setProgress: noop,
+    } satisfies Terminal;
+    const run = tui.run(terminal);
+    const send = (type: string, data: Record<string, unknown>) =>
+      tui.handleRealtimeEvent({ id: null, type, data, sessionId: session.id, raw: {} });
+    const frame = () => screen.join("\n");
+    try {
+      await Promise.race([ready.promise, run]);
+      input("draft");
+      await waitFor(() => expect(frame()).toContain("draft"));
+      const approval = { id: "approval-key", tool: "run_command", arguments: { command: "git status" } };
+      send("approval.requested", approval);
+      await waitFor(() => {
+        expect(frame()).toContain("[a] Always in session");
+        expect(frame()).not.toContain("draft");
+      });
+      mock.state.rejectApprovals = true;
+      input("y");
+      await waitFor(() => {
+        expect(frame()).toContain("Approval error");
+        expect(frame()).toContain("Approval Required");
+      });
+      mock.state.rejectApprovals = false;
+      input("\x1b[97u");
+      await waitFor(() => {
+        expect(mock.state.approvalOutcomes.at(-1)).toMatchObject({ id: "approval-key", decision: "allow_session" });
+        expect(frame()).not.toContain("Approval Required");
+        expect(frame()).toContain("draft");
+      });
+
+      send("approval.requested", { ...approval, id: "approval-click" });
+      await waitFor(() => expect(frame()).toContain("[n] Deny"));
+      const row = screen.findIndex((line) => line.includes("[n] Deny"));
+      const column = screen[row]!.indexOf("[n] Deny") + 1;
+      input(`\x1b[<0;${column};${row + 1}M`);
+      input(`\x1b[<0;${column};${row + 1}m`);
+      await waitFor(() => {
+        expect(mock.state.approvalOutcomes.at(-1)).toMatchObject({ id: "approval-click", decision: "deny" });
+        expect(frame()).not.toContain("Approval Required");
+      });
+
+    } finally {
+      tui.close();
+      await run;
+      mock.stop();
     }
   });
 

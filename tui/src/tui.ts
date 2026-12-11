@@ -10,6 +10,7 @@ import {
   Key,
   Loader,
   matchesKey,
+  MouseRegion,
   ProcessTerminal,
   ScrollView,
   Text,
@@ -578,6 +579,8 @@ export class NovidiaTui {
   private piStatusBar: Text | null = null;
   private piComposer: Container | null = null;
   private piComposerBox: Box | null = null;
+  private piApprovalBox: Box | null = null;
+  private piApprovalText: Text | null = null;
   private piComposerHints: Text | null = null;
   private piHistory: Container | null = null;
   private piScroll: ScrollView | null = null;
@@ -591,6 +594,8 @@ export class NovidiaTui {
   private turnDiffs: FileDiffEntry[] = [];
 
   private pendingApproval: PendingApproval | null = null;
+  private submittingApprovalId: string | null = null;
+
   private modelPickerOpen = false;
   private modelPickerIndex = 0;
 
@@ -659,7 +664,7 @@ export class NovidiaTui {
       this.pendingApproval =
         existingApprovals.find(
           (a) => (a.sessionId ?? a.session_id) === this.session.id,
-        ) ?? existingApprovals[0]!;
+        ) ?? null;
     }
 
     this.subscription = this.client.subscribeEvents({
@@ -747,6 +752,29 @@ export class NovidiaTui {
     this.piComposerBox = composerBox;
     this.piComposerHints = composerHints;
 
+    const approvalBox = new Box({
+      border: true,
+      borderStyle: "rounded",
+      borderColor: (text) => fg("warning", text, this.color),
+      padding: { left: 1, right: 1 },
+    });
+    const approvalText = new Text("", 0, 0);
+    approvalBox.addChild(approvalText);
+    for (const [label, color, decision] of [
+      ["[y] Approve", "success", "approve"],
+      ["[a] Always in session", "info", "allow_session"],
+      ["[n] Deny", "error", "deny"],
+    ] as const) {
+      const action = new Text(fg(color, label, this.color), 0, 0);
+      approvalBox.addChild(new MouseRegion(action, (event) => {
+        if (event.button !== "left" || event.x >= visibleWidth(action.render(event.width)[event.y] ?? "")) return;
+        if (event.type === "click") void this.submitApprovalDecision(decision);
+        if (event.type === "press" || event.type === "click") return { handled: true };
+      }));
+    }
+    this.piApprovalBox = approvalBox;
+    this.piApprovalText = approvalText;
+
     const history = new Container();
     history.addChild(home);
     history.addChild(transcript);
@@ -768,24 +796,15 @@ export class NovidiaTui {
     tui.addInputListener((data: string) => {
       if (isKeyRelease(data)) return undefined;
       const key = parseTerminalKey(data);
-      if (this.modelPickerOpen || key === "ctrl+m" || key === "alt+m") {
-        void this.handleKey(key);
+      if (this.pendingApproval && !matchesKey(data, Key.ctrl("c"))) {
+        if (matchesKey(data, "y") || matchesKey(data, "shift+y")) void this.submitApprovalDecision("approve");
+        if (matchesKey(data, "a") || matchesKey(data, "shift+a")) void this.submitApprovalDecision("allow_session");
+        if (matchesKey(data, "n") || matchesKey(data, "shift+n")) void this.submitApprovalDecision("deny");
         return { consume: true };
       }
-      if (this.pendingApproval) {
-        const lower = data.toLowerCase();
-        if (lower === "y") {
-          void this.submitApprovalDecision("approve");
-          return { consume: true };
-        }
-        if (lower === "a") {
-          void this.submitApprovalDecision("allow_session");
-          return { consume: true };
-        }
-        if (lower === "n") {
-          void this.submitApprovalDecision("deny");
-          return { consume: true };
-        }
+      if (!this.pendingApproval && (this.modelPickerOpen || key === "ctrl+m" || key === "alt+m")) {
+        void this.handleKey(key);
+        return { consume: true };
       }
       if (matchesKey(data, Key.ctrl("v"))) {
         if (!this.clipboardRead) {
@@ -836,9 +855,6 @@ export class NovidiaTui {
       this.shineTimer.unref?.();
     }
     void this.checkUpdateNotice();
-    if (this.pendingApproval) {
-      this.writeLogLine(formatApprovalPrompt(this.pendingApproval, { color: this.color, width: this.termWidth() }));
-    }
 
     return new Promise<void>((resolve) => {
       this.resolveClosed = resolve;
@@ -946,7 +962,11 @@ export class NovidiaTui {
     const columns = this.piTui.terminal.columns || this.termWidth();
     if (this.piComposer) {
       this.piComposer.clear();
-      if (this.modelPickerOpen) {
+      const approval = this.pendingApproval;
+      if (approval && this.piApprovalBox) {
+        this.piApprovalText?.setText(formatApprovalPrompt(approval, { color: this.color, showActions: false }));
+        this.piComposer.addChild(this.piApprovalBox);
+      } else if (this.modelPickerOpen) {
         this.piModelPicker.setText(
           renderModelPicker(
             this.models,
@@ -961,6 +981,7 @@ export class NovidiaTui {
         this.piComposer.addChild(this.piComposerBox);
       }
     }
+    this.piTui.setFocus(this.pendingApproval || this.modelPickerOpen ? null : this.piEditor);
     this.piComposerHints?.setText(
       renderComposerHints({
         model: this.model,
@@ -972,7 +993,8 @@ export class NovidiaTui {
       }),
     );
     this.syncStatusHeader(columns);
-    if (this.running && !this.piLoader) {
+    const active = this.running && !this.pendingApproval;
+    if (active && !this.piLoader) {
       this.piLoader = new Loader(
         this.piTui,
         (t) => fg("accent", t, this.color),
@@ -981,7 +1003,7 @@ export class NovidiaTui {
       );
       this.piStatusSlot.clear();
       this.piStatusSlot.addChild(this.piLoader);
-    } else if (!this.running && this.piLoader) {
+    } else if (!active && this.piLoader) {
       this.piLoader.stop();
       this.piLoader = null;
       this.piStatusSlot.clear();
@@ -1249,7 +1271,7 @@ export class NovidiaTui {
     if (
       event.sessionId &&
       event.sessionId !== this.session.id &&
-      !event.type.startsWith("approval.") &&
+      event.type !== "approval.mode_changed" &&
       !event.type.startsWith("session.")
     ) {
       return;
@@ -1382,12 +1404,11 @@ export class NovidiaTui {
         if (approval.id) {
           this.pendingApproval = approval;
           this.running = true;
-          this.writeLogLine(
-            formatApprovalPrompt(approval, {
-              color: this.color,
-              width: this.termWidth(),
-            }),
-          );
+          if (this.piTui) {
+            this.redrawPrompt();
+          } else {
+            this.writeLogLine(formatApprovalPrompt(approval, { color: this.color, width: this.termWidth() }));
+          }
         }
         break;
       }
@@ -1433,10 +1454,12 @@ export class NovidiaTui {
       }
 
       case "session.created":
+      case "session.cancelled":
       case "session.updated": {
         const sessionObj = event.data.session as Partial<SessionDetail> | undefined;
         if (sessionObj?.id === this.session.id) {
           this.session = { ...this.session, ...sessionObj };
+          if (event.type === "session.cancelled") this.pendingApproval = null;
           if (
             this.running &&
             sessionObj.state &&
@@ -1538,17 +1561,24 @@ export class NovidiaTui {
 
   private async submitApprovalDecision(decision: ApprovalDecision): Promise<void> {
     const target = this.pendingApproval;
-    if (!target) return;
-    this.pendingApproval = null;
-    this.redrawPrompt();
+    if (!target || this.submittingApprovalId === target.id) return;
+    const sessionId = target.sessionId ?? target.session_id ?? this.session.id;
+    this.submittingApprovalId = target.id;
     try {
-      await this.client.resolveApproval(target.id, decision, target.sessionId ?? this.session.id);
+      await this.client.resolveApproval(target.id, decision, sessionId);
+      if (this.session.id === sessionId && this.pendingApproval?.id === target.id) {
+        this.pendingApproval = null;
+        this.redrawPrompt();
+      }
     } catch (error) {
+      if (this.session.id !== sessionId || this.pendingApproval?.id !== target.id) return;
       this.writeLogLine(
         this.color
           ? `\x1b[31mApproval error:\x1b[39m ${error instanceof Error ? error.message : String(error)}`
           : `Approval error: ${error instanceof Error ? error.message : String(error)}`,
       );
+    } finally {
+      if (this.submittingApprovalId === target.id) this.submittingApprovalId = null;
     }
   }
 
