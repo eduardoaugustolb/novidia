@@ -176,6 +176,68 @@ async fn streaming_sse_entrega_eventos_e_permite_reconexao() {
 }
 
 #[tokio::test]
+async fn continue_reenvia_turno_sem_nova_mensagem() {
+    let host = TestHost::start().await;
+    let id = create_session(&host).await;
+    let events_path = format!("/sessions/{id}/events");
+
+    let first = tokio::spawn({
+        let host = TestHost::clone(&host);
+        let path = events_path.clone();
+        async move { read_sse_until(&host, &path, None, "agent.done").await }
+    });
+    let response = host
+        .request(reqwest::Method::POST, &format!("/sessions/{id}/messages"))
+        .json(&serde_json::json!({ "text": "Olá, harness" }))
+        .send()
+        .await
+        .expect("envio de mensagem falhou");
+    assert_eq!(response.status(), 200);
+    first.await.expect("tarefa SSE falhou");
+
+    // Turno concluído: continue deve disparar um novo ciclo sem anexar mensagem.
+    let second = tokio::spawn({
+        let host = TestHost::clone(&host);
+        let path = events_path.clone();
+        async move { read_sse_until(&host, &path, None, "agent.done").await }
+    });
+    // Pequena espera para o leitor SSE conectar antes do continue publicar.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let response = host
+        .request(reqwest::Method::POST, &format!("/sessions/{id}/continue"))
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .expect("continue falhou");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("corpo inválido");
+    assert_eq!(body["accepted"], true);
+    let received = second.await.expect("tarefa SSE falhou");
+    assert!(received.contains("event: agent.started"), "{received}");
+    assert!(received.contains("event: agent.done"), "{received}");
+
+    // Nenhuma mensagem nova foi anexada: continua só a do usuário.
+    let response = host
+        .request(reqwest::Method::GET, &format!("/sessions/{id}"))
+        .send()
+        .await
+        .expect("detalhe falhou");
+    assert_eq!(response.status(), 200);
+    let detail: Value = response.json().await.expect("corpo inválido");
+    let messages = detail["messages"].as_array().expect("mensagens");
+    assert_eq!(messages.len(), 1, "{detail}");
+    assert_eq!(messages[0]["role"], "user");
+
+    let response = host
+        .request(reqwest::Method::POST, "/sessions/inexistente/continue")
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .expect("continue de sessão inexistente falhou");
+    assert_eq!(response.status(), 404);
+}
+
+#[tokio::test]
 async fn host_identity_exige_credencial_e_retorna_metadados() {
     let host = TestHost::start().await;
     let unauth = host

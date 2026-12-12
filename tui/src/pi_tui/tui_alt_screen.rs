@@ -2483,7 +2483,11 @@ mod tests {
         alt.process_input_now(&format!("\x1b[<0;2;{y}M"));
         alt.process_input_now(&format!("\x1b[<0;2;{y}m"));
         alt.render_now(false);
-        assert!(group.borrow().expanded, "clique no header deveria expandir (scroll_top={})", alt.previous_screen.len());
+        assert!(
+            group.borrow().expanded,
+            "clique no header deveria expandir (scroll_top={})",
+            alt.previous_screen.len()
+        );
         alt.stop();
     }
 

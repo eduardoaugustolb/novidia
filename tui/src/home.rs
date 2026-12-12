@@ -224,6 +224,7 @@ pub struct ComposerHintsOptions {
     pub model: String,
     pub approval_mode: ApprovalMode,
     pub running: bool,
+    pub resumable: bool,
     pub image_count: usize,
     pub width: usize,
     pub color: bool,
@@ -243,6 +244,8 @@ pub fn render_composer_hints(options: &ComposerHintsOptions) -> String {
     };
     let right_plain = if options.running {
         "Esc cancela  ·  aguarde".to_string()
+    } else if options.resumable {
+        "⏎ enviar  ·  Ctrl+R reenviar".to_string()
     } else {
         "⏎ enviar  ·  ⇧⏎ nova linha".to_string()
     };
@@ -430,11 +433,22 @@ mod tests {
             model: "orchestrator".into(),
             approval_mode: ApprovalMode::Normal,
             running: false,
+            resumable: false,
             image_count: 0,
             width: 60,
             color: false,
         });
         assert!(hints.contains("⏎ enviar"), "{hints:?}");
         assert_eq!(hints.chars().count(), 60);
+        let hints = render_composer_hints(&ComposerHintsOptions {
+            model: "orchestrator".into(),
+            approval_mode: ApprovalMode::Normal,
+            running: false,
+            resumable: true,
+            image_count: 0,
+            width: 60,
+            color: false,
+        });
+        assert!(hints.contains("Ctrl+R reenviar"), "{hints:?}");
     }
 }

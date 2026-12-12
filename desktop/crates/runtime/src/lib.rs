@@ -7,8 +7,8 @@ pub mod adapters;
 pub mod approvals;
 pub mod capabilities;
 pub mod compaction;
-pub mod context;
 mod config_scope;
+pub mod context;
 pub mod deliverables;
 pub mod harness;
 pub mod harness_features;
@@ -30,10 +30,6 @@ pub use adapters::{LlmChatProvider, ModelProviderImpl};
 pub use approvals::{
     Approvals, PendingApprovalRegistry, SessionAllowRules, SessionApprovalResolver,
 };
-pub use harness_features::{
-    DiffRecorder, HarnessToolMiddleware, HookSpec, HooksConfig, SPILL_THRESHOLD_BYTES,
-    apply_spill_policy, build_compact_unified_diff, install_harness_middleware,
-};
 pub use compaction::{
     COMPACTED_EVENT, CompactCommandHandler, CompactCommandRunner, CompactionRuntimeError,
     ContextCompactionSink, DEFAULT_MAX_CONTEXT_TOKENS, PRUNED_EVENT, SessionCompactionService,
@@ -43,6 +39,10 @@ pub use compaction::{
 pub use context::{ContextSessionSink, context_runtime};
 pub use deliverables::RuntimeDeliverablesProvider;
 pub use harness::{EndpointFile, Harness, HarnessBuilder, HarnessError, RuntimeAgentLauncher};
+pub use harness_features::{
+    DiffRecorder, HarnessToolMiddleware, HookSpec, HooksConfig, SPILL_THRESHOLD_BYTES,
+    apply_spill_policy, build_compact_unified_diff, install_harness_middleware,
+};
 pub use jobs::{JobInspectTool, JobKillTool, JobStartTool, register_job_tools};
 pub use mcp::{McpRuntime, ServerDescriptor, ServerStatus};
 pub use plugins::{LlmPlugin, PluginResolverImpl, SessionPlugin, SkillPlugin, ToolsPlugin};

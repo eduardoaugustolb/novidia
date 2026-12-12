@@ -414,7 +414,12 @@ async fn approval_mode_global_events_session_patch_delete_btw_diffs_e_terminal_o
         .expect("post btw");
     assert_eq!(btw.status(), 200);
     let btw_body: Value = btw.json().await.expect("json");
-    assert!(btw_body["answer"].as_str().unwrap_or_default().contains("o que falta?"));
+    assert!(
+        btw_body["answer"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("o que falta?")
+    );
 
     // 3. Spawn an Agent-owned terminal and verify owner tag in /terminals and global /events.
     if Path::new("/bin/sh").exists() {
@@ -441,7 +446,10 @@ async fn approval_mode_global_events_session_patch_delete_btw_diffs_e_terminal_o
     assert_eq!(deleted.status(), 200);
 
     let sse_dump = sse_task.await.expect("sse task");
-    assert!(sse_dump.contains("event: approval.mode_changed"), "{sse_dump}");
+    assert!(
+        sse_dump.contains("event: approval.mode_changed"),
+        "{sse_dump}"
+    );
     assert!(sse_dump.contains("event: session.created"), "{sse_dump}");
     assert!(sse_dump.contains("event: session.updated"), "{sse_dump}");
     assert!(sse_dump.contains("event: session.deleted"), "{sse_dump}");
@@ -528,12 +536,15 @@ async fn multi_workspace_endpoints_enforce_registered_roots_and_serve_concurrent
         .expect("list workspaces");
     assert_eq!(list_ws.status(), 200);
     let list_body: Value = list_ws.json().await.expect("json");
-    let workspaces = list_body["workspaces"].as_array().expect("workspaces array");
+    let workspaces = list_body["workspaces"]
+        .as_array()
+        .expect("workspaces array");
     assert!(workspaces.len() >= 2);
 
     // 4. Serve both roots concurrently.
     let (res_a, res_b, res_file_b, res_search_b) = tokio::join!(
-        host.request(reqwest::Method::GET, "/workspace/files").send(),
+        host.request(reqwest::Method::GET, "/workspace/files")
+            .send(),
         host.request(
             reqwest::Method::GET,
             &format!("/workspace/files?root={}", workspace_b.display()),
@@ -546,7 +557,10 @@ async fn multi_workspace_endpoints_enforce_registered_roots_and_serve_concurrent
         .send(),
         host.request(
             reqwest::Method::GET,
-            &format!("/workspace/search?root={}&q=beta-content", workspace_b.display()),
+            &format!(
+                "/workspace/search?root={}&q=beta-content",
+                workspace_b.display()
+            ),
         )
         .send(),
     );
@@ -554,20 +568,24 @@ async fn multi_workspace_endpoints_enforce_registered_roots_and_serve_concurrent
     let res_a = res_a.expect("res_a");
     assert_eq!(res_a.status(), 200);
     let body_a: Value = res_a.json().await.expect("json a");
-    assert!(body_a["entries"]
-        .as_array()
-        .expect("entries a")
-        .iter()
-        .any(|e| e["name"] == "a.txt"));
+    assert!(
+        body_a["entries"]
+            .as_array()
+            .expect("entries a")
+            .iter()
+            .any(|e| e["name"] == "a.txt")
+    );
 
     let res_b = res_b.expect("res_b");
     assert_eq!(res_b.status(), 200);
     let body_b: Value = res_b.json().await.expect("json b");
-    assert!(body_b["entries"]
-        .as_array()
-        .expect("entries b")
-        .iter()
-        .any(|e| e["name"] == "b.txt"));
+    assert!(
+        body_b["entries"]
+            .as_array()
+            .expect("entries b")
+            .iter()
+            .any(|e| e["name"] == "b.txt")
+    );
 
     let res_file_b = res_file_b.expect("res_file_b");
     assert_eq!(res_file_b.status(), 200);
@@ -577,11 +595,13 @@ async fn multi_workspace_endpoints_enforce_registered_roots_and_serve_concurrent
     let res_search_b = res_search_b.expect("res_search_b");
     assert_eq!(res_search_b.status(), 200);
     let search_b_body: Value = res_search_b.json().await.expect("json search b");
-    assert!(search_b_body["matches"]
-        .as_array()
-        .expect("matches")
-        .iter()
-        .any(|m| m["path"] == "b.txt"));
+    assert!(
+        search_b_body["matches"]
+            .as_array()
+            .expect("matches")
+            .iter()
+            .any(|m| m["path"] == "b.txt")
+    );
 
     // 5. Traversal on registered root is rejected.
     let traversal = host

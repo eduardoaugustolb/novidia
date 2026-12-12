@@ -25,10 +25,11 @@ use crate::capabilities::{HostCapabilities, McpServersResponse, SkillsResponse, 
 use crate::error::{ApiError, HostError};
 use crate::model::{
     AnswerQuestionRequest, ApprovalModeResponse, ApproveToolRequest, BtwRequest,
-    CreateSessionRequest, DeliverablesResponse, HOST_PROTOCOL_VERSION, HealthResponse, HostEvent,
-    HostIdentity, Message, ModelsResponse, PendingApprovalsResponse, PendingQuestionsResponse,
-    SchedulesResponse, SendMessageRequest, SendMessageResponse, SessionEvent, SessionState,
-    SetApprovalModeRequest, UpdateSessionRequest, UserMessage, now_timestamp,
+    ContinueSessionRequest, ContinueSessionResponse, CreateSessionRequest, DeliverablesResponse,
+    HOST_PROTOCOL_VERSION, HealthResponse, HostEvent, HostIdentity, Message, ModelsResponse,
+    PendingApprovalsResponse, PendingQuestionsResponse, SchedulesResponse, SendMessageRequest,
+    SendMessageResponse, SessionEvent, SessionState, SetApprovalModeRequest, UpdateSessionRequest,
+    UserMessage, now_timestamp,
 };
 use crate::planner::PlannerStateResponse;
 use crate::provider::{HostDependencies, InMemoryRtkMetricsProvider, RtkMetricsProvider};
@@ -313,11 +314,13 @@ impl Host {
         });
         {
             let weak = Arc::downgrade(&state);
-            state.terminals.set_event_callback(Arc::new(move |kind, data| {
-                if let Some(state) = weak.upgrade() {
-                    state.publish_global_event(None, kind, data);
-                }
-            }));
+            state
+                .terminals
+                .set_event_callback(Arc::new(move |kind, data| {
+                    if let Some(state) = weak.upgrade() {
+                        state.publish_global_event(None, kind, data);
+                    }
+                }));
         }
         if let Some(mut stream) = state.deps.sessions.subscribe_all() {
             let weak = Arc::downgrade(&state);
@@ -504,10 +507,13 @@ impl Host {
             .route("/sessions", post(create_session).get(list_sessions))
             .route(
                 "/sessions/{id}",
-                get(get_session).patch(update_session).delete(delete_session),
+                get(get_session)
+                    .patch(update_session)
+                    .delete(delete_session),
             )
             .route("/sessions/{id}/events", get(session_events))
             .route("/sessions/{id}/messages", post(send_message))
+            .route("/sessions/{id}/continue", post(continue_session))
             .route("/sessions/{id}/cancel", post(cancel_session))
             .route("/sessions/{id}/diffs", get(session_diffs))
             .route("/sessions/{id}/btw", post(btw_session))
@@ -727,11 +733,7 @@ async fn update_session(
     Json(payload): Json<UpdateSessionRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let summary = state.deps.sessions.update(&id, payload).await?;
-    state.publish_global_event(
-        Some(&id),
-        "session.updated",
-        json!({ "session": summary }),
-    );
+    state.publish_global_event(Some(&id), "session.updated", json!({ "session": summary }));
     Ok(Json(summary))
 }
 
@@ -740,11 +742,7 @@ async fn delete_session(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     state.deps.sessions.delete(&id).await?;
-    state.publish_global_event(
-        Some(&id),
-        "session.deleted",
-        json!({ "sessionId": id }),
-    );
+    state.publish_global_event(Some(&id), "session.deleted", json!({ "sessionId": id }));
     Ok(Json(json!({ "ok": true, "id": id })))
 }
 
@@ -846,6 +844,51 @@ async fn cancel_session(
     Ok(Json(summary))
 }
 
+/// Reenvia o turno interrompido a partir do histórico persistido, sem anexar
+/// uma nova mensagem do usuário (ao contrário de `send_message`).
+async fn continue_session(
+    State(state): State<Arc<HostState>>,
+    Path(id): Path<String>,
+    Json(payload): Json<ContinueSessionRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let detail = state.deps.sessions.get(&id).await?;
+    if matches!(
+        detail.summary.state,
+        SessionState::Running | SessionState::WaitingApproval
+    ) {
+        return Err(ApiError(HostError::Conflict(
+            "sessão já está em execução".to_string(),
+        )));
+    }
+    state
+        .deps
+        .sessions
+        .set_state(&id, SessionState::Running)
+        .await?;
+    let agent = state.deps.agent.clone();
+    let sessions = state.deps.sessions.clone();
+    let publisher = state.deps.publisher.clone();
+    let session_id = id.clone();
+    let model = payload.model;
+    let plan_mode = payload.plan_mode;
+    tokio::spawn(async move {
+        if let Err(error) = agent.continue_session(&session_id, model, plan_mode).await {
+            tracing::error!(session = %session_id, error = %error, "agent loop (continue) falhou");
+            if let Some(publisher) = publisher {
+                let _ = publisher
+                    .publish(
+                        &session_id,
+                        "agent.error",
+                        serde_json::json!({ "message": error.to_string() }),
+                    )
+                    .await;
+            }
+            let _ = sessions.set_state(&session_id, SessionState::Failed).await;
+        }
+    });
+    Ok(Json(ContinueSessionResponse { accepted: true }))
+}
+
 async fn list_models(State(state): State<Arc<HostState>>) -> Result<impl IntoResponse, ApiError> {
     let models = state.deps.models.list().await?;
     Ok(Json(ModelsResponse { models }))
@@ -861,7 +904,11 @@ async fn list_skills(
     Query(query): Query<SkillsQuery>,
 ) -> Result<Json<SkillsResponse>, ApiError> {
     let workspace = state.workspace_for(query.root.as_deref()).await?;
-    let skills = state.capabilities().skills.skills_for(workspace.root()).await;
+    let skills = state
+        .capabilities()
+        .skills
+        .skills_for(workspace.root())
+        .await;
     Ok(Json(SkillsResponse { skills }))
 }
 
@@ -918,7 +965,11 @@ async fn toggle_schedule(
     Path(id): Path<String>,
     Json(payload): Json<crate::model::ToggleScheduleInput>,
 ) -> Result<impl IntoResponse, ApiError> {
-    state.deps.schedules.toggle_pause(&id, payload.paused).await?;
+    state
+        .deps
+        .schedules
+        .toggle_pause(&id, payload.paused)
+        .await?;
     state.publish_global_event(
         None,
         "schedule.toggled",
@@ -972,11 +1023,7 @@ async fn set_approval_mode(
     Json(payload): Json<SetApprovalModeRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mode = state.deps.approvals.set_approval_mode(payload.mode).await?;
-    state.publish_global_event(
-        None,
-        "approval.mode_changed",
-        json!({ "mode": mode }),
-    );
+    state.publish_global_event(None, "approval.mode_changed", json!({ "mode": mode }));
     Ok(Json(ApprovalModeResponse { mode }))
 }
 
@@ -1033,7 +1080,9 @@ async fn global_events(
         .unwrap_or_else(|| after.unwrap_or(0));
     let live = tokio_stream::wrappers::BroadcastStream::new(receiver).filter_map(move |item| {
         futures::future::ready(match item {
-            Ok(event) if event.id > last_id => Some(Ok::<Event, Infallible>(to_host_sse_event(&event))),
+            Ok(event) if event.id > last_id => {
+                Some(Ok::<Event, Infallible>(to_host_sse_event(&event)))
+            }
             _ => None,
         })
     });
@@ -1208,7 +1257,9 @@ struct RtkToggleRequest {
     enabled: bool,
 }
 
-async fn get_rtk_metrics(State(state): State<Arc<HostState>>) -> Result<impl IntoResponse, ApiError> {
+async fn get_rtk_metrics(
+    State(state): State<Arc<HostState>>,
+) -> Result<impl IntoResponse, ApiError> {
     let provider = state
         .rtk_metrics
         .read()
@@ -1233,7 +1284,9 @@ async fn post_rtk_toggle(
     Ok(Json(provider.set_enabled(payload.enabled).await?))
 }
 
-async fn post_rtk_reset(State(state): State<Arc<HostState>>) -> Result<impl IntoResponse, ApiError> {
+async fn post_rtk_reset(
+    State(state): State<Arc<HostState>>,
+) -> Result<impl IntoResponse, ApiError> {
     let provider = state
         .rtk_metrics
         .read()
@@ -1247,9 +1300,7 @@ async fn workspace_files(
     Query(query): Query<WorkspaceFilesQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let workspace = state.workspace_for(query.root.as_deref()).await?;
-    let listing = workspace
-        .list(query.path.as_deref(), query.depth)
-        .await?;
+    let listing = workspace.list(query.path.as_deref(), query.depth).await?;
     Ok(Json(listing))
 }
 
@@ -1260,7 +1311,8 @@ async fn workspace_file(
     let file = state
         .workspace_for(query.root.as_deref())
         .await?
-        .read_file(query.path.as_deref()).await?;
+        .read_file(query.path.as_deref())
+        .await?;
     Ok(Json(file))
 }
 
@@ -1456,13 +1508,17 @@ impl HostState {
         };
         let requested = PathBuf::from(root);
         if !requested.is_absolute() {
-            return Err(HostError::Invalid("root deve ser um caminho absoluto".into()));
+            return Err(HostError::Invalid(
+                "root deve ser um caminho absoluto".into(),
+            ));
         }
-        let canonical = requested.canonicalize().map_err(|error| {
-            HostError::Invalid(format!("root inválido `{root}`: {error}"))
-        })?;
+        let canonical = requested
+            .canonicalize()
+            .map_err(|error| HostError::Invalid(format!("root inválido `{root}`: {error}")))?;
         if !canonical.is_dir() {
-            return Err(HostError::Invalid(format!("root `{root}` não é um diretório")));
+            return Err(HostError::Invalid(format!(
+                "root `{root}` não é um diretório"
+            )));
         }
         if canonical.parent().is_none() {
             return Err(HostError::Forbidden("root `/` não é permitido".into()));

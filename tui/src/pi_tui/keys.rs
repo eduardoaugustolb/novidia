@@ -1100,6 +1100,8 @@ mod tests {
         // shift+enter kitty: cp13 mod2 (wire) = shift
         assert_eq!(parse_key("\x1b[13;2u").as_deref(), Some("shift+enter"));
         assert!(matches_key("\x1b[13;2u", "shift+enter"));
+        // Esc em kitty CSI-u (codepoint 27, sem modificadores)
+        assert!(matches_key("\x1b[27u", "escape"));
         assert!(matches_key("\n", "shift+enter"));
         assert_eq!(decode_kitty_printable("\x1b[97u").as_deref(), Some("a"));
         assert_eq!(decode_kitty_printable("\x1b[97;5u"), None); // ctrl+a não é printable

@@ -13,8 +13,8 @@ use novidia_agent::types::{ApprovalDecision, ApprovalRequest, ChatMessage, Role}
 use novidia_agent::{AgentLoop, ApprovalPolicy, CancellationToken, ToolRegistry};
 use novidia_context_tools::ContextRuntime;
 use novidia_host::{
-    AgentLauncher, ApprovalMode as HostApprovalMode, ApprovalProvider, ApproveToolRequest,
-    ApprovalDecisionInput, BtwRequest, CreateSessionRequest, SessionProvider, UpdateSessionRequest,
+    AgentLauncher, ApprovalDecisionInput, ApprovalMode as HostApprovalMode, ApprovalProvider,
+    ApproveToolRequest, BtwRequest, CreateSessionRequest, SessionProvider, UpdateSessionRequest,
     format_tool_natural_summary,
 };
 use novidia_runtime::approvals::{
@@ -28,9 +28,7 @@ use novidia_runtime::harness_features::{
 };
 use novidia_runtime::session::{CancellationRegistry, StoreSessionProvider};
 use novidia_runtime::toolbridge::build_session_tools_with_mode;
-use novidia_session::{
-    Message as StoreMessage, MessageBlock, MessageRole, SessionStore,
-};
+use novidia_session::{Message as StoreMessage, MessageBlock, MessageRole, SessionStore};
 use novidia_tools::RtkTracker;
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -151,11 +149,8 @@ async fn allow_session_rule_and_natural_summaries_work() {
     let pending = PendingApprovalRegistry::default();
     let mode = shared_approval_mode(ApprovalMode::Normal);
     let allow_rules = SessionAllowRules::default();
-    let approvals = Approvals::with_mode_and_rules(
-        pending.clone(),
-        Arc::clone(&mode),
-        allow_rules.clone(),
-    );
+    let approvals =
+        Approvals::with_mode_and_rules(pending.clone(), Arc::clone(&mode), allow_rules.clone());
     let resolver = Arc::new(
         SessionApprovalResolver::new("s-1", pending.clone(), None)
             .with_mode(Arc::clone(&mode))
@@ -179,7 +174,13 @@ async fn allow_session_rule_and_natural_summaries_work() {
     let list = ApprovalProvider::pending(&approvals).await;
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].risk_level.as_deref(), Some("command"));
-    assert!(list[0].human_title.as_deref().unwrap_or_default().contains("cargo test"));
+    assert!(
+        list[0]
+            .human_title
+            .as_deref()
+            .unwrap_or_default()
+            .contains("cargo test")
+    );
 
     let outcome = approvals
         .approve(
@@ -194,11 +195,11 @@ async fn allow_session_rule_and_natural_summaries_work() {
         .await
         .expect("approve allow_session");
     assert!(outcome.approved);
+    assert_eq!(outcome.decision, Some(ApprovalDecisionInput::AllowSession));
     assert_eq!(
-        outcome.decision,
-        Some(ApprovalDecisionInput::AllowSession)
+        res_handle.await.unwrap().unwrap(),
+        ApprovalDecision::Approved
     );
-    assert_eq!(res_handle.await.unwrap().unwrap(), ApprovalDecision::Approved);
 
     // Subsequent matching prefix command in the same session auto-approves immediately!
     let req2 = ApprovalRequest {
@@ -302,7 +303,10 @@ async fn spill_policy_diffs_and_hooks_middleware() {
     tools
         .get("write_file")
         .unwrap()
-        .execute(json!({ "file_path": "hello.txt", "content": "one\ntwo\n" }), ctx.clone())
+        .execute(
+            json!({ "file_path": "hello.txt", "content": "one\ntwo\n" }),
+            ctx.clone(),
+        )
         .await
         .expect("write succeeds");
     tools
@@ -341,8 +345,10 @@ impl ChatProvider for FakeChatProvider {
     async fn stream(
         &self,
         request: ChatRequest,
-    ) -> Result<futures::stream::BoxStream<'static, Result<ProviderEvent, ProviderError>>, ProviderError>
-    {
+    ) -> Result<
+        futures::stream::BoxStream<'static, Result<ProviderEvent, ProviderError>>,
+        ProviderError,
+    > {
         let tool_names: Vec<String> = request.tools.iter().map(|t| t.name.clone()).collect();
         let last_user = request
             .messages
@@ -367,10 +373,7 @@ async fn prefix_cache_tool_sorting_structured_blocks_and_btw() {
     // 1. Prefix-cache: static system prefix stays immutable across turns; time goes in suffix.
     let mem = Arc::new(MemorySession::new());
     mem.append(ChatMessage::user("hello")).await.unwrap();
-    let context_sink = ContextSessionSink::new(
-        mem,
-        Arc::new(ContextRuntime::new(dir.path())),
-    );
+    let context_sink = ContextSessionSink::new(mem, Arc::new(ContextRuntime::new(dir.path())));
     let h1 = context_sink.history().await.unwrap();
     let h2 = context_sink.history().await.unwrap();
     assert_eq!(h1[0], h2[0]); // CODING_HARNESS_GUIDANCE immutable
@@ -402,7 +405,10 @@ async fn prefix_cache_tool_sorting_structured_blocks_and_btw() {
     );
     let outcome = agent.run().await.unwrap();
     let text = outcome.final_message.unwrap().text();
-    assert!(text.contains("tools=alpha_tool,mid_tool,zeta_tool"), "{text}");
+    assert!(
+        text.contains("tools=alpha_tool,mid_tool,zeta_tool"),
+        "{text}"
+    );
 
     // 3. Session workspace, pinned, archived, structured ToolCall blocks, and non-blocking /btw
     let store = SessionStore::open_in_memory().await.unwrap();
@@ -506,4 +512,101 @@ async fn prefix_cache_tool_sorting_structured_blocks_and_btw() {
     assert!(btw.answer.contains("quick question"), "{}", btw.answer);
     let after_btw = provider.get(&created.id).await.unwrap();
     assert_eq!(after_btw.messages.len(), 1);
+}
+
+#[tokio::test]
+async fn continue_session_retoma_do_historico_sem_mensagem_nova() {
+    let dir = tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("AGENTS.md"), "Always run tests.").unwrap();
+    let store = SessionStore::open_in_memory().await.unwrap();
+    let provider = StoreSessionProvider::new(store.clone(), CancellationRegistry::default());
+    let created = provider
+        .create(CreateSessionRequest {
+            title: Some("Continue".to_owned()),
+            model: Some("test-model".to_owned()),
+            workspace: Some(dir.path().to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    store
+        .append_message(
+            &created.id,
+            StoreMessage::new(
+                "m-user",
+                MessageRole::User,
+                vec![MessageBlock::Text {
+                    text: "pergunta original".to_owned(),
+                }],
+            ),
+        )
+        .await
+        .unwrap();
+
+    let mut wt = novidia_tools::ToolRegistry::new();
+    novidia_tools::register_standard_tools(&mut wt).unwrap();
+    let launcher = RuntimeAgentLauncher::new(
+        store.clone(),
+        Arc::new(provider.publisher()),
+        Arc::new(FakeChatProvider),
+        Arc::new(wt),
+        dir.path().to_path_buf(),
+        Arc::new(novidia_jobs::JobRegistry::new()),
+        CancellationRegistry::default(),
+        PendingApprovalRegistry::default(),
+        "test-model".to_owned(),
+        Arc::new(novidia_skill::SkillCatalog::default()),
+        Arc::new(novidia_runtime::McpRuntime::empty()),
+        Arc::new(
+            novidia_ptc::InterpreterRuntime::new(novidia_ptc::RuntimeConfig::new(
+                dir.path().to_path_buf(),
+            ))
+            .await
+            .unwrap(),
+        ),
+        Arc::new(novidia_runtime::planner::PlannerRuntime::load(dir.path())),
+        novidia_runtime::QuestionBus::default(),
+        novidia_runtime::ScheduleRuntime::new(),
+        Arc::new(novidia_deliverables::DeliverablesRuntime::with_root(
+            dir.path().to_path_buf(),
+        )),
+        Arc::new(RtkTracker::default()),
+    );
+
+    launcher
+        .continue_session(&created.id, None, false)
+        .await
+        .expect("continue dispara o loop");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let detail = provider.get(&created.id).await.unwrap();
+        if detail.messages.len() >= 2 {
+            assert_eq!(
+                detail.messages.iter().filter(|m| m.role == "user").count(),
+                1,
+                "continue não pode anexar mensagem do usuário: {:?}",
+                detail
+                    .messages
+                    .iter()
+                    .map(|m| m.role.clone())
+                    .collect::<Vec<_>>()
+            );
+            let assistant = &detail.messages[1];
+            assert_eq!(assistant.role, "assistant");
+            // O FakeChatProvider ecoa as tools disponíveis; o contexto injeta
+            // um lembrete de sistema como última mensagem de usuário, então o
+            // eco não contém o texto original — só exigimos a resposta dele.
+            assert!(
+                format!("{:?}", assistant.blocks).contains("tools="),
+                "resposta do loop retomado: {:?}",
+                assistant.blocks
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "loop retomado não persistiu resposta a tempo"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
 }

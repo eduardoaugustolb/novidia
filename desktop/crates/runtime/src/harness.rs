@@ -19,7 +19,9 @@ use novidia_host::{
 use novidia_jobs::JobRegistry;
 use novidia_llm::{AdapterConfig, LlmAdapter, NvidiaPlaygroundAdapter};
 use novidia_ptc::{InterpreterRuntime, PtcRuntime, RuntimeConfig as PtcRuntimeConfig};
-use novidia_session::{Message as StoreMessage, MessageBlock, MessageRole, SessionState, SessionStore};
+use novidia_session::{
+    Message as StoreMessage, MessageBlock, MessageRole, SessionState, SessionStore,
+};
 use novidia_skill::SkillCatalog;
 use novidia_tools::{RtkTracker, ToolContext, ToolRegistry as WorkspaceToolRegistry};
 use novidia_workspace::{
@@ -88,9 +90,15 @@ async fn persist_and_render_attachments(
                     }
                 },
             };
-            store.save(&item.name, &bytes, AttachmentOrigin::Upload).await
+            store
+                .save(&item.name, &bytes, AttachmentOrigin::Upload)
+                .await
         } else if let Some(rel_path) = &item.path {
-            match workspace.fs().read_bytes(Path::new(rel_path), 16 * 1024 * 1024).await {
+            match workspace
+                .fs()
+                .read_bytes(Path::new(rel_path), 16 * 1024 * 1024)
+                .await
+            {
                 Ok(bytes) => {
                     let name = if item.name.trim().is_empty() {
                         rel_path.as_str()
@@ -128,7 +136,10 @@ async fn persist_and_render_attachments(
         return None;
     }
 
-    if let Err(error) = store.prune_oldest_if_over_quota(ATTACHMENT_QUOTA_BYTES).await {
+    if let Err(error) = store
+        .prune_oldest_if_over_quota(ATTACHMENT_QUOTA_BYTES)
+        .await
+    {
         tracing::warn!(%error, "falha ao aplicar cota de anexos");
     }
 
@@ -196,10 +207,7 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, &'static str> {
 }
 
 fn sanitize_generated_title(raw: &str) -> Option<String> {
-    let line = raw
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())?;
+    let line = raw.lines().map(str::trim).find(|line| !line.is_empty())?;
     let stripped = line
         .trim_matches(|ch: char| ch == '"' || ch == '\'' || ch == '`' || ch == '*')
         .split_whitespace()
@@ -458,10 +466,13 @@ impl HarnessBuilder {
             Arc::clone(&planner),
         );
         capabilities.skills = Arc::new(crate::capabilities::RuntimeSkillProvider::scoped(
-            Arc::clone(&skills), self.home.clone(),
+            Arc::clone(&skills),
+            self.home.clone(),
         ));
         capabilities.mcp = Arc::new(crate::capabilities::RuntimeMcpProvider::scoped(
-            Arc::clone(&mcp_snapshot), self.home.clone(), self.workspace.clone(),
+            Arc::clone(&mcp_snapshot),
+            self.home.clone(),
+            self.workspace.clone(),
         ));
 
         let jobs = Arc::new(JobRegistry::new());
@@ -1016,11 +1027,14 @@ impl RuntimeAgentLauncher {
         self.tool_timeout = tool_timeout;
         self
     }
-}
-
-#[async_trait::async_trait]
-impl AgentLauncher for RuntimeAgentLauncher {
-    async fn launch(&self, session_id: &str, message: UserMessage) -> Result<(), HostError> {
+    pub async fn launch_inner(
+        &self,
+        session_id: &str,
+        message: Option<UserMessage>,
+        started_message_id: String,
+        model_override: Option<String>,
+        plan_mode: bool,
+    ) -> Result<(), HostError> {
         let store = self.store.clone();
         let publisher = Arc::clone(&self.publisher);
         let provider = Arc::clone(&self.provider);
@@ -1036,8 +1050,11 @@ impl AgentLauncher for RuntimeAgentLauncher {
         let cancellations = self.cancellations.clone();
         let approvals = self.approvals.clone();
         let skills = match &self.config_home {
-            Some(home) => Arc::new(crate::config_scope::skills(home, &workspace_root).await
-                .map_err(|error| HostError::Internal(error.to_string()))?),
+            Some(home) => Arc::new(
+                crate::config_scope::skills(home, &workspace_root)
+                    .await
+                    .map_err(|error| HostError::Internal(error.to_string()))?,
+            ),
             None => Arc::clone(&self.skills),
         };
         let mcp = Arc::clone(&self.mcp);
@@ -1057,12 +1074,17 @@ impl AgentLauncher for RuntimeAgentLauncher {
             Some(home) => Arc::new(HooksConfig::load_scoped(home, &workspace_root)),
             None => Arc::clone(&self.hooks),
         };
-        let config_roots = self.config_home.as_ref()
+        let config_roots = self
+            .config_home
+            .as_ref()
             .map(|home| crate::config_scope::roots(home, &workspace_root))
             .unwrap_or_default();
         let spill_dir = self.spill_dir.clone();
         let tool_timeout = self.tool_timeout;
-        let model = message.model.unwrap_or_else(|| self.model.clone());
+        let model = model_override
+            .filter(|m| !m.trim().is_empty())
+            .or_else(|| message.as_ref().and_then(|m| m.model.clone()))
+            .unwrap_or_else(|| self.model.clone());
         let session_id = session_id.to_owned();
         let compactor = session_compactor(Arc::clone(&provider), Some(model.clone()));
         let compaction_service = Arc::new(SessionCompactionService::new(
@@ -1088,59 +1110,62 @@ impl AgentLauncher for RuntimeAgentLauncher {
 
             // Comandos de slash são executados antes do loop do agente: uma
             // linha que resolve para um comando não chega ao modelo.
-            let tool_context = command_context(message.id.clone());
-            match registry.execute(&message.text, &tool_context).await {
-                Ok(Some(output)) => {
-                    publisher
-                        .publish(
-                            &session_id,
-                            "command.result",
-                            serde_json::json!({ "command": "compact", "text": output }),
-                        )
-                        .await
-                        .ok();
-                    sink.append(ChatMessage::assistant(output)).await.ok();
-                    store.set_state(&session_id, SessionState::Idle).await.ok();
-                    publisher
-                        .publish(
-                            &session_id,
-                            "agent.done",
-                            serde_json::json!({ "reason": "Command" }),
-                        )
-                        .await
-                        .ok();
-                    return;
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    publisher
-                        .publish(
-                            &session_id,
-                            "agent.error",
-                            serde_json::json!({ "message": error.to_string() }),
-                        )
-                        .await
-                        .ok();
-                    store.set_state(&session_id, SessionState::Idle).await.ok();
-                    return;
+            if let Some(current) = &message {
+                let tool_context = command_context(current.id.clone());
+                match registry.execute(&current.text, &tool_context).await {
+                    Ok(Some(output)) => {
+                        publisher
+                            .publish(
+                                &session_id,
+                                "command.result",
+                                serde_json::json!({ "command": "compact", "text": output }),
+                            )
+                            .await
+                            .ok();
+                        sink.append(ChatMessage::assistant(output)).await.ok();
+                        store.set_state(&session_id, SessionState::Idle).await.ok();
+                        publisher
+                            .publish(
+                                &session_id,
+                                "agent.done",
+                                serde_json::json!({ "reason": "Command" }),
+                            )
+                            .await
+                            .ok();
+                        return;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        publisher
+                            .publish(
+                                &session_id,
+                                "agent.error",
+                                serde_json::json!({ "message": error.to_string() }),
+                            )
+                            .await
+                            .ok();
+                        store.set_state(&session_id, SessionState::Idle).await.ok();
+                        return;
+                    }
                 }
             }
-
             publisher
                 .publish(
                     &session_id,
                     "agent.started",
-                    serde_json::json!({ "messageId": message.id }),
+                    serde_json::json!({ "messageId": started_message_id }),
                 )
                 .await
                 .ok();
-            spawn_session_title_generation(
-                store.clone(),
-                Arc::clone(&provider) as Arc<dyn ChatProvider>,
-                Arc::clone(&publisher),
-                session_id.clone(),
-                message.text.clone(),
-            );
+            if let Some(current) = &message {
+                spawn_session_title_generation(
+                    store.clone(),
+                    Arc::clone(&provider) as Arc<dyn ChatProvider>,
+                    Arc::clone(&publisher),
+                    session_id.clone(),
+                    current.text.clone(),
+                );
+            }
             let resolver = Arc::new(
                 SessionApprovalResolver::new(
                     session_id.clone(),
@@ -1197,8 +1222,10 @@ impl AgentLauncher for RuntimeAgentLauncher {
                 None => None,
             };
             let mcp_tools = crate::session_extras::register_mcp_tools(
-                &tools, scoped_mcp.as_ref().unwrap_or(&mcp),
-            ).await;
+                &tools,
+                scoped_mcp.as_ref().unwrap_or(&mcp),
+            )
+            .await;
             if mcp_tools > 0 {
                 tracing::info!(count = mcp_tools, "tools MCP registradas na sessão");
             }
@@ -1261,27 +1288,37 @@ impl AgentLauncher for RuntimeAgentLauncher {
             ) {
                 tracing::warn!(%error, "não foi possível instalar o middleware de harness nas tools");
             }
-            if let Err(error) = crate::timeout::apply_timeout_except(
-                &tools,
-                tool_timeout,
-                BLOCKING_TOOLS,
-            ) {
+            if let Err(error) =
+                crate::timeout::apply_timeout_except(&tools, tool_timeout, BLOCKING_TOOLS)
+            {
                 tracing::warn!(%error, "não foi possível aplicar o timeout das tools");
             }
             if let Err(error) = crate::session_extras::install_repeat_reminder(&tools) {
                 tracing::warn!(%error, "não foi possível instalar o lembrete de tool repetida");
             }
-            let mut attachments = message.attachments;
-            for path in crate::config_scope::mentioned_files(&message.text) {
-                if attachments.iter().any(|item| item.path.as_deref() == Some(path)) {
-                    continue;
+            let mut attachments: Vec<AttachmentInput> = message
+                .as_ref()
+                .map(|current| current.attachments.clone())
+                .unwrap_or_default();
+            if let Some(current) = &message {
+                for path in crate::config_scope::mentioned_files(&current.text) {
+                    if attachments
+                        .iter()
+                        .any(|item| item.path.as_deref() == Some(path))
+                    {
+                        continue;
+                    }
+                    attachments.push(AttachmentInput {
+                        name: Path::new(path)
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or(path)
+                            .to_owned(),
+                        content: None,
+                        path: Some(path.to_owned()),
+                        encoding: AttachmentEncoding::Utf8,
+                    });
                 }
-                attachments.push(AttachmentInput {
-                    name: Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path).to_owned(),
-                    content: None,
-                    path: Some(path.to_owned()),
-                    encoding: AttachmentEncoding::Utf8,
-                });
             }
             if let Some(rendered_attachments) = persist_and_render_attachments(
                 &workspace_root,
@@ -1297,12 +1334,16 @@ impl AgentLauncher for RuntimeAgentLauncher {
                     )))
                     .await;
             }
-            let skill_contents = crate::config_scope::mentioned_skills(&message.text)
-                .into_iter()
-                .filter_map(|name| skills.get(name))
-                .filter(|skill| skill.invocation.user_invocable)
-                .map(novidia_skill::render_skill_content)
-                .collect::<Vec<_>>();
+            let skill_contents = if let Some(current) = &message {
+                crate::config_scope::mentioned_skills(&current.text)
+                    .into_iter()
+                    .filter_map(|name| skills.get(name))
+                    .filter(|skill| skill.invocation.user_invocable)
+                    .map(novidia_skill::render_skill_content)
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
             if !skill_contents.is_empty()
                 && let Err(error) = store_sink
                     .append(ChatMessage::user(skill_contents.join("\n\n")))
@@ -1331,7 +1372,8 @@ impl AgentLauncher for RuntimeAgentLauncher {
             let mut context_sink = crate::context::ContextSessionSink::new(
                 compaction_sink,
                 crate::context::context_runtime(&workspace_root),
-            ).with_config_roots(config_roots);
+            )
+            .with_config_roots(config_roots);
             if skill_registration.is_ok() {
                 context_sink = context_sink.with_skill_catalog(&skills);
             }
@@ -1352,7 +1394,7 @@ impl AgentLauncher for RuntimeAgentLauncher {
             .with_approval_resolver(resolver)
             .with_config(AgentLoopConfig {
                 model: Some(model),
-                plan_mode: message.plan_mode,
+                plan_mode,
                 goal,
                 ..AgentLoopConfig::default()
             });
@@ -1371,7 +1413,9 @@ impl AgentLauncher for RuntimeAgentLauncher {
                 Ok(outcome) => format!("{:?}", outcome.reason),
                 Err(_) => "Error".to_owned(),
             };
-            hooks.run_on_stop(&session_id, &workspace_root, &stop_reason).await;
+            hooks
+                .run_on_stop(&session_id, &workspace_root, &stop_reason)
+                .await;
             match result {
                 Ok(outcome) => {
                     publisher
@@ -1397,12 +1441,48 @@ impl AgentLauncher for RuntimeAgentLauncher {
         });
         Ok(())
     }
+}
 
-    async fn btw(
+#[async_trait::async_trait]
+impl AgentLauncher for RuntimeAgentLauncher {
+    async fn launch(&self, session_id: &str, message: UserMessage) -> Result<(), HostError> {
+        let plan_mode = message.plan_mode;
+        let started_message_id = message.id.clone();
+        self.launch_inner(
+            session_id,
+            Some(message),
+            started_message_id,
+            None,
+            plan_mode,
+        )
+        .await
+    }
+
+    async fn continue_session(
         &self,
         session_id: &str,
-        request: BtwRequest,
-    ) -> Result<BtwResponse, HostError> {
+        model: Option<String>,
+        plan_mode: bool,
+    ) -> Result<(), HostError> {
+        let started_message_id = self
+            .store
+            .open_session(session_id)
+            .await
+            .ok()
+            .and_then(|session| {
+                session
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.role == MessageRole::User)
+                    .map(|m| m.id.clone())
+            })
+            .unwrap_or_default();
+        self.launch_inner(session_id, None, started_message_id, model, plan_mode)
+            .await
+    }
+
+    async fn btw(&self, session_id: &str, request: BtwRequest) -> Result<BtwResponse, HostError> {
         let session = self
             .store
             .open_session(session_id)

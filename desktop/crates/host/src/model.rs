@@ -354,6 +354,22 @@ pub struct SendMessageResponse {
     pub message_id: String,
 }
 
+/// Corpo aceito por `POST /sessions/:id/continue` (reenvio de turno interrompido).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinueSessionRequest {
+    pub model: Option<String>,
+    #[serde(default)]
+    pub plan_mode: bool,
+}
+
+/// Resposta de `POST /sessions/:id/continue`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinueSessionResponse {
+    pub accepted: bool,
+}
+
 /// Situação de uma tarefa agendada exposta para a UI nativa.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -578,10 +594,7 @@ pub fn compute_diff_stats(old_text: &str, new_text: &str) -> (usize, usize) {
 /// Formata um resumo legível em linguagem natural para qualquer chamada de ferramenta.
 pub fn format_tool_natural_summary(tool_name: &str, args: &Value) -> ToolSummary {
     let target = extract_target(tool_name, args);
-    let short_target = target
-        .as_deref()
-        .map(compact_target)
-        .unwrap_or_default();
+    let short_target = target.as_deref().map(compact_target).unwrap_or_default();
 
     match tool_name {
         "run_command" | "bash" | "shell" => {
@@ -603,7 +616,10 @@ pub fn format_tool_natural_summary(tool_name: &str, args: &Value) -> ToolSummary
                 "Run shell command".to_owned()
             };
             let human_description = if !cmd.is_empty() {
-                format!("Execute shell command: {}", truncate_str(first_line(cmd), 140))
+                format!(
+                    "Execute shell command: {}",
+                    truncate_str(first_line(cmd), 140)
+                )
             } else {
                 "Execute a shell command in the workspace".to_owned()
             };
@@ -761,17 +777,17 @@ pub fn format_tool_natural_summary(tool_name: &str, args: &Value) -> ToolSummary
             }
         }
         "search" | "grep" | "glob" | "find_files" | "search_files" => {
-            let pattern = args
-                .get("pattern")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let pattern = args.get("pattern").and_then(Value::as_str).unwrap_or("");
             let human_title = if pattern.is_empty() {
                 format!("Search ({tool_name})")
             } else {
                 format!("Search `{}`", truncate_str(pattern, 36))
             };
             let human_description = if !pattern.is_empty() {
-                format!("Search workspace for pattern `{}`", truncate_str(pattern, 80))
+                format!(
+                    "Search workspace for pattern `{}`",
+                    truncate_str(pattern, 80)
+                )
             } else {
                 "Search workspace files".to_owned()
             };

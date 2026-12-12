@@ -150,7 +150,7 @@ pub fn context_runtime(workspace: &std::path::Path) -> Arc<ContextRuntime> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use novidia_agent::{MemorySession, Tool, ToolContext, CancellationToken};
+    use novidia_agent::{CancellationToken, MemorySession, Tool, ToolContext};
     use novidia_skill::{SkillCatalog, SkillScope, parse_skill_str};
     use serde_json::json;
 
@@ -175,19 +175,31 @@ mod tests {
         )
         .with_skill_catalog(&catalog);
         let history = sink.history().await.expect("history");
-        let prompt = history.iter().map(ChatMessage::text).collect::<Vec<_>>().join("\n");
+        let prompt = history
+            .iter()
+            .map(ChatMessage::text)
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(prompt.contains("- `review`: Review changes"));
         assert!(!prompt.contains("manual-review"));
         assert!(!prompt.contains("Detailed review instructions."));
 
         let tool = crate::skills::SkillTool::new(catalog);
         let context = || ToolContext::new("call", CancellationToken::new());
-        let output = tool.execute(json!({"action": "load", "name": "review"}), context())
-            .await.expect("load review");
+        let output = tool
+            .execute(json!({"action": "load", "name": "review"}), context())
+            .await
+            .expect("load review");
         assert!(output.content.iter().any(|block| matches!(
             block, novidia_agent::ContentBlock::Text { text } if text.contains("Detailed review instructions.")
         )));
-        assert!(tool.execute(json!({"action": "load", "name": "manual-review"}), context())
-            .await.is_err());
+        assert!(
+            tool.execute(
+                json!({"action": "load", "name": "manual-review"}),
+                context()
+            )
+            .await
+            .is_err()
+        );
     }
 }

@@ -194,10 +194,16 @@ impl McpRuntime {
 }
 
 pub(crate) fn configured_servers(home: &Path, workspace: &Path) -> Vec<ServerDescriptor> {
-    configurations(home, workspace).into_iter().map(|(name, config)| descriptor(&name, &config)).collect()
+    configurations(home, workspace)
+        .into_iter()
+        .map(|(name, config)| descriptor(&name, &config))
+        .collect()
 }
 
-fn configurations(home: &Path, workspace: &Path) -> std::collections::BTreeMap<String, ServerConfig> {
+fn configurations(
+    home: &Path,
+    workspace: &Path,
+) -> std::collections::BTreeMap<String, ServerConfig> {
     let mut servers = std::collections::BTreeMap::new();
     for path in config_candidates(home, workspace) {
         if !path.is_file() {
@@ -215,7 +221,9 @@ fn configurations(home: &Path, workspace: &Path) -> std::collections::BTreeMap<S
                     servers.entry(name).or_insert(config);
                 }
             }
-            Err(error) => tracing::warn!(path = %path.display(), %error, "configuração MCP inválida"),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "configuração MCP inválida")
+            }
         }
     }
     servers

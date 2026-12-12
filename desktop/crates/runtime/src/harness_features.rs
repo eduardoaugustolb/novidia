@@ -81,7 +81,9 @@ pub async fn apply_spill_policy(spill_dir: &Path, mut output: ToolOutput) -> Too
     };
 
     output.content = vec![ContentBlock::text(preview)];
-    output.metadata.insert("spilled".to_owned(), Value::Bool(true));
+    output
+        .metadata
+        .insert("spilled".to_owned(), Value::Bool(true));
     output.metadata.insert(
         "spillPath".to_owned(),
         Value::String(spill_path.to_string_lossy().into_owned()),
@@ -448,7 +450,9 @@ async fn run_hook_command(
         command.env("NOVIDIA_TOOL_NAME", tool);
     }
 
-    let mut child = command.spawn().map_err(|e| format!("hook spawn failed: {e}"))?;
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("hook spawn failed: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let bytes = serde_json::to_vec(payload).unwrap_or_default();
         let _ = stdin.write_all(&bytes).await;

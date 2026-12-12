@@ -331,9 +331,13 @@ struct AppInner {
     kb: Rc<KeybindingsManager>,
 
     sse_status: SseConnectionStatus,
+    sse_reconnect_pending: bool,
     sse_rx: Option<mpsc::Receiver<SseOut>>,
+    session_name_rx: Option<mpsc::Receiver<SessionSummary>>,
     subscription: Option<crate::backend_client::EventSubscription>,
     running: bool,
+    /// Último turno terminou interrompido (cancelado/erro): Ctrl+R reenvia.
+    turn_resumable: bool,
     pending_turn: Option<PendingTurn>,
     activity: TurnActivity,
     streaming_assistant_text: String,
@@ -494,9 +498,12 @@ impl NovidiaTui {
             color: compute_color(),
             kb: Rc::new(KeybindingsManager::new()),
             sse_status: SseConnectionStatus::Connecting,
+            sse_reconnect_pending: false,
             sse_rx: None,
+            session_name_rx: None,
             subscription: None,
             running,
+            turn_resumable: false,
             pending_turn: None,
             activity: TurnActivity::default(),
             streaming_assistant_text: String::new(),
@@ -1123,6 +1130,7 @@ impl AppInner {
                 model: self.model.clone(),
                 approval_mode: self.approval_mode,
                 running: self.running,
+                resumable: self.turn_resumable,
                 image_count: self.draft_images.len(),
                 width: cols.saturating_sub(4).max(1),
                 color: self.color,
@@ -1142,6 +1150,19 @@ impl AppInner {
     }
 
     fn drain_queues(&mut self, now: Instant) {
+        if let Some(result) = self.session_name_rx.as_ref().map(mpsc::Receiver::try_recv) {
+            match result {
+                Ok(summary) => {
+                    self.session_name_rx = None;
+                    if self.session.id == summary.id {
+                        self.session.title = summary.title;
+                        self.sync_pi_status();
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.session_name_rx = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         // SSE
         let mut sse_events: Vec<SseOut> = Vec::new();
         if let Some(rx) = &self.sse_rx {
@@ -1153,13 +1174,23 @@ impl AppInner {
             match item {
                 SseOut::Event(event) => self.handle_realtime_event(&event),
                 SseOut::Status(status) => {
+                    if status == SseConnectionStatus::Reconnecting {
+                        self.sse_reconnect_pending = true;
+                    }
                     self.sse_status = status;
                     self.sync_status_header();
                     self.render_flags.request(false);
                 }
                 SseOut::Connected => {
+                    let was_reconnecting = self.sse_reconnect_pending;
+                    self.sse_reconnect_pending = false;
                     self.sse_status = SseConnectionStatus::Connected;
                     self.sync_status_header();
+                    // Reconexão após queda pode ter perdido eventos do turno
+                    // em andamento; ressincroniza a partir do histórico.
+                    if was_reconnecting && self.running {
+                        self.resync_session_from_host();
+                    }
                 }
                 SseOut::Error(_) => {}
             }
@@ -1337,11 +1368,17 @@ impl AppInner {
         // Esc cancela a geração em andamento (o hint do composer promete
         // isso; antes só o Ctrl+C tinha esse caminho). Não vale com o
         // autocomplete aberto, onde Esc fecha o menu no editor.
-        if data == "\x1b" && self.running && !editor_showing {
+        if matches_key(data, "escape") && self.running && !editor_showing {
             self.cancel_running_generation();
             return InputListenerResult::Consume;
         }
-        if scroll_not_end && (matches_key(data, "alt+b") || (data == "\x1b" && !editor_showing)) {
+        if !self.running && self.turn_resumable && matches_key(data, "ctrl+r") {
+            self.resend_turn();
+            return InputListenerResult::Consume;
+        }
+        if scroll_not_end
+            && (matches_key(data, "alt+b") || (matches_key(data, "escape") && !editor_showing))
+        {
             if let Some(scroll) = &self.scroll {
                 scroll.borrow_mut().scroll_to_end();
             }
@@ -1375,6 +1412,7 @@ impl AppInner {
             let _ = client.cancel_session(&sid);
         });
         self.running = false;
+        self.turn_resumable = true;
         self.activity = TurnActivity::default();
         self.finish_turn_stream();
         self.pending_turn = None;
@@ -1383,6 +1421,51 @@ impl AppInner {
         }
         self.loader = None;
         self.write_log_line("Generation cancelled.");
+        self.sync_pi_status();
+    }
+
+    /// Reenvia o turno interrompido (Ctrl+R) sem anexar mensagem nova: o host
+    /// retoma o agent loop a partir do histórico persistido.
+    fn resend_turn(&mut self) {
+        if self.running || !self.turn_resumable || self.pending_approval.is_some() {
+            return;
+        }
+        let Some(last_user) = self
+            .session
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "user")
+            .map(|m| m.text.clone())
+        else {
+            self.turn_resumable = false;
+            return;
+        };
+        let session_id = self.session.id.clone();
+        self.pending_turn = Some(PendingTurn {
+            session_id: session_id.clone(),
+            text: last_user,
+            saw_answer: false,
+            reconciling: false,
+        });
+        self.running = true;
+        self.turn_resumable = false;
+        self.activity = TurnActivity::default();
+        self.finish_turn_stream();
+        self.turn_diffs.clear();
+        self.sync_pi_status();
+        match self
+            .client
+            .continue_session(&session_id, Some(&self.model), self.plan_mode)
+        {
+            Ok(_) => {}
+            Err(e) => {
+                self.running = false;
+                self.pending_turn = None;
+                self.turn_resumable = true;
+                self.print_error_line(&format!("Resend failed: {}", e.message));
+            }
+        }
         self.sync_pi_status();
     }
 
@@ -1708,6 +1791,7 @@ impl AppInner {
         self.streaming_assistant_text.clear();
         self.draft_images.clear();
         self.running = next.state == "running" || next.state == "waiting_approval";
+        self.turn_resumable = matches!(next.state.as_str(), "failed" | "cancelled");
         self.tool_groups.clear();
         self.last_tool_group = None;
         self.last_was_tool_group = false;
@@ -2008,6 +2092,7 @@ impl AppInner {
     }
 
     fn submit_user_line(&mut self, value: &str) {
+        self.turn_resumable = false;
         let session_id = self.session.id.clone();
         self.pending_turn = Some(PendingTurn {
             session_id: session_id.clone(),
@@ -2062,9 +2147,14 @@ impl AppInner {
                     self.remember_prompt(value);
                     if !had_prior_user {
                         let summary = self.session.summary.clone();
-                        if let Ok(named) = self.client.name_session_from_prompt(&summary, None) {
-                            self.session.title = named.title;
-                        }
+                        let client = self.client.clone();
+                        let (tx, rx) = mpsc::channel();
+                        self.session_name_rx = Some(rx);
+                        std::thread::spawn(move || {
+                            if let Ok(named) = client.name_session_from_prompt(&summary, None) {
+                                let _ = tx.send(named);
+                            }
+                        });
                     }
                 }
             }
@@ -2491,6 +2581,7 @@ impl AppInner {
                         self.session = merged;
                         if ty == "session.cancelled" {
                             self.pending_approval = None;
+                            self.turn_resumable = true;
                         }
                         let st = self.session.state.as_str();
                         if self.running
@@ -2533,6 +2624,8 @@ impl AppInner {
                         _ => {}
                     }
                 }
+                self.turn_resumable =
+                    !matches!(reason.as_str(), "Completed" | "EndTurn" | "Command" | "");
                 self.finish_turn_stream();
                 self.running = false;
                 if let Some(loader) = &self.loader {
@@ -2551,6 +2644,7 @@ impl AppInner {
             "agent.error" => {
                 let msg = dstr(&["message", "error"]).unwrap_or_else(|| "Agent error".to_string());
                 self.pending_turn = None;
+                self.turn_resumable = true;
                 self.finish_turn_stream();
                 self.running = false;
                 if let Some(loader) = &self.loader {
@@ -2566,6 +2660,20 @@ impl AppInner {
     fn finish_turn_stream(&mut self) {
         self.streaming_assistant_text.clear();
         self.assistant_text = None;
+    }
+
+    /// Recarrega a sessão atual do host após uma reconexão SSE, cobrindo
+    /// eventos perdidos durante a queda (a view é refeita do histórico).
+    fn resync_session_from_host(&mut self) {
+        let session_id = self.session.id.clone();
+        if session_id.is_empty() {
+            return;
+        }
+        if let Ok(detail) = self.client.get_session(&session_id) {
+            if detail.id == session_id {
+                self.set_session(detail);
+            }
+        }
     }
 
     fn restore_final_reply(&mut self, turn: &PendingTurn) {

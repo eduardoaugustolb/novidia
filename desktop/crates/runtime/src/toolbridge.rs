@@ -102,11 +102,7 @@ impl WorkspaceApprovalHandler {
     }
 }
 
-fn should_auto_approve_workspace_op(
-    mode: ApprovalMode,
-    tool_name: &str,
-    operation: &str,
-) -> bool {
+fn should_auto_approve_workspace_op(mode: ApprovalMode, tool_name: &str, operation: &str) -> bool {
     match mode {
         ApprovalMode::Yolo => true,
         ApprovalMode::AcceptEdits => {
@@ -114,7 +110,10 @@ fn should_auto_approve_workspace_op(
                 return false;
             }
             tool_auto_approved_in_mode(mode, tool_name)
-                || matches!(operation, "read" | "write" | "edit" | "create_directory" | "move")
+                || matches!(
+                    operation,
+                    "read" | "write" | "edit" | "create_directory" | "move"
+                )
         }
         ApprovalMode::Normal => {
             operation == "read" || novidia_agent::approval::is_pure_read_tool(tool_name)

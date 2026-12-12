@@ -515,6 +515,19 @@ fn make_agent(timeout: Option<Duration>) -> ureq::Agent {
     ureq::Agent::new_with_config(builder.build())
 }
 
+/// Agente da assinatura SSE: timeout de leitura maior que o heartbeat do hub
+/// (15s). Sem isso, um socket mudo (ex.: aceito durante o boot do backend)
+/// trava o `read_line` para sempre e o loop de reconexão nunca dispara.
+fn make_agent_sse() -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_per_read(Some(Duration::from_secs(45)))
+            .build(),
+    )
+}
+
 fn error_from_response(path: &str, status: u16, text: &str) -> BackendError {
     let parsed: Option<Value> = serde_json::from_str(text).ok();
     let (message, code) = match &parsed {
@@ -1366,6 +1379,28 @@ impl NovidiaBackendClient {
         )
     }
 
+    /// Reenvia o turno interrompido a partir do histórico, sem anexar mensagem nova.
+    pub fn continue_session(
+        &self,
+        session_id: &str,
+        model: Option<&str>,
+        plan_mode: bool,
+    ) -> Result<Value, BackendError> {
+        let mut body = Map::new();
+        if let Some(m) = model {
+            body.insert("model".into(), Value::String(m.to_string()));
+        }
+        body.insert("planMode".into(), Value::Bool(plan_mode));
+        self.request_raw(
+            "POST",
+            &format!(
+                "/api/sessions/{}/continue",
+                encode_uri_component(session_id)
+            ),
+            Some(&Value::Object(body)),
+        )
+    }
+
     pub fn cancel_session(&self, session_id: &str) -> Result<Value, BackendError> {
         self.request_raw(
             "POST",
@@ -1558,7 +1593,7 @@ impl NovidiaBackendClient {
                     SseConnectionStatus::Connecting
                 };
                 let _ = tx.send(SseOut::Status(status));
-                let agent = make_agent(None);
+                let agent = make_agent_sse();
                 let last_snapshot = *thread_last.lock().unwrap();
                 let mut req = agent
                     .get(&format!("{}/api/events", base_url))

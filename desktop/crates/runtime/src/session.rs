@@ -3,11 +3,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::approvals::PendingApprovalRegistry;
+use crate::harness_features::DiffRecorder;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
-use crate::approvals::PendingApprovalRegistry;
-use crate::harness_features::DiffRecorder;
 use novidia_agent::CancellationToken;
 use novidia_agent::session::{SessionError, SessionSink};
 use novidia_agent::types::{ChatMessage, ContentBlock, Role, SessionEvent, ToolCallResult};
@@ -225,7 +225,9 @@ impl SessionProvider for StoreSessionProvider {
                     .blocks
                     .iter()
                     .map(|block| match block {
-                        MessageBlock::Text { text } => HostMessageBlock::Text { text: text.clone() },
+                        MessageBlock::Text { text } => {
+                            HostMessageBlock::Text { text: text.clone() }
+                        }
                         MessageBlock::Reasoning { text } => {
                             HostMessageBlock::Reasoning { text: text.clone() }
                         }
@@ -321,7 +323,10 @@ impl SessionProvider for StoreSessionProvider {
     }
 
     async fn diffs(&self, id: &str) -> Result<SessionDiffsResponse, HostError> {
-        self.store.open_session(id).await.map_err(Self::host_error)?;
+        self.store
+            .open_session(id)
+            .await
+            .map_err(Self::host_error)?;
         Ok(self.diffs.for_session(id))
     }
 

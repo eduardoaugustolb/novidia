@@ -4,8 +4,8 @@
 //! nas rotas `/skills`, `/mcp/servers` e `/tools`. Este módulo implementa os
 //! traits do host com os dados reais do runtime.
 
-use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use novidia_host::{
     HostCapabilities, McpProvider, McpServerInfo, McpStatus, McpTransport, PlannerGoal,
@@ -28,11 +28,17 @@ pub struct RuntimeSkillProvider {
 
 impl RuntimeSkillProvider {
     pub fn new(catalog: Arc<SkillCatalog>) -> Self {
-        Self { catalog, home: None }
+        Self {
+            catalog,
+            home: None,
+        }
     }
 
     pub(crate) fn scoped(catalog: Arc<SkillCatalog>, home: PathBuf) -> Self {
-        Self { catalog, home: Some(home) }
+        Self {
+            catalog,
+            home: Some(home),
+        }
     }
 
     fn summaries(catalog: &SkillCatalog) -> Vec<SkillInfo> {
@@ -58,7 +64,9 @@ impl SkillProvider for RuntimeSkillProvider {
     }
 
     async fn skills_for(&self, workspace: &Path) -> Vec<SkillInfo> {
-        let Some(home) = &self.home else { return self.skills() };
+        let Some(home) = &self.home else {
+            return self.skills();
+        };
         match crate::config_scope::skills(home, workspace).await {
             Ok(catalog) => Self::summaries(&catalog),
             Err(error) => {
@@ -176,11 +184,17 @@ pub struct RuntimeMcpProvider {
 
 impl RuntimeMcpProvider {
     pub fn new(snapshot: Arc<Mutex<Vec<McpServerInfo>>>) -> Self {
-        Self { snapshot, scope: None }
+        Self {
+            snapshot,
+            scope: None,
+        }
     }
 
     pub(crate) fn scoped(snapshot: McpSnapshot, home: PathBuf, workspace: PathBuf) -> Self {
-        Self { snapshot, scope: Some((home, workspace)) }
+        Self {
+            snapshot,
+            scope: Some((home, workspace)),
+        }
     }
 }
 
@@ -193,18 +207,23 @@ impl McpProvider for RuntimeMcpProvider {
     }
 
     fn mcp_servers_for(&self, workspace: &Path) -> Vec<McpServerInfo> {
-        let Some((home, primary)) = &self.scope else { return self.mcp_servers() };
+        let Some((home, primary)) = &self.scope else {
+            return self.mcp_servers();
+        };
         if primary.canonicalize().ok().as_deref() == Some(workspace) {
             return self.mcp_servers();
         }
-        crate::mcp::configured_servers(home, workspace).into_iter().map(|server| McpServerInfo {
-            name: server.name,
-            transport: transport_of(&server.transport),
-            command: server.command.unwrap_or_default(),
-            url: server.url.unwrap_or_default(),
-            status: McpStatus::Unknown,
-            tools: Vec::new(),
-        }).collect()
+        crate::mcp::configured_servers(home, workspace)
+            .into_iter()
+            .map(|server| McpServerInfo {
+                name: server.name,
+                transport: transport_of(&server.transport),
+                command: server.command.unwrap_or_default(),
+                url: server.url.unwrap_or_default(),
+                status: McpStatus::Unknown,
+                tools: Vec::new(),
+            })
+            .collect()
     }
 }
 

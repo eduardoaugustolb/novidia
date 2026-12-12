@@ -95,12 +95,22 @@ pub trait AgentLauncher: Send + Sync + 'static {
     /// Inicia o agent loop da sessão em resposta à mensagem do usuário.
     async fn launch(&self, session_id: &str, message: UserMessage) -> Result<(), HostError>;
 
-    /// Executa uma pergunta rápida somente leitura (`/btw`) sem mutar o histórico.
-    async fn btw(
+    /// Retoma o agent loop a partir do histórico persistido, sem anexar uma
+    /// nova mensagem do usuário. Usado para reenviar um turno interrompido
+    /// (cancelamento, erro do provedor ou queda do backend).
+    async fn continue_session(
         &self,
         _session_id: &str,
-        _request: BtwRequest,
-    ) -> Result<BtwResponse, HostError> {
+        _model: Option<String>,
+        _plan_mode: bool,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unavailable(
+            "retomar turno não suportado neste agent launcher".to_owned(),
+        ))
+    }
+
+    /// Executa uma pergunta rápida somente leitura (`/btw`) sem mutar o histórico.
+    async fn btw(&self, _session_id: &str, _request: BtwRequest) -> Result<BtwResponse, HostError> {
         Err(HostError::Unavailable(
             "perguntas paralelas /btw não suportadas neste agent launcher".to_owned(),
         ))
@@ -159,7 +169,10 @@ pub trait ScheduleProvider: Send + Sync + 'static {
     async fn list(&self) -> Result<Vec<ScheduleItem>, HostError>;
 
     /// Cria uma nova tarefa agendada.
-    async fn create(&self, _input: crate::model::CreateScheduleInput) -> Result<ScheduleItem, HostError> {
+    async fn create(
+        &self,
+        _input: crate::model::CreateScheduleInput,
+    ) -> Result<ScheduleItem, HostError> {
         Err(HostError::Invalid(
             "criação de tarefas agendadas não suportada neste provider".to_string(),
         ))
@@ -599,11 +612,29 @@ impl AgentLauncher for InMemoryAgent {
         Ok(())
     }
 
-    async fn btw(
+    async fn continue_session(
         &self,
         session_id: &str,
-        request: BtwRequest,
-    ) -> Result<BtwResponse, HostError> {
+        _model: Option<String>,
+        _plan_mode: bool,
+    ) -> Result<(), HostError> {
+        self.publisher
+            .publish(
+                session_id,
+                "agent.started",
+                serde_json::json!({ "messageId": "" }),
+            )
+            .await?;
+        self.publisher
+            .publish(session_id, "agent.done", serde_json::json!({}))
+            .await?;
+        self.sessions
+            .set_state(session_id, SessionState::Completed)
+            .await?;
+        Ok(())
+    }
+
+    async fn btw(&self, session_id: &str, request: BtwRequest) -> Result<BtwResponse, HostError> {
         let detail = self.sessions.get(session_id).await?;
         let model = request
             .model
@@ -675,10 +706,15 @@ impl ScheduleProvider for InMemorySchedules {
             .clone())
     }
 
-    async fn create(&self, input: crate::model::CreateScheduleInput) -> Result<ScheduleItem, HostError> {
+    async fn create(
+        &self,
+        input: crate::model::CreateScheduleInput,
+    ) -> Result<ScheduleItem, HostError> {
         let prompt = input.prompt.trim().to_string();
         if prompt.is_empty() {
-            return Err(HostError::Invalid("o prompt da tarefa não pode ser vazio".to_string()));
+            return Err(HostError::Invalid(
+                "o prompt da tarefa não pode ser vazio".to_string(),
+            ));
         }
         let title = input
             .title

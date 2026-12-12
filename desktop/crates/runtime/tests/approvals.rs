@@ -107,12 +107,9 @@ async fn modo_de_aprovacao_persiste_no_settings_e_sobrevive_ao_restart() {
     let store = std::sync::Arc::new(novidia_host::SettingsStore::new(home.path()));
     let approvals = Approvals::new(PendingApprovalRegistry::default()).with_settings_store(store);
 
-    let mode = ApprovalProvider::set_approval_mode(
-        &approvals,
-        novidia_host::ApprovalMode::Yolo,
-    )
-    .await
-    .expect("modo aplicado");
+    let mode = ApprovalProvider::set_approval_mode(&approvals, novidia_host::ApprovalMode::Yolo)
+        .await
+        .expect("modo aplicado");
     assert_eq!(mode, novidia_host::ApprovalMode::Yolo);
 
     // Um store novo sobre o mesmo home (reinício do host) enxerga o modo.

@@ -22,8 +22,14 @@ pub struct SessionAllowRules {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AllowRule {
-    CommandPrefix { tool: String, prefix: String },
-    ToolOperation { tool: String, operation: Option<String> },
+    CommandPrefix {
+        tool: String,
+        prefix: String,
+    },
+    ToolOperation {
+        tool: String,
+        operation: Option<String>,
+    },
 }
 
 impl SessionAllowRules {
@@ -526,8 +532,8 @@ impl novidia_host::ApprovalProvider for Approvals {
     ) -> Result<HostApprovalMode, HostError> {
         set_approval_mode(&self.mode, to_agent_approval_mode(mode));
         if let Some(settings) = &self.settings {
-            let persisted = serde_json::to_value(to_agent_approval_mode(mode))
-                .unwrap_or(Value::Null);
+            let persisted =
+                serde_json::to_value(to_agent_approval_mode(mode)).unwrap_or(Value::Null);
             if let Err(error) = settings.apply(&json!({ "approvalMode": persisted })).await {
                 tracing::warn!(%error, "não foi possível persistir o modo de aprovação");
             }

@@ -373,11 +373,7 @@ impl WaitTool {
             };
             let _ = socket.write_all(response.as_bytes()).await;
             if accepted {
-                let body = request
-                    .split("\r\n\r\n")
-                    .nth(1)
-                    .unwrap_or("")
-                    .to_string();
+                let body = request.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
                 let request_line = request.lines().next().unwrap_or("").to_string();
                 let _ = sender.send(format!("{request_line}\n{body}"));
             }
@@ -405,9 +401,9 @@ impl WaitTool {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             match hooks.get_mut(&id) {
-                Some(slot) => slot.take().ok_or_else(|| {
-                    ToolError::new(format!("webhook {id} was already awaited"))
-                })?,
+                Some(slot) => slot
+                    .take()
+                    .ok_or_else(|| ToolError::new(format!("webhook {id} was already awaited")))?,
                 None => {
                     return Err(ToolError::new(format!("unknown webhook id: {id}")));
                 }

@@ -152,7 +152,10 @@ async fn wait_tool_covers_job_file_and_webhook_modes() {
         .await
         .expect("wait(job) roda");
     let text = output_text(&output);
-    assert!(text.contains("done-marker"), "saída do job devolvida: {text}");
+    assert!(
+        text.contains("done-marker"),
+        "saída do job devolvida: {text}"
+    );
     assert!(text.contains("Some(0)"), "exit code devolvido: {text}");
 
     // mode=file: resolves when the file appears with the expected content.
@@ -201,7 +204,10 @@ async fn wait_tool_covers_job_file_and_webhook_modes() {
             "POST {request_path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
-        stream.write_all(request.as_bytes()).await.expect("envia POST");
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .expect("envia POST");
         let mut response = String::new();
         let _ = stream.read_to_string(&mut response).await;
         assert!(response.contains("200"), "webhook responde 200: {response}");

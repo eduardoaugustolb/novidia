@@ -136,7 +136,10 @@ async fn a_configuracao_mcp_e_lida_e_o_estado_publicado() {
     assert!(!runtime.is_empty(), "o servidor MCP é registrado");
     assert_eq!(runtime.servers()[0].name, "quebrado");
     assert_eq!(runtime.servers()[0].transport, "stdio");
-    assert_eq!(runtime.servers()[0].command.as_deref(), Some("comando-do-projeto-que-nao-existe"));
+    assert_eq!(
+        runtime.servers()[0].command.as_deref(),
+        Some("comando-do-projeto-que-nao-existe")
+    );
 
     let snapshot: McpSnapshot = Arc::new(Mutex::new(Vec::new()));
     refresh_mcp_snapshot(&runtime, &snapshot).await;

@@ -406,7 +406,11 @@ fn parse_team_rule(rule: &ScheduleRule) -> Result<TeamScheduleRule, HostError> {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| HostError::Invalid("informe a data/hora no formato RFC3339 ou HH:MM".to_string()))?;
+                .ok_or_else(|| {
+                    HostError::Invalid(
+                        "informe a data/hora no formato RFC3339 ou HH:MM".to_string(),
+                    )
+                })?;
             if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
                 return Ok(TeamScheduleRule::At {
                     at: dt.with_timezone(&Utc),
