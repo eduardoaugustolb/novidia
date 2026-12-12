@@ -55,16 +55,16 @@ impl BackendHub {
         let signal = request.signal.clone();
         tokio::spawn(async move {
             let _ = tx.send(Ok(b": connected\n\n".to_vec()));
-            if let Some(after) = after_id {
-                for event in hub.replay_after(after) {
-                    if tx.send(Ok(format_sse_event(&event).into_bytes())).is_err() {
-                        return;
-                    }
-                }
-            }
             let (bridge_tx, mut bridge_rx) = mpsc::unbounded_channel::<String>();
             let sub_id = {
                 let mut inner = hub.inner.lock().unwrap();
+                if let Some(after) = after_id {
+                    for event in inner.event_buffer.iter().filter(|event| event.id > after) {
+                        if tx.send(Ok(format_sse_event(event).into_bytes())).is_err() {
+                            return;
+                        }
+                    }
+                }
                 inner.next_subscriber += 1;
                 let id = inner.next_subscriber;
                 inner.sse_subscribers.push((id, bridge_tx));
@@ -80,6 +80,7 @@ impl BackendHub {
                 tokio::select! {
                     biased;
                     () = signal.wait_aborted() => break,
+                    () = tx.closed() => break,
                     msg = bridge_rx.recv() => {
                         match msg {
                             Some(text) => {

@@ -465,7 +465,7 @@ impl BackendHub {
 
     async fn consume_upstream_sse(&self, response: reqwest::Response) {
         let mut stream = response.bytes_stream();
-        let mut buffer = String::new();
+        let mut buffer = Vec::new();
         let mut event_type = String::new();
         let mut event_id = String::new();
         let mut data_lines: Vec<String> = Vec::new();
@@ -506,9 +506,13 @@ impl BackendHub {
         };
         while let Some(chunk) = stream.next().await {
             let Ok(bytes) = chunk else { break };
-            buffer.push_str(&String::from_utf8_lossy(&bytes));
-            while let Some(nl) = buffer.find('\n') {
-                let raw_line: String = buffer.drain(..=nl).collect();
+            // Decode only complete lines: a packet may split a UTF-8 character.
+            buffer.extend_from_slice(&bytes);
+            let mut consumed = 0;
+            for raw in buffer.split_inclusive(|b| *b == b'\n') {
+                if !raw.ends_with(b"\n") { break; }
+                consumed += raw.len();
+                let raw_line = String::from_utf8_lossy(raw);
                 let line = raw_line.trim_end_matches('\n').trim_end_matches('\r');
                 if line.is_empty() {
                     dispatch(self, &mut event_type, &mut event_id, &mut data_lines);
@@ -525,6 +529,7 @@ impl BackendHub {
                     data_lines.push(rest.trim_start().to_string());
                 }
             }
+            buffer.drain(..consumed);
             if self.inner.lock().unwrap().closing {
                 break;
             }
@@ -667,3 +672,14 @@ async fn read_host_ready_cli(child: &mut tokio::process::Child) -> Option<(Strin
 
 #[allow(dead_code)]
 fn _unused(_: &Path) {}
+
+#[tokio::test]
+async fn upstream_sse_preserves_split_utf8() {
+    let hub = BackendHub::new(super::BackendHubOptions::default());
+    let bytes = "event: delta\r\ndata: \"ação 🚀\"\r\n\r\n";
+    let packets = bytes.bytes().map(|byte| Ok::<_, std::io::Error>(vec![byte]));
+    let body = reqwest::Body::wrap_stream(futures::stream::iter(packets));
+    hub.consume_upstream_sse(axum::http::Response::new(body).into()).await;
+    let events = hub.replay_after(0);
+    assert_eq!(events.last().unwrap().data, "ação 🚀");
+}

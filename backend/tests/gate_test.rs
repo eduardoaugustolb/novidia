@@ -156,3 +156,17 @@ async fn pausa_com_geracao_ativa_recusa() {
     assert!(g.pause(a.index(), true));
     assert!(g.pause(a.index(), false));
 }
+
+#[tokio::test]
+async fn dropping_queued_request_returns_capacity() {
+    let gate = gate(1, 1, 1, 5000);
+    let signal = AbortSignal::new();
+    let active = gate.enter(kimi(), &signal).await.unwrap();
+    let mut waiting = Box::pin(gate.enter(kimi(), &signal));
+    assert!(futures::poll!(&mut waiting).is_pending());
+    assert_eq!(gate.snapshot().queued, 1);
+    drop(waiting);
+    assert_eq!(gate.snapshot().queued, 0);
+    active.release();
+    assert!(gate.enter(kimi(), &signal).await.is_ok());
+}

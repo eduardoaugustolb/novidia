@@ -46,9 +46,9 @@ pub struct CdpContext {
     pub ever_had_page: Mutex<bool>,
 }
 
-fn origin_of(url: &str) -> Option<String> {
+pub(crate) fn origin_of(url: &str) -> Option<String> {
     let parsed = url::Url::parse(url).ok()?;
-    if parsed.scheme() == "about" || parsed.scheme() == "data" || parsed.scheme() == "blob" {
+    if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
     Some(parsed.origin().ascii_serialization())
@@ -107,9 +107,9 @@ impl CdpBrowser {
         // Weak: reter Arc forte aqui criaria ciclo (browser nunca dropa e o
         // processo Chromium vazaria com os testes).
         let owned = Arc::downgrade(self);
-        let mut rx = self.client.subscribe();
+        let Some(mut rx) = self.client.take_events() else { return };
         tokio::spawn(async move {
-            while let Ok(event) = rx.recv().await {
+            while let Some(event) = rx.recv().await {
                 match owned.upgrade() {
                     Some(browser) => browser.dispatch(event).await,
                     None => break,
@@ -118,7 +118,22 @@ impl CdpBrowser {
         });
     }
 
-    async fn dispatch(&self, event: CdpEvent) {
+    async fn dispatch(self: &Arc<Self>, event: CdpEvent) {
+        // Target events are sent on the browser connection. The detached
+        // session is in params even when the envelope has no sessionId.
+        if event.method == "Target.detachedFromTarget" || event.method == "Inspector.targetCrashed" {
+            let id = event.params.get("sessionId").and_then(Value::as_str).or(event.session_id.as_deref());
+            if let Some(id) = id {
+                let page = self.pages_by_session.lock().unwrap().remove(id);
+                if let Some(page) = page {
+                    page.mark_closed();
+                    for context in self.contexts.lock().unwrap().iter() {
+                        context.pages.lock().unwrap().retain(|p| p.session_id() != id);
+                    }
+                }
+            }
+            return;
+        }
         let Some(session_id) = event.session_id.clone() else { return };
         let page = self.pages_by_session.lock().unwrap().get(&session_id).cloned();
         match event.method.as_str() {
@@ -205,13 +220,10 @@ impl CdpBrowser {
             }
             "Fetch.requestPaused" => {
                 if let Some(page) = page {
-                    self.handle_fetch_paused(&page, &event.params).await;
-                }
-            }
-            "Target.detachedFromTarget" => {
-                if let Some(page) = page {
-                    page.mark_closed();
-                    self.pages_by_session.lock().unwrap().remove(&session_id);
+                    let browser = self.clone();
+                    tokio::spawn(async move {
+                        browser.handle_fetch_paused(&page, &event.params).await;
+                    });
                 }
             }
             _ => {}
@@ -550,6 +562,7 @@ impl CdpContext {
             let mut restore = self.restore_origins.lock().unwrap();
             for origin in origins {
                 let Some(origin_str) = origin.get("origin").and_then(|o| o.as_str()) else { continue };
+                if origin_of(origin_str).as_deref() != Some(origin_str) { continue; }
                 let items: Vec<(String, String)> = origin
                     .get("localStorage")
                     .and_then(|l| l.as_array())
@@ -570,7 +583,7 @@ impl CdpContext {
             }
             let mut visited = self.visited_origins.lock().unwrap();
             for origin in origins.iter().filter_map(|o| o.get("origin").and_then(|v| v.as_str())) {
-                if !visited.iter().any(|v| v == origin) {
+                if origin_of(origin).as_deref() == Some(origin) && !visited.iter().any(|v| v == origin) {
                     visited.push(origin.to_string());
                 }
             }
@@ -602,7 +615,7 @@ impl CdpContext {
     async fn dump_local_storage(&self, origin: &str) -> Vec<Value> {
         let dump_js = "(() => { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); out.push({name: k, value: localStorage.getItem(k)}); } return out; })()";
         for page in self.pages() {
-            if page.url().await.starts_with(origin) {
+            if origin_of(&page.url().await).as_deref() == Some(origin) {
                 if let Ok(v) = page.evaluate(dump_js).await {
                     if let Some(arr) = v.as_array() {
                         return arr.clone();
@@ -610,18 +623,11 @@ impl CdpContext {
                 }
             }
         }
-        if let Ok(page) = self.new_page().await {
-            let result = async {
-                let _ = page.goto(origin, 15_000).await;
-                page.evaluate(dump_js).await
-            }
-            .await;
-            page.close().await;
-            if let Ok(Value::Array(arr)) = result {
-                return arr;
-            }
-        }
-        Vec::new()
+        // Persisting a session must not navigate a new tab to every saved origin.
+        self.restore_origins.lock().unwrap().iter()
+            .find(|(saved, _)| saved == origin)
+            .map(|(_, entries)| entries.iter().map(|(name, value)| json!({"name":name,"value":value})).collect())
+            .unwrap_or_default()
     }
 }
 

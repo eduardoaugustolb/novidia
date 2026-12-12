@@ -765,7 +765,7 @@ impl Gate {
                     current.per_model.insert(model, (pm - 1).max(0));
                     current.active
                 };
-                if inner.retiring.remove(&from_index) && active_after == 0 {
+                if active_after == 0 && inner.retiring.remove(&from_index) {
                     retired_now = Some(from_index);
                 }
             }
@@ -797,7 +797,7 @@ impl Gate {
                 active_after = Some(account.active);
             }
             if let Some(active) = active_after {
-                if inner.retiring.remove(&index) && active == 0 {
+                if active == 0 && inner.retiring.remove(&index) {
                     retired_now = Some(index);
                 }
             }
@@ -810,131 +810,91 @@ impl Gate {
 
     pub async fn enter(self: &Arc<Self>, model: AnyModel, signal: &AbortSignal) -> Result<GateLease, GateEnterError> {
         let deadline = now_ms() + self.inner.lock().unwrap().max_wait_ms;
-        let mut queued = false;
-        let index: usize = loop {
+        loop {
+            // Subscribe before inspecting capacity so a release cannot be missed.
+            let notified = self.notify.notified();
             if signal.aborted() {
-                if queued {
-                    self.inner.lock().unwrap().queue_size -= 1;
-                }
                 return Err(abort_error(signal).into());
             }
-            {
-                let (is_empty, mode_mismatch) = {
-                    let inner = self.inner.lock().unwrap();
-                    let mismatch = inner.mode != TransportMode::Both
-                        && !inner.accounts.iter().enumerate().any(|(idx, account)| {
-                            Self::transport_enabled_in(&inner, account.tier == 1) && (self.supports)(idx, model)
-                        });
-                    (inner.accounts.is_empty(), mismatch)
-                };
-                if is_empty {
-                    if queued {
-                        self.inner.lock().unwrap().queue_size -= 1;
-                    }
+            let wait_ms = {
+                let mut inner = self.inner.lock().unwrap();
+                if inner.accounts.is_empty() {
                     return Err(UpstreamError::new(503, "Adicione uma conta para gerar respostas.".to_string()).into());
                 }
-                if mode_mismatch {
-                    if queued {
-                        self.inner.lock().unwrap().queue_size -= 1;
+                if inner.mode != TransportMode::Both
+                    && !inner.accounts.iter().enumerate().any(|(idx, account)| {
+                        Self::transport_enabled_in(&inner, account.tier == 1) && (self.supports)(idx, model)
+                    })
+                {
+                    return Err(UpstreamError::new(503, "A origem selecionada não oferece este modelo.".to_string()).into());
+                }
+                let circuit = inner.circuits.get(&model).cloned();
+                let mut probe = circuit.as_ref().map(|c| c.lock().unwrap());
+                if let Some(c) = &probe {
+                    let remaining = c.until - now_ms();
+                    if c.until != 0 && (remaining > 0 || c.probing) {
+                        return Err(ModelCircuitError::new(((remaining + 999) / 1000).max(1)).into());
                     }
-                    return Err(
-                        UpstreamError::new(503, "A origem selecionada não oferece este modelo.".to_string()).into(),
-                    );
                 }
-                if let Some(err) = self.circuit_error(model) {
-                    if queued {
-                        self.inner.lock().unwrap().queue_size -= 1;
+                // Selection and reservation must be atomic across Tokio workers.
+                let found = self.find_available_account(&inner, model, None, None, false);
+                if found >= 0 {
+                    let index = found as usize;
+                    let recovery_probe = probe.as_ref().is_some_and(|c| c.until != 0);
+                    if let Some(c) = &mut probe {
+                        c.probing = recovery_probe;
                     }
-                    return Err(err.into());
+                    drop(probe);
+                    inner.next = (index + 1) % inner.accounts.len();
+                    Self::mark_picked(&mut inner, index, model);
+                    inner.active += 1;
+                    let account = &mut inner.accounts[index];
+                    account.active += 1;
+                    *account.per_model.entry(model).or_default() += 1;
+                    return Ok(GateLease {
+                        gate: self.clone(),
+                        model,
+                        state: Mutex::new(LeaseState { current: index, released: false }),
+                        recovery_probe,
+                        circuit,
+                    });
                 }
-                let found = {
-                    let inner = self.inner.lock().unwrap();
-                    self.find_available_account(&inner, model, None, None, false)
-                };
-                if found != -1 {
-                    break found as usize;
-                }
-                let (cooldown, remaining, retry_after, queue_size, capacity) = {
-                    let inner = self.inner.lock().unwrap();
-                    (
-                        Self::cooldown_left(&self, &inner, Some(model)),
-                        deadline - now_ms(),
-                        ((Self::cooldown_left(&self, &inner, None) as f64) / 1000.0).ceil().max(1.0) as i64,
-                        inner.queue_size,
-                        inner.capacity,
-                    )
-                };
+                drop(probe);
+                let remaining = deadline - now_ms();
+                let cooldown = self.cooldown_left(&inner, Some(model));
                 if cooldown > 0 && cooldown >= remaining {
-                    if queued {
-                        self.inner.lock().unwrap().queue_size -= 1;
-                    }
                     return Err(BusyError::new((cooldown + 999) / 1000, "As origens deste modelo estão em cooldown.").into());
                 }
-                if now_ms() >= deadline {
-                    if queued {
-                        self.inner.lock().unwrap().queue_size -= 1;
-                    }
+                let retry_after = ((self.cooldown_left(&inner, None) + 999) / 1000).max(1);
+                if remaining <= 0 {
                     return Err(BusyError::new(retry_after, "O Playground não atendeu a requisição dentro do tempo da fila.").into());
                 }
-                if queue_size >= capacity {
-                    if queued {
-                        self.inner.lock().unwrap().queue_size -= 1;
-                    }
+                if inner.queue_size >= inner.capacity {
                     return Err(BusyError::new(retry_after, "O Playground está com a fila cheia.").into());
                 }
-                if !queued {
-                    self.inner.lock().unwrap().queue_size += 1;
-                    queued = true;
-                }
-                let wait_ms = if cooldown > 0 { cooldown } else { remaining };
-                let notified = self.notify.notified();
-                tokio::pin!(notified);
-                let _ = notified.as_mut().enable();
-                tokio::select! {
-                    biased;
-                    () = signal.wait_aborted() => {
-                        self.inner.lock().unwrap().queue_size -= 1;
-                        queued = false;
-                        return Err(abort_error(signal).into());
-                    }
-                    _ = &mut notified => {}
-                    _ = tokio::time::sleep(std::time::Duration::from_millis(wait_ms.max(0) as u64)) => {
-                        if now_ms() >= deadline {
-                            self.inner.lock().unwrap().queue_size -= 1;
-                            return Err(BusyError::new(self.retry_after().max(0), "O Playground não atendeu a requisição dentro do tempo da fila.").into());
-                        }
+                inner.queue_size += 1;
+                if cooldown > 0 { cooldown } else { remaining }
+            };
+            let _waiting = WaitingSlot(self);
+            tokio::select! {
+                biased;
+                () = signal.wait_aborted() => return Err(abort_error(signal).into()),
+                _ = notified => {}
+                _ = tokio::time::sleep(std::time::Duration::from_millis(wait_ms as u64)) => {
+                    if now_ms() >= deadline {
+                        return Err(BusyError::new(self.retry_after(), "O Playground não atendeu a requisição dentro do tempo da fila.").into());
                     }
                 }
-                continue;
             }
-        };
-        if queued {
-            self.inner.lock().unwrap().queue_size -= 1;
         }
+    }
+}
 
-        let circuit = self.inner.lock().unwrap().circuits.get(&model).cloned();
-        let recovery_probe = circuit.as_ref().map(|c| c.lock().unwrap().until != 0).unwrap_or(false);
-        if recovery_probe {
-            if let Some(c) = &circuit {
-                c.lock().unwrap().probing = true;
-            }
-        }
-        {
-            let mut inner = self.inner.lock().unwrap();
-            inner.next = (index + 1) % inner.accounts.len();
-            Self::mark_picked(&mut inner, index, model);
-            inner.active += 1;
-            let account = &mut inner.accounts[index];
-            account.active += 1;
-            let pm = account.per_model.get(&model).copied().unwrap_or(0);
-            account.per_model.insert(model, pm + 1);
-        }
-        Ok(GateLease {
-            gate: self.clone(),
-            model,
-            state: Mutex::new(LeaseState { current: index, released: false }),
-            recovery_probe,
-            circuit,
-        })
+// Covers wake, timeout, cancellation and dropping the future mid-wait.
+struct WaitingSlot<'a>(&'a Gate);
+
+impl Drop for WaitingSlot<'_> {
+    fn drop(&mut self) {
+        self.0.inner.lock().unwrap().queue_size -= 1;
     }
 }

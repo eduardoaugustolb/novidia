@@ -197,7 +197,7 @@ pub fn problem_text(raw: &str) -> String {
  * ------------------------------------------------------------------ */
 
 pub struct SpareInner {
-    pub result: Mutex<Option<Result<CdpPage, String>>>,
+    result: tokio::sync::watch::Receiver<Option<Result<CdpPage, String>>>,
     pub taken: Mutex<bool>,
     pub timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -230,9 +230,6 @@ pub struct Spare {
 struct PoolState {
     by_context: HashMap<usize, Vec<Arc<Spare>>>,
     global: Vec<(usize, Arc<Spare>)>,
-    contexts: HashMap<usize, Arc<CdpContext>>,
-    exposed_pages: std::collections::HashSet<String>,
-    page_sinks: HashMap<String, Arc<dyn Fn(Value) + Send + Sync>>,
     page_reuses: HashMap<String, i64>,
 }
 
@@ -241,9 +238,6 @@ impl PoolState {
         PoolState {
             by_context: HashMap::new(),
             global: Vec::new(),
-            contexts: HashMap::new(),
-            exposed_pages: std::collections::HashSet::new(),
-            page_sinks: HashMap::new(),
             page_reuses: HashMap::new(),
         }
     }
@@ -327,11 +321,21 @@ fn remove_spare(context_key: usize, spare: &Arc<Spare>) {
 }
 
 fn close_spare(context_key: usize, spare: Arc<Spare>) {
-    remove_spare(context_key, &spare);
+    let mut pool = pool_get();
+    if spare.inner.is_taken() {
+        return;
+    }
+    if let Some(list) = pool.by_context.get_mut(&context_key) {
+        list.retain(|s| !Arc::ptr_eq(s, &spare));
+    }
+    pool.global.retain(|(_, s)| !Arc::ptr_eq(s, &spare));
+    spare.inner.abort_timer();
+    drop(pool);
     let inner = spare.inner.clone();
     tokio::spawn(async move {
-        let res = inner.result.lock().unwrap().clone();
+        let res = inner.result.borrow().clone();
         if let Some(Ok(page)) = res {
+            pool_get().page_reuses.remove(page.target_id());
             page.close().await;
         }
     });
@@ -347,47 +351,13 @@ pub fn close_spares(context: &CdpContext) {
         remove_spare(key, &spare);
         let inner = spare.inner.clone();
         tokio::spawn(async move {
-            let res = inner.result.lock().unwrap().clone();
+            let res = inner.result.borrow().clone();
             if let Some(Ok(page)) = res {
+                pool_get().page_reuses.remove(page.target_id());
                 page.close().await;
             }
         });
     }
-}
-
-async fn ensure_bridge(page: &CdpPage, sink: Arc<dyn Fn(Value) + Send + Sync>) -> Result<(), String> {
-    {
-        let mut pool = pool_get();
-        pool.page_sinks.insert(page.target_id().to_string(), sink.clone());
-    }
-    let needs_expose = {
-        let mut pool = pool_get();
-        if pool.exposed_pages.contains(page.target_id()) {
-            false
-        } else {
-            pool.exposed_pages.insert(page.target_id().to_string());
-            true
-        }
-    };
-    if needs_expose {
-        let target = page.target_id().to_string();
-        page.expose_binding(
-            "__aurea",
-            Arc::new(move |value: Value| {
-                let sink = pool_get().page_sinks.get(&target).cloned();
-                if let Some(sink) = sink {
-                    sink(value);
-                }
-            }),
-        )
-        .await?;
-    }
-    Ok(())
-}
-
-fn drop_bridge(page: &CdpPage) {
-    let mut pool = pool_get();
-    pool.page_sinks.remove(page.target_id());
 }
 
 async fn wait_page_ready(page: &CdpPage) {
@@ -418,7 +388,6 @@ pub fn warm_page(context: &Arc<CdpContext>, model: AnyModel, target: Option<i64>
     let pool_limit = warm_pool_capacity(settings);
     {
         let mut pool = pool_get();
-        pool.contexts.insert(key, context.clone());
         if target <= 0 || pool_limit <= 0 {
             drop(pool);
             close_spares(context);
@@ -452,7 +421,8 @@ pub fn warm_page(context: &Arc<CdpContext>, model: AnyModel, target: Option<i64>
         }
     }
 
-    let inner = Arc::new(SpareInner { result: Mutex::new(None), taken: Mutex::new(false), timer: Mutex::new(None) });
+    let (ready, result) = tokio::sync::watch::channel(None);
+    let inner = Arc::new(SpareInner { result, taken: Mutex::new(false), timer: Mutex::new(None) });
     let spare = Arc::new(Spare { model, inner: inner.clone(), recycled: false });
     {
         let mut pool = pool_get();
@@ -465,25 +435,20 @@ pub fn warm_page(context: &Arc<CdpContext>, model: AnyModel, target: Option<i64>
         let result: Result<CdpPage, String> = async {
             let page = ctx.new_page().await?;
             let tap_init = format!("({TAP})(null);");
-            page.add_init_script(&tap_init).await?;
-            page.goto(&page_url, 30_000).await?;
+            if let Err(e) = page.add_init_script(&tap_init).await { page.close().await; return Err(e); }
+            if let Err(e) = page.goto(&page_url, 30_000).await { page.close().await; return Err(e); }
             wait_page_ready(&page).await;
             Ok(page)
         }
         .await;
-        let still_listed = {
-            let pool = pool_get();
-            pool.by_context.get(&key).map(|l| l.iter().any(|s| Arc::ptr_eq(s, &spare))).unwrap_or(false)
-        };
-        {
-            let mut guard = inner.result.lock().unwrap();
-            *guard = Some(result.clone());
-        }
-        if inner.is_taken() {
-            return;
-        }
+        ready.send_replace(Some(result.clone()));
         match &result {
             Ok(page) => {
+                let still_listed = {
+                    let pool = pool_get();
+                    pool.global.iter().any(|(_, item)| Arc::ptr_eq(item, &spare))
+                };
+                if inner.is_taken() { return; }
                 if !still_listed {
                     page.close().await;
                     return;
@@ -498,10 +463,6 @@ pub fn warm_page(context: &Arc<CdpContext>, model: AnyModel, target: Option<i64>
                     tokio::time::sleep(std::time::Duration::from_millis(ttl as u64)).await;
                     close_spare(key, spare2);
                 });
-                let mut guard = inner.result.lock().unwrap();
-                let _ = &*guard;
-                drop(guard);
-                // guarda o handle no spare via result lock não: usa campo timer via interior mutável
                 spare.inner.set_timer(handle);
             }
             Err(_) => {
@@ -529,7 +490,6 @@ fn recycle_page(context: &Arc<CdpContext>, model: AnyModel, page: CdpPage, setti
     }
     {
         let mut pool = pool_get();
-        pool.contexts.insert(key, context.clone());
         let list = pool.by_context.entry(key).or_default();
         while list.len() as i64 > target {
             let first = list[0].clone();
@@ -556,7 +516,8 @@ fn recycle_page(context: &Arc<CdpContext>, model: AnyModel, page: CdpPage, setti
             pool = pool_get();
         }
     }
-    let inner = Arc::new(SpareInner { result: Mutex::new(None), taken: Mutex::new(false), timer: Mutex::new(None) });
+    let (ready, result) = tokio::sync::watch::channel(None);
+    let inner = Arc::new(SpareInner { result, taken: Mutex::new(false), timer: Mutex::new(None) });
     let spare = Arc::new(Spare { model, inner: inner.clone(), recycled: true });
     {
         let mut pool = pool_get();
@@ -587,17 +548,18 @@ fn recycle_page(context: &Arc<CdpContext>, model: AnyModel, page: CdpPage, setti
             Ok(page.clone())
         }
         .await;
+        // The next turn can claim the spare while Reset is still running.
+        // Always resolve its receiver, including on failure, before checking ownership.
+        ready.send_replace(Some(result.clone()));
         match &result {
             Ok(opened) => {
-                if inner.is_taken() {
-                    return;
-                }
                 let still_listed = {
                     let pool = pool_get();
-                    pool.by_context.get(&key).map(|l| l.iter().any(|s| Arc::ptr_eq(s, &spare))).unwrap_or(false)
+                    pool.global.iter().any(|(_, item)| Arc::ptr_eq(item, &spare))
                 };
-                *inner.result.lock().unwrap() = Some(Ok(opened.clone()));
+                if inner.is_taken() { return; }
                 if !still_listed {
+                    pool_get().page_reuses.remove(opened.target_id());
                     opened.close().await;
                     return;
                 }
@@ -615,6 +577,8 @@ fn recycle_page(context: &Arc<CdpContext>, model: AnyModel, page: CdpPage, setti
             }
             Err(_) => {
                 remove_spare(key, &spare);
+                pool_get().page_reuses.remove(page.target_id());
+                page.close().await;
                 warm_page(context, model2, None, &settings2);
             }
         }
@@ -639,27 +603,24 @@ async fn take_page(context: &Arc<CdpContext>, model: AnyModel) -> Result<(CdpPag
         if let Some(spare) = &chosen {
             spare.inner.mark_taken();
             list.retain(|s| !Arc::ptr_eq(s, spare));
+            pool.global.retain(|(_, s)| !Arc::ptr_eq(s, spare));
         }
         chosen
     };
     if let Some(spare) = spare {
         spare.inner.abort_timer();
-        // aguarda a página ficar pronta
-        let page_result = loop {
-            {
-                let guard = spare.inner.result.lock().unwrap();
-                if let Some(r) = guard.clone() {
-                    break r;
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-
-        };
-        if let Ok(page) = page_result {
+        // A dropped producer also wakes the receiver and falls back to a cold tab.
+        let mut ready = spare.inner.result.clone();
+        let page_result = ready.wait_for(Option::is_some).await.ok().and_then(|r| r.clone());
+        if let Some(Ok(page)) = page_result {
             if !page.is_closed() {
                 let mut recycled = spare.recycled;
                 if spare.model != model {
-                    page.goto(&page_url, 30_000).await.map_err(|e| UpstreamError::new(502, e))?;
+                    if let Err(e) = page.goto(&page_url, 30_000).await {
+                        pool_get().page_reuses.remove(page.target_id());
+                        page.close().await;
+                        return Err(UpstreamError::new(502, e));
+                    }
                     wait_page_ready(&page).await;
                     recycled = false;
                 }
@@ -681,10 +642,32 @@ struct GenState {
     content_type: Mutex<String>,
     raw: Mutex<String>,
     parser: Mutex<SseParser>,
+    started: i64,
+    mode: TimingPageMode,
+    submit_start: Mutex<Option<i64>>,
     t_res: Mutex<Option<i64>>,
     t_post_sent: Mutex<Option<i64>>,
     t_submit_done: Mutex<Option<i64>>,
     timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl GenState {
+    fn timing(&self) -> TimingBreakdown {
+        let submit = *self.submit_start.lock().unwrap();
+        let done = *self.t_submit_done.lock().unwrap();
+        let post = *self.t_post_sent.lock().unwrap();
+        let response = *self.t_res.lock().unwrap();
+        let status = *self.status.lock().unwrap();
+        TimingBreakdown {
+            page_mode: Some(self.mode),
+            page_prep_ms: Some(submit.unwrap_or_else(now_ms) - self.started),
+            submit_ms: done.zip(submit).map(|(end, start)| end - start),
+            dispatch_ms: post.zip(done.or(submit)).map(|(end, start)| end - start),
+            upstream_wait_ms: response.zip(post).map(|(end, start)| end - start),
+            http_status: (status != 0).then_some(status),
+            ..Default::default()
+        }
+    }
 }
 
 pub async fn generate(
@@ -722,50 +705,15 @@ pub async fn generate(
                 content_type: Mutex::new(String::new()),
                 raw: Mutex::new(String::new()),
                 parser: Mutex::new(SseParser::default()),
+                started: t_start,
+                mode: page_mode,
+                submit_start: Mutex::new(None),
                 t_res: Mutex::new(None),
                 t_post_sent: Mutex::new(None),
                 t_submit_done: Mutex::new(None),
                 timer: Mutex::new(None),
             });
             let stall_ms = integer(settings(LiveSetting::StallTimeout).as_deref(), 300_000);
-            let mut t_prep_end: Option<i64> = None;
-            let mut t_submit_start: Option<i64> = None;
-
-            let timing_snapshot = move |state: &GenState, t_prep_end: Option<i64>, t_submit_start: Option<i64>, t_submit_done: Option<i64>, page_mode: TimingPageMode| -> TimingBreakdown {
-                let status = *state.status.lock().unwrap();
-                TimingBreakdown {
-                    page_mode: Some(page_mode),
-                    page_prep_ms: Some(t_prep_end.unwrap_or_else(|| now_ms() - t_start)),
-                    submit_ms: match (t_submit_start, t_submit_done) {
-                        (Some(a), Some(b)) => Some(b - a),
-                        _ => None,
-                    },
-                    dispatch_ms: match (state.t_post_sent.lock().unwrap().clone(), t_submit_done.or(t_submit_start)) {
-                        (Some(post), Some(base)) => Some(post - base),
-                        _ => None,
-                    },
-                    upstream_wait_ms: match (*state.t_res.lock().unwrap(), *state.t_post_sent.lock().unwrap()) {
-                        (Some(res), Some(post)) => Some(res - post),
-                        _ => None,
-                    },
-                    http_status: if status != 0 { Some(status) } else { None },
-                    ..Default::default()
-                }
-            };
-
-            let tx2 = tx.clone();
-            let state2 = state.clone();
-            let settings2 = settings.clone();
-            let fail_with_timing = {
-                let tx = tx.clone();
-                let state = state.clone();
-                let timing_snapshot = timing_snapshot.clone();
-                move |error: UpstreamError, t_prep: Option<i64>, t_submit_start: Option<i64>, t_submit_done: Option<i64>| {
-                    let snap = timing_snapshot(&state, t_prep, t_submit_start, t_submit_done, page_mode);
-                    let _ = tx.send(Ok(Step::Timing { timing: snap }));
-                    let _ = tx.send(Err(error));
-                }
-            };
             let problem: Arc<dyn Fn() -> Option<UpstreamError> + Send + Sync> = {
                 let state = state.clone();
                 Arc::new(move || -> Option<UpstreamError> {
@@ -817,7 +765,6 @@ pub async fn generate(
             let sink_state = state.clone();
             let sink_problem = problem.clone();
             let sink_tx = tx.clone();
-            let sink_settings = settings.clone();
             let sink = Arc::new(move |message: Value| {
                 if *sink_state.settled.lock().unwrap() {
                     return;
@@ -845,12 +792,7 @@ pub async fn generate(
                         *sink_state.headers.lock().unwrap() = headers.clone();
                         *sink_state.content_type.lock().unwrap() = content_type;
                         arm_timer(&sink_state, stall_ms, "O Playground parou de enviar dados.", sink_tx.clone());
-                        let snap = TimingBreakdown {
-                            page_mode: Some(page_mode),
-                            page_prep_ms: Some(now_ms() - t_start),
-                            http_status: if status != 0 { Some(status) } else { None },
-                            ..Default::default()
-                        };
+                        let snap = sink_state.timing();
                         let _ = sink_tx.send(Ok(Step::Timing { timing: snap }));
                         let _ = sink_tx.send(Ok(Step::Meta { status, headers }));
                     }
@@ -877,12 +819,7 @@ pub async fn generate(
                     "end" => {
                         *sink_state.settled.lock().unwrap() = true;
                         if let Some(err) = sink_problem() {
-                            let snap = TimingBreakdown {
-                                page_mode: Some(page_mode),
-                                page_prep_ms: Some(now_ms() - t_start),
-                                http_status: { let s = *sink_state.status.lock().unwrap(); if s != 0 { Some(s) } else { None } },
-                                ..Default::default()
-                            };
+                            let snap = sink_state.timing();
                             let _ = sink_tx.send(Ok(Step::Timing { timing: snap }));
                             let _ = sink_tx.send(Err(err));
                         }
@@ -890,22 +827,15 @@ pub async fn generate(
                     "fail" => {
                         *sink_state.settled.lock().unwrap() = true;
                         let err = sink_problem().unwrap_or_else(|| UpstreamError::new(502, "O navegador interrompeu a requisição do Playground.".to_string()));
-                        let snap = TimingBreakdown {
-                            page_mode: Some(page_mode),
-                            page_prep_ms: Some(now_ms() - t_start),
-                            http_status: { let s = *sink_state.status.lock().unwrap(); if s != 0 { Some(s) } else { None } },
-                            ..Default::default()
-                        };
+                        let snap = sink_state.timing();
                         let _ = sink_tx.send(Ok(Step::Timing { timing: snap }));
                         let _ = sink_tx.send(Err(err));
                     }
                     _ => {}
                 }
-                let _ = &sink_settings;
             });
-            let _ = (state2, tx2, settings2);
 
-            ensure_bridge(&page, sink).await.map_err(|e| UpstreamError::new(502, e))?;
+            page.expose_binding("__aurea", sink).await.map_err(|e| UpstreamError::new(502, e))?;
 
             if !warm {
                 let page_url = playground_page_for_model(model.as_str())
@@ -917,15 +847,13 @@ pub async fn generate(
             page.evaluate_fn("(payload) => { window.__aureaPayload = payload; }", &input)
                 .await
                 .map_err(|e| UpstreamError::new(502, e))?;
-            t_prep_end = Some(now_ms());
-            let _ = t_prep_end;
             if signal.aborted() {
                 return Err(abort_error(&signal));
             }
 
             arm_timer(&state, integer(settings(LiveSetting::FirstByteTimeout).as_deref(), 300_000), "O Playground não iniciou a geração.", tx.clone());
             let predict_state = state.clone();
-            let predict_context = context.clone();
+            let predict_context = Arc::downgrade(&context);
             let predict_settings = settings.clone();
             let post_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let post_seen2 = post_seen.clone();
@@ -933,14 +861,16 @@ pub async fn generate(
                 if !post_seen2.swap(true, std::sync::atomic::Ordering::SeqCst) {
                     *predict_state.t_post_sent.lock().unwrap() = Some(now_ms());
                     if !can_recycle || spare_target(&predict_settings) > 1 {
-                        warm_page(&predict_context, model, None, &predict_settings);
+                        if let Some(context) = predict_context.upgrade() {
+                            warm_page(&context, model, None, &predict_settings);
+                        }
                     }
                 }
             }));
             let page_submit = page.clone();
             let state_submit = state.clone();
             let tx_submit = tx.clone();
-            t_submit_start = Some(now_ms());
+            *state.submit_start.lock().unwrap() = Some(now_ms());
             let chat = chat_text(&input);
             let submit_handle = tokio::spawn(async move {
                 let stage_state = state_submit.clone();
@@ -960,11 +890,13 @@ pub async fn generate(
                     if !*state_submit.settled.lock().unwrap() {
                         *state_submit.settled.lock().unwrap() = true;
                         let err = UpstreamError::new(502, error);
+                        let _ = tx_submit.send(Ok(Step::Timing { timing: state_submit.timing() }));
                         let _ = tx_submit.send(Err(err));
                     }
                 }
             });
 
+            let mut dispatch_deadline = None;
             let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3600);
             loop {
                 if *state.settled.lock().unwrap() {
@@ -975,6 +907,21 @@ pub async fn generate(
                     break;
                 }
                 if submit_handle.is_finished() {
+                    // A valid POST may take the full first-byte timeout. A click
+                    // that produced no request must release the page for fallback.
+                    let deadline = dispatch_deadline.get_or_insert_with(|| {
+                        std::time::Instant::now() + std::time::Duration::from_secs(15)
+                    });
+                    if std::time::Instant::now() >= *deadline
+                        && !post_seen.load(std::sync::atomic::Ordering::SeqCst)
+                        && state.t_res.lock().unwrap().is_none()
+                    {
+                        can_recycle = false;
+                        let _ = tx.send(Err(UpstreamError::new(
+                            502, "O navegador não enviou o POST de geração após clicar em Send.".to_string(),
+                        )));
+                        break;
+                    }
                     // submit terminou: se a geração não assentou, aguarda
                     // brevemente o TAP (res/end pode estar em voo)
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -1028,7 +975,8 @@ pub async fn generate(
             Ok(()) => {}
         }
         if let Some(page) = &page_opt {
-            drop_bridge(page);
+            page.clear_predict_handler();
+            page.expose_binding("__aurea", Arc::new(|_| {})).await.ok();
             let mut recycled = false;
             if !failed
                 && !signal.aborted()
@@ -1039,6 +987,7 @@ pub async fn generate(
                 recycled = recycle_page(&context, model, page.clone(), &settings);
             }
             if !recycled {
+                pool_get().page_reuses.remove(page.target_id());
                 page.close().await;
                 if !failed && !signal.aborted() {
                     warm_page(&context, model, None, &settings);
@@ -1065,6 +1014,7 @@ fn arm_timer(state: &Arc<GenState>, ms: i64, reason: &str, tx: mpsc::UnboundedSe
         tokio::time::sleep(std::time::Duration::from_millis(ms.max(0) as u64)).await;
         if !*state2.settled.lock().unwrap() {
             *state2.settled.lock().unwrap() = true;
+            let _ = tx.send(Ok(Step::Timing { timing: state2.timing() }));
             let _ = tx.send(Err(UpstreamError::new(504, reason)));
         }
     });
@@ -1089,12 +1039,12 @@ pub struct BrowserLifecycle {
     direct: Option<Arc<CdpContext>>,
     source: Option<Arc<dyn BrowserSourcePort>>,
     settings: SettingsFn,
+    transition: tokio::sync::Mutex<()>,
     state: Mutex<LifecycleState>,
 }
 
 struct LifecycleState {
     current: Option<Arc<CdpContext>>,
-    opening: bool,
     active_uses: i64,
     last_persist_ms: i64,
     disposed: bool,
@@ -1114,9 +1064,9 @@ pub fn create_browser(source: BrowserHandle, settings: SettingsFn) -> Arc<Browse
             direct: Some(context),
             source: None,
             settings,
+            transition: tokio::sync::Mutex::new(()),
             state: Mutex::new(LifecycleState {
                 current: None,
-                opening: false,
                 active_uses: 0,
                 last_persist_ms: 0,
                 disposed: false,
@@ -1129,9 +1079,9 @@ pub fn create_browser(source: BrowserHandle, settings: SettingsFn) -> Arc<Browse
             direct: None,
             source: Some(source),
             settings,
+            transition: tokio::sync::Mutex::new(()),
             state: Mutex::new(LifecycleState {
                 current: None,
-                opening: false,
                 active_uses: 0,
                 last_persist_ms: 0,
                 disposed: false,
@@ -1176,7 +1126,7 @@ impl BrowserLifecycle {
         let st = self.state.lock().unwrap();
         if st.current.is_some() {
             BrowserStateKind::Open
-        } else if st.opening {
+        } else if self.transition.try_lock().is_err() {
             BrowserStateKind::Opening
         } else {
             BrowserStateKind::Closed
@@ -1211,6 +1161,12 @@ impl BrowserLifecycle {
         if let Some(ctx) = &self.direct {
             return Ok(ctx.clone());
         }
+        // Dropping a cancelled launch releases the lock for the next caller.
+        let _transition = tokio::select! {
+            biased;
+            () = signal.wait_aborted() => return Err(abort_error(signal).to_string()),
+            guard = self.transition.lock() => guard,
+        };
         if self.state.lock().unwrap().disposed {
             return Err("O proxy está encerrando.".to_string());
         }
@@ -1225,35 +1181,9 @@ impl BrowserLifecycle {
             return Ok(ctx);
         }
         let source = self.source.clone().expect("source presente");
-        let already_opening = {
-            let mut st = self.state.lock().unwrap();
-            if st.opening {
-                true
-            } else {
-                st.opening = true;
-                false
-            }
-        };
-        if already_opening {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                let (current, opening) = {
-                    let st = self.state.lock().unwrap();
-                    (st.current.clone(), st.opening)
-                };
-                if let Some(ctx) = current {
-                    return Ok(ctx);
-                }
-                if !opening {
-                    break;
-                }
-            }
-            return Box::pin(self.get(signal)).await;
-        }
         let result = source.launch(signal).await;
         let disposed_close: Option<Arc<CdpContext>> = {
             let mut st = self.state.lock().unwrap();
-            st.opening = false;
             match &result {
                 Ok(ctx) => {
                     if st.disposed {
@@ -1294,20 +1224,21 @@ impl BrowserLifecycle {
                 task.abort();
             }
         }
-        match self.get(signal).await {
-            Ok(ctx) => Ok(BrowserLease {
-                context: ctx,
-                lifecycle: self.clone(),
-                released: Mutex::new(false),
-            }),
-            Err(e) => {
-                let mut st = self.state.lock().unwrap();
-                st.active_uses = (st.active_uses - 1).max(0);
-                drop(st);
-                self.schedule_idle();
-                Err(e)
+        struct PendingUse<'a>(&'a Arc<BrowserLifecycle>);
+        impl Drop for PendingUse<'_> {
+            fn drop(&mut self) {
+                self.0.release_use(self.0.clone());
             }
         }
+        let pending = PendingUse(self);
+        let context = self.get(signal).await?;
+        // The lease takes over the pending use count.
+        std::mem::forget(pending);
+        Ok(BrowserLease {
+            context,
+            lifecycle: self.clone(),
+            released: Mutex::new(false),
+        })
     }
 
     fn release_use(&self, arc: Arc<BrowserLifecycle>) {
@@ -1340,7 +1271,7 @@ impl BrowserLifecycle {
         }
         let target = {
             let st = self.state.lock().unwrap();
-            if st.disposed {
+            if st.disposed && !force {
                 return;
             }
             st.current.clone()
@@ -1428,15 +1359,13 @@ impl BrowserLifecycle {
         if self.state.lock().unwrap().disposed {
             return false;
         }
-        while self.state.lock().unwrap().opening {
-            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-        }
-        if self.state.lock().unwrap().active_uses > 0 {
-            self.state.lock().unwrap().pending_rotate = true;
-            return false;
-        }
-        self.state.lock().unwrap().pending_rotate = false;
-        let target = self.state.lock().unwrap().current.clone();
+        let _transition = self.transition.lock().await;
+        let target = {
+            let mut st = self.state.lock().unwrap();
+            st.pending_rotate = st.active_uses > 0;
+            if st.pending_rotate || st.disposed { return false; }
+            st.current.clone()
+        };
         let Some(target) = target else { return false };
         close_spares(&target);
         self.persist_now(true).await;
@@ -1486,9 +1415,78 @@ impl BrowserLifecycle {
         if let Some(t) = target {
             t.close().await;
         }
-        while self.state.lock().unwrap().opening {
-            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-        }
+        let _transition = self.transition.lock().await;
         self.state.lock().unwrap().current = None;
     }
+}
+
+#[tokio::test]
+async fn dropping_launch_releases_browser_and_use_count() {
+    struct Stalled;
+    #[async_trait]
+    impl BrowserSourcePort for Stalled {
+        async fn launch(&self, _: &AbortSignal) -> Result<Arc<CdpContext>, String> {
+            std::future::pending().await
+        }
+        async fn persist(&self, _: &CdpContext) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let browser = create_browser(BrowserHandle::Source(Arc::new(Stalled)), Arc::new(|_| None));
+    let signal = AbortSignal::new();
+    let mut launch = Box::pin(browser.acquire(&signal));
+    assert!(futures::poll!(&mut launch).is_pending());
+    assert_eq!(browser.state(), BrowserStateKind::Opening);
+    drop(launch);
+    assert_eq!(browser.state(), BrowserStateKind::Closed);
+    assert_eq!(browser.state.lock().unwrap().active_uses, 0);
+    tokio::time::timeout(std::time::Duration::from_secs(1), browser.close()).await.unwrap();
+}
+
+#[tokio::test]
+async fn next_turn_can_claim_page_during_reset() {
+    use crate::playground::cdp::{CdpBrowser, LaunchSpec, temp_user_data_dir};
+    use std::time::Duration;
+    let dir = temp_user_data_dir("novidia-reset-");
+    let browser = CdpBrowser::launch(LaunchSpec {
+        executable_path: None,
+        args: vec!["--no-sandbox".into(), "--disable-gpu".into()],
+        headless: true,
+        user_data_dir: dir.clone(),
+        proxy: None,
+    }).await.unwrap();
+    let ctx = browser.new_context(Default::default(), None, false, false, None).await.unwrap();
+    let page = ctx.new_page().await.unwrap();
+    let html = r#"data:text/html,<textarea aria-label="chat prompt"></textarea><button aria-label="Reset" onclick="window.count++">Reset</button>"#;
+    page.goto(html, 15_000).await.unwrap();
+    page.evaluate("window.count = 0").await.unwrap();
+    let model = AnyModel::Playground(crate::models::ModelId::Kimi);
+    let settings: SettingsFn = Arc::new(|_| None);
+    for turn in 1..=7 {
+        assert!(recycle_page(&ctx, model, page.clone(), &settings));
+        let (next, warm, recycled) = tokio::time::timeout(Duration::from_secs(10), take_page(&ctx, model))
+            .await.expect("stalled reset").unwrap();
+        assert!(warm && recycled);
+        assert_eq!(next.target_id(), page.target_id());
+        assert_eq!(next.evaluate("window.count").await.unwrap(), serde_json::json!(turn));
+    }
+    assert_eq!(ctx.pages().len(), 1);
+    // Closing the target mid-reset must also resolve the next turn.
+    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let flag = enabled.clone();
+    let settings: SettingsFn = Arc::new(move |_| {
+        if flag.load(std::sync::atomic::Ordering::SeqCst) { None } else { Some("0".into()) }
+    });
+    assert!(recycle_page(&ctx, model, page.clone(), &settings));
+    enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut next = Box::pin(take_page(&ctx, model));
+    assert!(futures::poll!(&mut next).is_pending());
+    page.close().await;
+    let (fresh, warm, recycled) = tokio::time::timeout(Duration::from_secs(10), next)
+        .await.expect("stalled failed reset").unwrap();
+    assert!(!warm && !recycled);
+    assert_ne!(fresh.target_id(), page.target_id());
+    ctx.close().await;
+    browser.close().await;
+    let _ = std::fs::remove_dir_all(dir);
 }

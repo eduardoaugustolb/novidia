@@ -4,7 +4,7 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{broadcast, oneshot, watch, Mutex as AsyncMutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex};
 use tokio_tungstenite::tungstenite::Message;
 
 type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
@@ -20,7 +20,7 @@ pub struct CdpClient {
     sender: Arc<AsyncMutex<futures::stream::SplitSink<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>, Message>>>,
     pending: PendingMap,
     next_id: Arc<Mutex<u64>>,
-    events: broadcast::Sender<CdpEvent>,
+    events: Mutex<Option<mpsc::UnboundedReceiver<CdpEvent>>>,
     /// `true` quando a task de leitura termina (EOF/erro/close do peer).
     /// `watch` (não `Notify`) para que um `send` que comece depois do
     /// fechamento veja o sinal imediatamente, sem corrida com o drain.
@@ -35,18 +35,18 @@ impl CdpClient {
             .await
             .map_err(|e| format!("falha ao conectar ao CDP: {e}"))?;
         let (sink, mut source) = stream.split();
-        let (events_tx, _rx) = broadcast::channel::<CdpEvent>(512);
+        let (events_tx, events_rx) = mpsc::unbounded_channel::<CdpEvent>();
         let (closed_tx, closed_rx) = watch::channel(false);
         let client = Arc::new(CdpClient {
             sender: Arc::new(AsyncMutex::new(sink)),
             pending: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(Mutex::new(0)),
-            events: events_tx,
+            events: Mutex::new(Some(events_rx)),
             _closed_tx: closed_tx.clone(),
             closed_rx,
         });
         let pending2 = client.pending.clone();
-        let events2 = client.events.clone();
+        let events2 = events_tx;
         tokio::spawn(async move {
             while let Some(msg) = source.next().await {
                 match msg {
@@ -90,8 +90,8 @@ impl CdpClient {
         Ok(client)
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<CdpEvent> {
-        self.events.subscribe()
+    pub fn take_events(&self) -> Option<mpsc::UnboundedReceiver<CdpEvent>> {
+        self.events.lock().unwrap().take()
     }
 
     pub fn is_closed(&self) -> bool {

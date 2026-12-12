@@ -84,7 +84,9 @@ git, como antes).
   voos/cache (nunca exposto), estatísticas de heap do summary de recursos
   (o runtime Rust não tem heap JS; forma idêntica, heap=0 — a chave do
   payload continua `bun` por compatibilidade com clientes antigos),
-  IndexedDB não é restaurada via CDP (merge de preservação mantido),
+  IndexedDB salvo é preservado para origens HTTP(S) válidas, mas não é
+  restaurado via CDP. Para origens sem aba aberta o backend reutiliza o
+  localStorage carregado do arquivo sem navegar novamente. Os campos
   `deviceScript` e bindings usam serialização JSON (contrato do CDP).
 - **E2E contra o site real do Playground** (`build.nvidia.com`) depende de
   conta autenticada e não roda em CI; o caminho serve/restart/dashboard/hal

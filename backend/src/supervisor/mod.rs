@@ -140,10 +140,11 @@ impl<T: Clone> SharedCell<T> {
     }
     async fn wait(&self) -> Option<T> {
         loop {
+            let notified = self.notify.notified();
             if let Some(r) = self.result.lock().unwrap().clone() {
                 return Some(r);
             }
-            self.notify.notified().await;
+            notified.await;
         }
     }
     fn set(&self, value: T) {

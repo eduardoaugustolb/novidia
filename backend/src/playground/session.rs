@@ -13,7 +13,7 @@ use crate::models::ModelId;
 use crate::proxy::signal::AbortSignal;
 use crate::proxy::transports::playground::BrowserSourcePort;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -59,25 +59,9 @@ pub fn exists_dir(path: &Path) -> bool {
     path.metadata().map(|m| m.is_dir()).unwrap_or(false)
 }
 
-static PARTIAL_CONTEXTS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 static STATE_SAVES: Mutex<Option<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = Mutex::new(None);
 static MIGRATIONS: Mutex<Option<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = Mutex::new(None);
 static LAST_DIAGNOSTIC: Mutex<i64> = Mutex::new(0);
-
-pub fn mark_partial_storage_context(context: &CdpContext) {
-    let key = context as *const CdpContext as usize;
-    PARTIAL_CONTEXTS.lock().unwrap().get_or_insert_with(HashSet::new).insert(key);
-}
-
-fn is_partial(context: &CdpContext) -> bool {
-    let key = context as *const CdpContext as usize;
-    PARTIAL_CONTEXTS
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|s| s.contains(&key))
-        .unwrap_or(false)
-}
 
 fn save_lock_for(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
     STATE_SAVES
@@ -91,7 +75,6 @@ fn save_lock_for(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
 
 /// Persiste cookies/localStorage de forma atômica em `storage-state.json`.
 pub async fn save_storage_state(context: &CdpContext, file_path: &Path) -> Result<bool, String> {
-    let partial = is_partial(context);
     let lock = save_lock_for(file_path);
     let _guard = lock.lock().await;
     let mut state = context.storage_state().await.map_err(|e| e.to_string())?;
@@ -100,7 +83,8 @@ pub async fn save_storage_state(context: &CdpContext, file_path: &Path) -> Resul
     if !has_cookies && !has_origins && exists_file(file_path) {
         return Ok(false);
     }
-    if partial && exists_file(file_path) {
+    // CDP never exports IndexedDB, even for a freshly authenticated context.
+    if exists_file(file_path) {
         if let Ok(raw) = std::fs::read_to_string(file_path) {
             if let Ok(existing) = serde_json::from_str::<Value>(&raw) {
                 let mut preserved: Vec<(String, Value)> = Vec::new();
@@ -108,6 +92,7 @@ pub async fn save_storage_state(context: &CdpContext, file_path: &Path) -> Resul
                     for entry in origins {
                         if entry.get("indexedDB").map(|v| !v.is_null()).unwrap_or(false) {
                             if let Some(origin) = entry.get("origin").and_then(|v| v.as_str()) {
+                                if super::cdp::browser::origin_of(origin).as_deref() != Some(origin) { continue; }
                                 preserved.push((origin.to_string(), entry.get("indexedDB").cloned().unwrap()));
                             }
                         }

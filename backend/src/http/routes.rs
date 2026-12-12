@@ -1140,19 +1140,6 @@ fn handle_orchestrator_stream(
                 }
             }
         });
-        let send_event = {
-            let writer = writer2.clone();
-            move |ty: &str, data: &Value| {
-                let mut payload = Map::new();
-                payload.insert("type".to_string(), json!(ty));
-                if let Some(obj) = data.as_object() {
-                    for (k, v) in obj {
-                        payload.insert(k.clone(), v.clone());
-                    }
-                }
-                writer.write(&format!("event: {ty}\ndata: {}\n\n", Value::Object(payload)));
-            }
-        };
         let mut failover_from: Option<ModelId> = None;
         let mut last_error: Option<UpstreamError> = None;
         for (i, (candidate, payload)) in prepared.iter().enumerate() {
@@ -1198,12 +1185,11 @@ fn handle_orchestrator_stream(
                 let committed_flag = committed_shared.clone();
                 let claude_stream = claude_stream_arc.clone();
                 move |event: Value| {
-                    if claude_stream.lock().unwrap().is_some() {
-                        if let Some(stream) = claude_stream.lock().unwrap().as_mut() {
-                            stream.chunk(&event);
-                        }
-                        committed_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                        return true;
+                    if let Some(stream) = claude_stream.lock().unwrap().as_mut() {
+                        stream.chunk(&event);
+                        // Only the output callback commits the response. Role-only
+                        // deltas still allow failover before any bytes are sent.
+                        return committed_flag.load(std::sync::atomic::Ordering::SeqCst);
                     }
                     if !committed_flag.load(std::sync::atomic::Ordering::SeqCst) {
                         buffer.lock().unwrap().push(event.clone());

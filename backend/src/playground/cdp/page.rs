@@ -222,8 +222,13 @@ impl CdpPage {
     }
 
     pub async fn expose_binding(&self, name: &str, handler: BindingHandler) -> Result<(), String> {
-        self.0.bindings.lock().unwrap().insert(name.to_string(), handler);
-        self.call("Runtime.addBinding", json!({"name": name})).await?;
+        let previous = self.0.bindings.lock().unwrap().insert(name.to_string(), handler);
+        if previous.is_none() {
+            if let Err(error) = self.call("Runtime.addBinding", json!({"name": name})).await {
+                self.0.bindings.lock().unwrap().remove(name);
+                return Err(error);
+            }
+        }
         Ok(())
     }
 
@@ -236,6 +241,10 @@ impl CdpPage {
 
     pub fn set_predict_handler(&self, handler: Arc<dyn Fn() + Send + Sync>) {
         *self.0.predict_handler.lock().unwrap() = Some(handler);
+    }
+
+    pub fn clear_predict_handler(&self) {
+        self.0.predict_handler.lock().unwrap().take();
     }
 
     pub fn fire_predict(&self) {
@@ -307,25 +316,33 @@ impl CdpPage {
     }
 
     pub async fn locator_click(&self, locator: &Locator, timeout_ms: i64) -> Result<(), String> {
-        self.wait_for_locator(locator, WaitState::Visible, timeout_ms).await?;
-        let _ = self
-            .evaluate_with_locator(locator, "el => el.scrollIntoView({block: 'center', inline: 'center'})")
-            .await;
-        if let Some((x, y, w, h)) = self.locator_bounding_box(locator).await {
-            if w > 0.0 && h > 0.0 {
-                let cx = x + w / 2.0;
-                let cy = y + h / 2.0;
+        let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms.max(1) as u64);
+        // Match Playwright actionability: a dispatched mouse event alone does not
+        // mean the intended button received it.
+        let hit_test = r#"el => {
+            if (el.matches(':disabled') || el.closest('[aria-disabled="true"]')) return null;
+            el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+            const r = el.getBoundingClientRect();
+            const x = r.left + r.width / 2, y = r.top + r.height / 2;
+            return el.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
+        }"#;
+        loop {
+            let point = self.evaluate_with_locator(locator, hit_test).await?;
+            if let (Some(x), Some(y)) = (point[0].as_f64(), point[1].as_f64()) {
                 for kind in ["mousePressed", "mouseReleased"] {
                     self.call(
                         "Input.dispatchMouseEvent",
-                        json!({"type": kind, "x": cx, "y": cy, "button": "left", "clickCount": 1}),
+                        json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}),
                     )
                     .await?;
                 }
                 return Ok(());
             }
+            if std::time::Instant::now() >= deadline {
+                return Err(format!("Timeout {timeout_ms}ms aguardando elemento clicável"));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        self.evaluate_with_locator(locator, "el => el.click()").await.map(|_| ())
     }
 
     pub async fn evaluate_with_locator(&self, locator: &Locator, fn_source: &str) -> Result<Value, String> {

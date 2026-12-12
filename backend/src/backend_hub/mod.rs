@@ -227,25 +227,21 @@ impl BackendHub {
             while inner.event_buffer.len() > EVENT_BUFFER_MAX {
                 inner.event_buffer.pop_front();
             }
+            // Serialize publication with replay and subscription registration.
+            if !inner.sse_subscribers.is_empty() {
+                let frame = format_sse_event(&event);
+                inner.sse_subscribers.retain(|(_, tx)| tx.send(frame.clone()).is_ok());
+            }
             event
         };
-        self.broadcast(&event);
+        self.broadcast_ws(&event);
         event
     }
 
-    fn broadcast(&self, event: &RealtimeBusEvent) {
-        let text = format_sse_event(event);
+    fn broadcast_ws(&self, event: &RealtimeBusEvent) {
+        let ws_sinks: Vec<_> = self.inner.lock().unwrap().ws_clients.iter().map(|c| c.sink.clone()).collect();
+        if ws_sinks.is_empty() { return; }
         let ws_text = serde_json::to_string(event).unwrap_or_default();
-        let (sse_senders, ws_sinks) = {
-            let inner = self.inner.lock().unwrap();
-            (
-                inner.sse_subscribers.iter().map(|(_, tx)| tx.clone()).collect::<Vec<_>>(),
-                inner.ws_clients.iter().map(|c| c.sink.clone()).collect::<Vec<_>>(),
-            )
-        };
-        for tx in sse_senders {
-            let _ = tx.send(text.clone());
-        }
         for sink in ws_sinks {
             let _ = sink.send_text(ws_text.clone());
         }
