@@ -696,9 +696,14 @@ function selectTab(name, focus = false) {
       void panel.offsetWidth;
       panel.classList.add("is-entering");
     }
-    if (active && focus) tab.focus();
+    if (active) {
+      $("topbar-title").textContent = tab.textContent.trim();
+      tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (focus) tab.focus({ preventScroll: true });
+    }
   }
   $("topbar-note").textContent = tabNotes[target];
+  $("profile-actions").hidden = target !== "perfis";
   if (location.hash.slice(1) !== target) history.replaceState(null, "", "#" + target);
   if (target === "recursos" && !resourcesPaused && (!backendSseConnected || !current.resources)) void refreshResources();
   if (target === "orquestrador" && (!backendSseConnected || !current.orchestrator)) void refreshOrchestrator();
@@ -1231,7 +1236,7 @@ function applyStatePayload(newState) {
   const serialized = JSON.stringify(newState);
   const restarting = applyRestartState(newState.system?.restart);
   if (!restarting) {
-    $("connection").textContent = backendSseConnected ? "Novidia Backend · Tempo real" : "Novidia Backend online";
+    $("connection").textContent = backendSseConnected ? "Ao vivo" : "Online";
     $("connection").dataset.online = "true";
   }
   if (serialized !== last) {
@@ -1368,7 +1373,7 @@ async function refresh() {
     applyStatePayload(await response.json());
   } catch {
     notice.clear("restart");
-    $("connection").textContent = "Novidia Backend indisponível";
+    $("connection").textContent = "Indisponível";
     $("connection").dataset.online = "false";
     if (!last) $("pool-list").replaceChildren(node("p", "Conexões indisponíveis. Tentando reconectar…", "pool-empty"));
   }
@@ -1777,7 +1782,7 @@ function markBackendSseConnected() {
   backendSseConnected = true;
   stopFallbackPolling();
   if ($("connection").dataset.online !== "restarting") {
-    $("connection").textContent = "Novidia Backend · Tempo real";
+    $("connection").textContent = "Ao vivo";
     $("connection").dataset.online = "true";
   }
   if (current.resources && !resourcesPaused) {

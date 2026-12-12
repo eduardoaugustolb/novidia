@@ -2,37 +2,38 @@
 name: NOVIDIA
 description: "Painel local de uso, conexões e operações do proxy."
 colors:
-  accent: "#c6c6c6"
-  accent-ink: "#1a1a1a"
-  canvas: "#171717"
-  rail: "#1b1b1b"
-  panel: "#202020"
-  control: "#292929"
-  line: "#3b3b3b"
-  ink: "#f2f2f2"
-  muted: "#ababab"
-  ready: "#d4d4d4"
-  error: "#f2f2f2"
-  danger-surface: "#383838"
-  heat-0: "#353535"
-  heat-1: "#595959"
-  heat-2: "#7d7d7d"
-  heat-3: "#a1a1a1"
-  chart-1: "#c6c6c6"
-  chart-2: "#a1a1a1"
-  chart-3: "#7d7d7d"
-  chart-4: "#595959"
-  mascot-mint: "#d9d9d9"
-  mascot-blue: "#bebebe"
-  mascot-peach: "#a8a8a8"
-  mascot-lilac: "#909090"
+  accent: "#f2e4cb"
+  accent-ink: "#141311"
+  canvas: "#11100f"
+  rail: "#0e0d0c"
+  panel: "#151412"
+  control: "#1c1a17"
+  line: "rgba(242, 228, 203, .15)"
+  ink: "#f5efe6"
+  muted: "#c9c0b1"
+  ready: "#acd4b6"
+  error: "#ffc0b2"
+  danger-surface: "#382524"
+  heat-0: "#352f28"
+  heat-1: "#625546"
+  heat-2: "#8f7d68"
+  heat-3: "#bdab92"
+  heat-4: "#f2e4cb"
+  chart-1: "#f2e4cb"
+  chart-2: "#bdab92"
+  chart-3: "#8f7d68"
+  chart-4: "#625546"
+  mascot-mint: "#9be0c0"
+  mascot-blue: "#9ec1ff"
+  mascot-peach: "#f5b698"
+  mascot-lilac: "#c6b3f8"
 typography:
   display:
     fontFamily: "system-ui, sans-serif"
-    fontSize: "1.9rem"
-    fontWeight: 660
-    lineHeight: 1.08
-    letterSpacing: "-.032em"
+    fontSize: "1.375rem"
+    fontWeight: 700
+    lineHeight: 1.3
+    letterSpacing: "-.025em"
   title:
     fontFamily: "system-ui, sans-serif"
     fontSize: "1.32rem"
@@ -106,34 +107,36 @@ components:
 
 **Creative North Star: "Operar"**
 
-A leitura começa pelo uso e pelo estado do rodízio. A navegação divide o painel em abas — Atividade, Telemetria, Recursos, Ferramentas, Perfis, Modelos e Logs — para investigar uma conexão, o consumo de CPU/RAM ou agir sobre os perfis. Carvão neutro, linhas finas e cinza claro tornam visíveis os controles e a seleção sem competir com os dados.
+A leitura começa pelo uso e pelo estado do rodízio. A navegação divide o painel em abas — Atividade, Telemetria, Recursos, Ferramentas, Perfis, Modelos e Logs — para investigar uma conexão, o consumo de CPU/RAM ou agir sobre os perfis. Warm Obsidian, linhas finas e Warm Cream tornam visíveis os controles e a seleção sem competir com os dados.
 
 **Key Characteristics**
 
-- Superfícies em carvão neutro com cinza claro para ações, foco e seleção.
+- Superfícies em Warm Obsidian com Warm Cream para ações, foco e seleção.
 - Barra lateral fixa em telas largas e barra superior aderente no celular.
 - Abas que ocupam a altura inteira da área de conteúdo: a página nunca rola.
 - Filtro de conexão compartilhado entre Atividade e Rodízio; filtro por modelo nas abas de telemetria.
-- Gráficos em SVG próprio, na rampa de cinza da escala do calendário.
+- Gráficos em SVG próprio, na escala de tons quentes da escala do calendário.
 - Movimento breve para confirmar uma ação.
 
 ## Colors
 
 A identidade segue o [guia de marca da NOVIDIA](brand/README.pt-BR.md). Use o monograma compacto na navegação e a gravura ASCII em superfícies amplas.
 
-O cinza claro destaca a ação principal e o foco. A seleção combina fundo cinza e um indicador visível. O calendário usa cinco degraus ordenados, do cinza escuro ao claro.
+Warm Cream destaca a ação principal, o foco e a aba selecionada. O calendário tem cinco intensidades, do taupe escuro ao creme.
 
-Use apenas branco, cinza e preto. O fundo, a barra lateral e os painéis usam camadas neutras. Branco suave destaca o conteúdo principal e cinza médio indica rótulos e detalhes. Identifique conexão livre, erro e ações destrutivas por rótulo e ícone. Diferencie as prévias de mascotes por tom e silhueta.
+O dashboard segue a paleta Warm Obsidian do desktop. Branco suave destaca o conteúdo principal. Cinza quente indica rótulos e detalhes. Identifique conexão livre, erro e ações destrutivas por rótulo e ícone. Diferencie as prévias de mascotes por tom e silhueta.
 
 ## Typography
 
-A interface usa `system-ui, sans-serif`. O título do painel tem `1.9rem` e reduz para `1.55rem` até `640px`. Títulos compactos de seção usam `1.02rem`. Na aba Configurações, a legenda principal do formulário usa `1.32rem`. Números de uso, contadores do rodízio e horários dos logs usam algarismos tabulares para manter o alinhamento ao atualizar.
+A interface usa `system-ui, sans-serif`. Cada aba define o título da página em `1.375rem`. Títulos compactos de seção usam `1.02rem`. Na aba Configurações, a legenda principal do formulário usa `1.32rem`. Números de uso, contadores do rodízio e horários dos logs usam algarismos tabulares para manter o alinhamento ao atualizar.
 
 ## Layout
 
-O painel ocupa a altura inteira da janela: o corpo não rola, e cada aba se acomoda na área de conteúdo. A partir de `1130px`, a barra fixa de `186px` reserva espaço na lateral e as abas ficam empilhadas na vertical. Abaixo desse limiar, a barra aderente divide o topo entre identificação, abas em rolagem horizontal e estado da conexão, e o conteúdo passa a ocupar a linha seguinte. Até `900px`, as grades de Telemetria e Ferramentas empilham em uma coluna e rolam dentro do próprio painel. Até `640px`, o cabeçalho e os indicadores se reorganizam em uma ou duas colunas.
+O painel ocupa a altura inteira da janela: o corpo não rola, e cada aba se acomoda na área de conteúdo. A partir de `1130px`, a barra fixa de `200px` reserva espaço na lateral e as abas ficam empilhadas na vertical. Abaixo desse limiar, a barra aderente divide o topo entre identificação, abas em rolagem horizontal e estado da conexão, e o conteúdo passa a ocupar a linha seguinte. Até `900px`, as grades de Telemetria e Ferramentas empilham em uma coluna e rolam dentro do próprio painel. Até `640px`, o cabeçalho e os indicadores se reorganizam em uma ou duas colunas.
 
 Atividade divide a área entre uso e Rodízio, com `14px` de espaço. A coluna do Rodízio mede de `230px` a `270px`. A largura mínima de `480px` do calendário fica contida em sua área rolável, que abre nas datas mais recentes.
+
+A criação de perfis e a sincronização de chaves de API ficam em Perfis. O reinício está disponível em todas as abas.
 
 Configurações deixa origem e prioridade visíveis. Parâmetros avançados e configuração em uso ficam em seções expansíveis, fechadas por padrão. O retorno do salvamento fica junto ao botão.
 
@@ -141,18 +144,18 @@ Telemetria e Recursos usam quatro faixas: filtros/controles, indicadores, gráfi
 
 ## Elevation & Depth
 
-Bordas de um pixel e mudanças de tom definem as superfícies em repouso. A barra superior usa fundo translúcido e desfoque de `16px`. As preferências de menor transparência ou maior contraste aplicam fundo opaco. Seletores abertos usam a sombra `0 11px 28px #0008`. Diálogos isolam o formulário com a camada `#000a` atrás dele.
+Bordas de um pixel e mudanças de tom definem as superfícies em repouso. A navegação usa uma superfície opaca em Warm Obsidian. Seletores abertos usam a sombra `0 11px 28px #0008`. Diálogos isolam o formulário com a camada `#000a` atrás dele.
 
 ## Shapes
 
-As células quadradas do calendário usam raio de `3px`. Linhas selecionáveis e áreas de navegação usam `7px`, controles `8px` e menus `9px`. Os painéis de uso e rodízio usam `13px`, e os diálogos `15px`. Formas de mascote variam entre arredondada, gato e robô.
+As células quadradas do calendário usam raio de `3px`. Linhas selecionáveis e áreas de navegação usam `7px`, controles `8px` e menus `9px`. Os painéis de uso e rodízio usam `12px`, e os diálogos `15px`. Formas de mascote variam entre arredondada, gato e robô.
 
 ## Components
 
-- **Navegação.** Abas com estado atual indicado por texto claro e fundo cinza com indicador de seleção. A barra lateral mostra ícones ao lado dos rótulos. Setas, Home e End percorrem as abas; cada aba tem um painel correspondente.
-- **Gráficos.** SVG próprio em quatro formas: série temporal multi-linha com área para CPU e RAM em tempo real, barra segmentada para proporção por categoria/componente, colunas empilhadas para série diária e barras horizontais para índices de uso. A rampa de cinza organiza as séries. Use também traços, marcadores ou rótulos para distingui-las. Nenhum gráfico usa biblioteca externa.
+- **Navegação.** Abas com estado atual indicado por texto creme, fundo tonalizado e um filete de dois pixels. A barra lateral mostra ícones ao lado dos rótulos. Setas, Home e End percorrem as abas; cada aba tem um painel correspondente.
+- **Gráficos.** SVG próprio em quatro formas: série temporal multi-linha com área para CPU e RAM em tempo real, barra segmentada para proporção por categoria/componente, colunas empilhadas para série diária e barras horizontais para índices de uso. A escala de tons quentes organiza as séries. Use também traços, marcadores ou rótulos para distingui-las. Nenhum gráfico usa biblioteca externa.
 - **Tabelas.** Cabeçalho fixo, algarismos tabulares e coluna de participação com barra fina. Linhas extensas rolam dentro do painel, nunca a página.
-- **Botões e campos.** A ação principal tem preenchimento cinza claro. Alternativas usam fundo carvão, com fundo transparente nas ações de perfil. Os campos do diálogo têm contorno próprio e destacam o grupo em foco. Opções de mascote mostram prévias com seleção e foco visíveis.
+- **Botões e campos.** A ação principal tem preenchimento Warm Cream. Alternativas usam fundo carvão, com fundo transparente nas ações de perfil. Os campos do diálogo têm contorno próprio e destacam o grupo em foco. Opções de mascote mostram prévias com seleção e foco visíveis.
 - **Seletores.** A conexão tem prévia no botão e nas opções. O seletor menor troca a métrica do calendário. Listas usam seleção visível e controles por teclado.
 - **Calendário.** Os dias têm cinco intensidades e nome acessível com data e total. Setas percorrem a grade e o rodapé exibe o detalhe do dia. A legenda mantém a ordem da escala em cada métrica.
 - **Rodízio.** Contadores mostram requisições ativas, conexões com vaga e itens na fila. Até cinco conexões aparecem como botões com identidade, origem e estado textual. Pressionar novamente a conexão selecionada retorna a Todas as conexões. O foco acompanha a linha durante a atualização. A lista completa fica em Perfis.

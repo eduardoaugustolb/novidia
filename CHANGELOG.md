@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Added
 
+- Interrupted turns can be resent without a new prompt: after a cancellation or error, `Ctrl+R` in the TUI resumes the session from its persisted history through the host's new `POST /sessions/{id}/continue` endpoint (the composer hint advertises this while resending is available). `Esc` also cancels reliably in kitty-protocol terminals, where the key no longer arrives as a raw ESC byte.
+- The TUI event stream gained a 45s read timeout (above the hub's 15s heartbeat) and resyncs the open session after reconnecting, so a backend restart no longer leaves the chat frozen while the agent keeps running.
 - The dashboard profiles tab gained a Stop button that interrupts the processing running on that profile without affecting the others or future requests.
 - Separate `backend/` folder with a full Rust port of the TypeScript backend (OpenAI/Anthropic proxy, orchestrator, vision bridge, gate/flights, dashboard SQLite state, supervisor with graceful restart, backend hub, CDP-based Chromium automation replacing Playwright) developed with TDD and output-parity tests against the TS implementation (byte-identical CLI help/models/errors, `/v1/models`, boot configuration and supervisor restart). The TypeScript backend under `backend/` has been removed: the Rust port is now the only backend and the production default — see `backend/README.md`.
 - Separate `tui/` folder reconstructing the full CLI/TUI in Rust (pi-tui port: alt-screen, editor, autocomplete, search, mouse; app: home, chat, slash commands, backend SSE client) with parity tests — see `tui/PARITY.md`. The TypeScript TUI under `tui/` has been removed: the Rust TUI is now the only CLI client.
@@ -31,7 +33,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 - The CLI lists skills with `/skills`, offers `/skill:<name>` in autocomplete and uses the Desktop's shared runtime to apply the instructions to the session.
 
+### Changed
+
+- Aligned the web dashboard with the desktop app’s Warm Obsidian palette and navigation. Each section has its own heading, and profile actions live in Profiles.
+
 ### Fixed
+
+- Resolve pending tab resets on success and failure so consecutive tool calls can continue. Release cancelled browser launches and allow Anthropic failover before the first emitted event.
+- Release cancelled queue entries, preserve split UTF-8 stream events and saved IndexedDB, and report browser generation timings without opening extra tabs to save idle origins.
+
+- Wait for a clickable Send button and retry through the existing fallback if the browser sends no generation request within 15 seconds of the click.
+
+- Keep Chromium events queued during bursts and keep session naming off the TUI event loop.
+
+- Kept the connection status inside the dashboard navigation at narrower widths and streamlined the Logs header.
 
 - The TUI shows thinking, working and pending tool, MCP and subagent calls. Stream cancellation now interrupts silent requests and releases the profile. Stream readers no longer miss completion notifications.
 

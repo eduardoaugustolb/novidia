@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#171715">
+  <meta name="theme-color" content="#11100f">
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="description" content="Acompanhe conexões, uso e requisições do Novidia Backend.">
@@ -14,7 +14,7 @@
 <body>
   <a class="skip" href="#inicio">Pular para o conteúdo</a>
   <header class="mast">
-    <a class="wordmark" href="#inicio"><img class="brand-logo" src="./assets/engraving.png" alt="Novidia" width="36" height="20"> Novidia Backend</a>
+    <a class="wordmark" href="#inicio"><img class="brand-logo" src="./assets/engraving.png" alt="" width="36" height="20"> Novidia Backend</a>
     <nav class="tabs" id="tabs" role="tablist" aria-label="Seções do painel">
       <button class="tab" id="tab-visao" role="tab" type="button" aria-selected="true" aria-controls="panel-visao" data-panel="visao">
         <span class="nav-icon nav-activity" aria-hidden="true"></span>Atividade
@@ -54,7 +54,7 @@
   </header>
   <main id="inicio" tabindex="-1">
     <div class="topbar">
-      <div class="topbar-title"><h1>Painel local</h1><p id="topbar-note">Uso, conexões e telemetria do Novidia Backend.</p></div>
+      <div class="topbar-title"><h1 id="topbar-title">Atividade</h1><p id="topbar-note">Uso, conexões e telemetria do Novidia Backend.</p></div>
       <div class="intro-actions">
         <div class="action-menu" id="restart-menu">
           <button class="button secondary action-trigger" id="restart-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="restart-list">
@@ -71,8 +71,10 @@
             </button>
           </div>
         </div>
-        <button class="button secondary" id="sync-keys" type="button">Sincronizar API keys</button>
-        <button class="button primary" id="add" type="button">Adicionar perfil</button>
+        <div class="profile-actions" id="profile-actions" hidden>
+          <button class="button secondary" id="sync-keys" type="button">Sincronizar chaves de API</button>
+          <button class="button primary" id="add" type="button">Adicionar perfil</button>
+        </div>
       </div>
     </div>
     <p class="notice" id="notice" role="status" hidden></p>
@@ -589,7 +591,7 @@
 
       <section class="tabpanel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" tabindex="0" hidden>
         <div class="panel-head">
-          <div><h2>Logs</h2><p id="log-state" role="status">Conectando ao proxy…</p></div>
+          <p id="log-state" role="status">Conectando ao proxy…</p>
           <button class="button secondary" id="pause-logs" type="button" aria-pressed="false">Pausar logs</button>
         </div>
         <div class="table-wrap tall"><ol class="log-list" id="log-list" aria-label="Operações recentes"></ol></div>

@@ -10,6 +10,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Adicionado
 
+- Turnos interrompidos podem ser reenviados sem um novo prompt: após um cancelamento ou erro, `Ctrl+R` na TUI retoma a sessão a partir do histórico persistido pelo novo endpoint `POST /sessions/{id}/continue` do host (o hint do composer anuncia isso enquanto o reenvio está disponível). O `Esc` também cancela de forma confiável em terminais com protocolo kitty, onde a tecla não chega mais como byte ESC puro.
+- A stream de eventos da TUI ganhou timeout de leitura de 45s (acima do heartbeat de 15s do hub) e ressincroniza a sessão aberta após reconectar, para que um restart do backend não deixe mais o chat congelado enquanto o agente continua rodando.
 - A aba de perfis do dashboard ganhou um botão Parar que interrompe o processamento em andamento naquele perfil sem afetar os demais nem os pedidos futuros.
 - Pasta separada `backend/` com o port completo em Rust do backend TypeScript (proxy OpenAI/Anthropic, orquestrador, ponte de visão, gate/flights, estado SQLite do dashboard, supervisor com restart gracioso, backend hub, automação Chromium via CDP substituindo o Playwright), desenvolvido com TDD e testes de paridade de saída contra a implementação TS (ajuda/models/erros da CLI byte-idênticos, `/v1/models`, configuração de boot e restart do supervisor). O backend TypeScript em `backend/` foi removido: o port Rust é agora o único backend e o padrão de produção — ver `backend/README.md`.
 - Pasta separada `tui/` reconstruindo toda a CLI/TUI em Rust (port da pi-tui: alt-screen, editor, autocomplete, busca, mouse; app: home, chat, slash commands, cliente SSE do backend) com testes de paridade — ver `tui/PARITY.md`. A TUI em TypeScript de `tui/` foi removida: a TUI Rust é agora o único cliente CLI.
@@ -31,7 +33,20 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 - A CLI lista skills com `/skills`, oferece `/skill:<nome>` no autocomplete e usa o runtime compartilhado do Desktop para aplicar as instruções à sessão.
 
+### Alterado
+
+- O dashboard web adota a paleta Warm Obsidian e a navegação do app desktop. Cada seção tem seu próprio título, e as ações de perfil ficam em Perfis.
+
 ### Corrigido
+
+- A próxima geração recebe o resultado da reinicialização da aba mesmo em caso de erro. A abertura cancelada do navegador libera o perfil e o fluxo Anthropic permite trocar de modelo antes do primeiro evento emitido.
+- O backend libera vagas canceladas, preserva eventos UTF-8 fragmentados e IndexedDB salvo, e informa tempos de geração sem abrir abas extras para salvar origens inativas.
+
+- Aguarda o botão Send ficar clicável e aciona a política de retentativas se o navegador não enviar o pedido de geração em 15 segundos após o clique.
+
+- Preserva os eventos do Chromium durante picos e permite que a TUI processe o stream enquanto define o título da sessão.
+
+- O status de conexão cabe na navegação do dashboard em larguras menores, e o cabeçalho de Logs foi simplificado.
 
 - A TUI indica quando o agente está pensando, trabalhando ou aguardando uma ferramenta, MCP ou subagente. O cancelamento interrompe requisições silenciosas e libera o perfil. Leitores do stream deixam de perder avisos de conclusão.
 
