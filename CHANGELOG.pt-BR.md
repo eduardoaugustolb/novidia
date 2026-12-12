@@ -8,6 +8,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+### Corrigido
+
+- Corrigida a perda de eventos ao vivo na TUI quando o hub não conseguia reconectar ao host na primeira tentativa. Quadros SSE interrompidos são recuperados a partir do último evento completo.
+
 ### Adicionado
 
 - Turnos interrompidos podem ser reenviados sem um novo prompt: após um cancelamento ou erro, `Ctrl+R` na TUI retoma a sessão a partir do histórico persistido pelo novo endpoint `POST /sessions/{id}/continue` do host (o hint do composer anuncia isso enquanto o reenvio está disponível). O `Esc` também cancela de forma confiável em terminais com protocolo kitty, onde a tecla não chega mais como byte ESC puro.

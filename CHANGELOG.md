@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed the TUI losing live events when the hub could not reconnect to the host on its first attempt. Interrupted SSE frames are replayed from the last complete event.
+
 ### Added
 
 - Interrupted turns can be resent without a new prompt: after a cancellation or error, `Ctrl+R` in the TUI resumes the session from its persisted history through the host's new `POST /sessions/{id}/continue` endpoint (the composer hint advertises this while resending is available). `Esc` also cancels reliably in kitty-protocol terminals, where the key no longer arrives as a raw ESC byte.

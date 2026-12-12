@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
@@ -222,6 +223,14 @@ impl BackendHub {
                 return Some((url.clone(), host_token.clone()));
             }
         }
+        if let Some(url) = &self.options.host_url {
+            let token = &self.options.host_token;
+            if (host_url.as_ref() != Some(url) || &host_token != token)
+                && probe_host(url, token).await
+            {
+                return Some((url.clone(), token.clone()));
+            }
+        }
         for file_path in candidate_host_files(self) {
             let Ok(raw) = std::fs::read_to_string(&file_path) else { continue };
             let Ok(parsed) = serde_json::from_str::<Value>(&raw) else { continue };
@@ -246,6 +255,7 @@ impl BackendHub {
         inner.host_connected = false;
         inner.host_url = None;
         inner.host_token = None;
+        inner.last_upstream_event_id = None;
     }
 
     pub async fn ensure_host(self: &Arc<Self>) -> bool {
@@ -393,7 +403,7 @@ impl BackendHub {
     pub fn start_upstream_events_loop(self: &Arc<Self>) {
         {
             let mut inner = self.inner.lock().unwrap();
-            if inner.closing || !inner.started || inner.upstream_running || inner.host_url.is_none() {
+            if inner.closing || !inner.started || inner.upstream_running {
                 return;
             }
             inner.upstream_running = true;
@@ -407,19 +417,37 @@ impl BackendHub {
     }
 
     async fn upstream_loop(self: &Arc<Self>) {
-        let mut backoff_ms: i64 = 500;
+        let client = match reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .read_timeout(Duration::from_secs(45))
+            .build()
+        {
+            Ok(client) => client,
+            Err(error) => {
+                eprintln!("Não foi possível iniciar a conexão de eventos do host: {error}");
+                return;
+            }
+        };
+        let mut backoff_ms: u64 = 500;
         loop {
             let (closing, started, host_url) = {
                 let inner = self.inner.lock().unwrap();
                 (inner.closing, inner.started, inner.host_url.clone())
             };
-            if closing || !started || host_url.is_none() {
+            if closing || !started {
                 break;
             }
-            let host_url = host_url.unwrap();
-            let host_token = self.inner.lock().unwrap().host_token.clone();
-            let last_id = self.inner.lock().unwrap().last_upstream_event_id.clone();
-            let client = reqwest::Client::new();
+            let Some(host_url) = host_url else {
+                if !self.ensure_host().await {
+                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                    backoff_ms = (backoff_ms * 2).min(10_000);
+                }
+                continue;
+            };
+            let (host_token, last_id) = {
+                let inner = self.inner.lock().unwrap();
+                (inner.host_token.clone(), inner.last_upstream_event_id.clone())
+            };
             let mut req = client
                 .get(format!("{}/events", host_url.trim_end_matches('/')))
                 .header("accept", "text/event-stream");
@@ -436,7 +464,7 @@ impl BackendHub {
             match result {
                 Ok(resp) if resp.status().as_u16() == 404 || resp.status().as_u16() == 501 => {
                     backoff_ms = 15_000;
-                    tokio::time::sleep(std::time::Duration::from_millis(backoff_ms as u64)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
                     continue;
                 }
                 Ok(resp) if resp.status().is_success() => {
@@ -451,14 +479,15 @@ impl BackendHub {
             }
             {
                 let inner = self.inner.lock().unwrap();
-                if inner.closing || !inner.started || inner.host_url.is_none() {
+                if inner.closing || !inner.started {
                     break;
                 }
             }
-            // Host caiu/reiniciou: esquece e tenta redescobrir/relançar.
-            self.forget_host();
-            let _ = self.ensure_host().await;
-            tokio::time::sleep(std::time::Duration::from_millis(backoff_ms.max(1) as u64)).await;
+            // Uma queda do SSE pode ocorrer com o mesmo host ainda saudável.
+            if !probe_host(&host_url, &host_token).await {
+                self.forget_host();
+            }
+            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
             backoff_ms = (backoff_ms * 2).min(10_000);
         }
     }
@@ -473,7 +502,9 @@ impl BackendHub {
                         event_type: &mut String,
                         event_id: &mut String,
                         data_lines: &mut Vec<String>| {
-            if data_lines.is_empty() && event_type.is_empty() {
+            if data_lines.is_empty() {
+                event_type.clear();
+                event_id.clear();
                 return;
             }
             let raw_data = data_lines.join("\n");

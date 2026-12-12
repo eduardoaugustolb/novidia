@@ -150,7 +150,7 @@ pub fn random_hex_token(bytes: usize) -> String {
 }
 
 impl BackendHub {
-    pub fn new(options: BackendHubOptions) -> Arc<Self> {
+    pub fn new(mut options: BackendHubOptions) -> Arc<Self> {
         let novidia_home = resolve_novidia_home(options.novidia_home.as_deref());
         let backend_file_path = options
             .backend_file_path
@@ -170,6 +170,8 @@ impl BackendHub {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .or_else(|| env.get("NOVIDIA_HOST_TOKEN").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+        options.host_url = host_url.clone();
+        options.host_token = host_token.clone();
         let snapshot_interval_ms = options.snapshot_interval_ms.unwrap_or(DEFAULT_SNAPSHOT_INTERVAL_MS);
         let heartbeat_interval_ms = options.heartbeat_interval_ms.unwrap_or(DEFAULT_HEARTBEAT_INTERVAL_MS);
         Arc::new(BackendHub {
@@ -496,9 +498,7 @@ impl BackendHub {
         self.inner.lock().unwrap().started = true;
         let _ = self.ensure_host().await;
         self.write_backend_file().await;
-        if self.inner.lock().unwrap().host_url.is_some() {
-            self.start_upstream_events_loop();
-        }
+        self.start_upstream_events_loop();
         if self.resolve_auto_update_mode() != "off" {
             let this = self.clone();
             tokio::spawn(async move {

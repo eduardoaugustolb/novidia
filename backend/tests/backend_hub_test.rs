@@ -87,3 +87,72 @@ async fn barramento_publica_reproduz_por_last_event_id_e_formata_sse() {
     hub.close(false).await;
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[tokio::test]
+async fn stream_volta_apos_falha_na_primeira_redescoberta_do_host() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    let (fixture, file) = temp_hub();
+    let home = file.parent().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let hub = BackendHub::new(BackendHubOptions {
+        host_url: Some(url),
+        novidia_home: Some(home.to_string_lossy().into_owned()),
+        auto_spawn_host: Some(false),
+        auto_update_mode: Some("off".to_string()),
+        ..Default::default()
+    });
+    drop(fixture);
+
+    let stream_requests = Arc::new(AtomicUsize::new(0));
+    let health_requests = Arc::new(AtomicUsize::new(0));
+    let app = axum::Router::new()
+        .route(
+            "/health",
+            axum::routing::get(move || {
+                let status = if health_requests.fetch_add(1, Ordering::SeqCst) < 2 {
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    axum::http::StatusCode::OK
+                };
+                async move { status }
+            }),
+        )
+        .route(
+            "/events",
+            axum::routing::get(move |headers: axum::http::HeaderMap| {
+                let first = stream_requests.fetch_add(1, Ordering::SeqCst) == 0;
+                async move {
+                    let frame = if first {
+                        "id: 90\nevent: assistant.delta\ndata: {\"text\":\"before\"}\n\n"
+                    } else if headers.contains_key("last-event-id") {
+                        "event: stale_cursor\ndata: {}\n\n"
+                    } else {
+                        "id: 1\nevent: assistant.delta\ndata: {\"text\":\"after\"}\n\n"
+                    };
+                    ([("content-type", "text/event-stream")], frame)
+                }
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    hub.start(None, None).await;
+
+    let observed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let events = hub.replay_after(0);
+            if events.iter().any(|event| event.data["text"] == "after") {
+                break events;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    hub.close(false).await;
+    server.abort();
+    let _ = std::fs::remove_dir_all(home);
+
+    let events = observed.expect("o hub deve recuperar a assinatura");
+    assert!(events.iter().any(|event| event.data["text"] == "before"));
+}

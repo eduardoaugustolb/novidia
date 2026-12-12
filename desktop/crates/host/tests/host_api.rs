@@ -328,6 +328,7 @@ async fn approval_mode_global_events_session_patch_delete_btw_diffs_e_terminal_o
         async move {
             let response = host
                 .request(reqwest::Method::GET, "/events")
+                .header("last-event-id", "10000")
                 .send()
                 .await
                 .expect("open global /events");

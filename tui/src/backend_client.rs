@@ -1582,7 +1582,6 @@ impl NovidiaBackendClient {
         let thread_closed = closed.clone();
         std::thread::spawn(move || {
             let mut backoff = base_ms;
-            let mut parser = SseFrameParser::new();
             'outer: loop {
                 if thread_closed.load(Ordering::Relaxed) {
                     break;
@@ -1592,7 +1591,9 @@ impl NovidiaBackendClient {
                 } else {
                     SseConnectionStatus::Connecting
                 };
-                let _ = tx.send(SseOut::Status(status));
+                if tx.send(SseOut::Status(status)).is_err() {
+                    break;
+                }
                 let agent = make_agent_sse();
                 let last_snapshot = *thread_last.lock().unwrap();
                 let mut req = agent
@@ -1613,6 +1614,7 @@ impl NovidiaBackendClient {
                             backoff = base_ms;
                             let _ = tx.send(SseOut::Status(SseConnectionStatus::Connected));
                             let _ = tx.send(SseOut::Connected);
+                            let mut parser = SseFrameParser::new();
                             let reader = resp.body_mut().as_reader();
                             let mut buffered = BufReader::new(reader);
                             let mut line = String::new();
@@ -1638,14 +1640,6 @@ impl NovidiaBackendClient {
                                         let _ = tx.send(SseOut::Error(e.to_string()));
                                         break;
                                     }
-                                }
-                            }
-                            for event in parser.feed_eof() {
-                                if let Some(id) = event.id {
-                                    *thread_last.lock().unwrap() = Some(id);
-                                }
-                                if tx.send(SseOut::Event(event)).is_err() {
-                                    break 'outer;
                                 }
                             }
                         }
@@ -1792,6 +1786,68 @@ fn is_time_pattern(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_sse_frame_does_not_advance_replay_cursor() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = NovidiaBackendClient::with_reconnect(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            1,
+            1,
+        );
+        let server = std::thread::spawn(move || {
+            let reply = |body: &str| {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut headers = String::new();
+                let mut reader = BufReader::new(&socket);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    headers.push_str(&line);
+                }
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+                headers.to_ascii_lowercase()
+            };
+            reply(concat!(
+                "id: 1\nevent: assistant.delta\ndata: {\"text\":\"hello\"}\n\n",
+                "id: 2\nevent: assistant.delta\ndata: {\"text\":\"wor"
+            ));
+            assert!(
+                reply("id: 2\nevent: assistant.delta\ndata: {\"text\":\"world\"}\n\n")
+                    .contains("last-event-id: 1\r\n")
+            );
+        });
+
+        let (tx, rx) = mpsc::channel();
+        let subscription = client.subscribe_events(tx);
+        let mut events = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while events.len() < 2 {
+            if let SseOut::Event(event) = rx
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap()
+            {
+                events.push(event);
+            }
+        }
+        subscription.close();
+        server.join().unwrap();
+        assert_eq!(events[0].id, Some(1));
+        assert_eq!(events[1].id, Some(2));
+        assert_eq!(events[1].data["text"], "world");
+    }
 
     #[test]
     fn summary_aliases_camelcase_do_host() {

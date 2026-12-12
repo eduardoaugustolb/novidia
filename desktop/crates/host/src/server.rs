@@ -236,6 +236,10 @@ impl HostState {
         kind: &str,
         data: Value,
     ) -> HostEvent {
+        let mut buffer = self
+            .global_events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let id = self.global_next_id.fetch_add(1, Ordering::SeqCst);
         let event = HostEvent {
             id,
@@ -244,30 +248,28 @@ impl HostState {
             data,
             created_at: now_timestamp(),
         };
-        {
-            let mut buffer = self
-                .global_events
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            buffer.push_back(event.clone());
-            while buffer.len() > self.config.max_buffered_events {
-                buffer.pop_front();
-            }
+        buffer.push_back(event.clone());
+        while buffer.len() > self.config.max_buffered_events {
+            buffer.pop_front();
         }
         let _ = self.global_tx.send(event.clone());
         event
     }
 
-    fn global_events_after(&self, after: Option<u64>) -> Vec<HostEvent> {
+    fn global_events_after(&self, after: Option<u64>) -> (u64, Vec<HostEvent>) {
         let buffer = self
             .global_events
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        buffer
+        let latest = self.global_next_id.load(Ordering::SeqCst) - 1;
+        // IDs são locais ao processo. Um cursor adiante pertence a outro host.
+        let after = after.filter(|cursor| *cursor <= latest).unwrap_or(0);
+        let replay = buffer
             .iter()
-            .filter(|event| after.is_none_or(|cursor| event.id > cursor))
+            .filter(|event| event.id > after)
             .cloned()
-            .collect()
+            .collect();
+        (latest, replay)
     }
 }
 
@@ -1073,19 +1075,18 @@ async fn global_events(
 ) -> Result<Sse<impl futures::Stream<Item = Result<Event, Infallible>>>, ApiError> {
     let after = last_event_id(&headers, query.as_deref());
     let receiver = state.global_tx.subscribe();
-    let replay = state.global_events_after(after);
-    let last_id = replay
-        .last()
-        .map(|event| event.id)
-        .unwrap_or_else(|| after.unwrap_or(0));
-    let live = tokio_stream::wrappers::BroadcastStream::new(receiver).filter_map(move |item| {
-        futures::future::ready(match item {
-            Ok(event) if event.id > last_id => {
-                Some(Ok::<Event, Infallible>(to_host_sse_event(&event)))
-            }
-            _ => None,
-        })
-    });
+    let (last_id, replay) = state.global_events_after(after);
+    let live = tokio_stream::wrappers::BroadcastStream::new(receiver)
+        // Fecha o stream quando o consumidor fica para trás para que ele
+        // possa reconectar com o último ID recebido e pedir replay.
+        .take_while(|item| futures::future::ready(item.is_ok()))
+        .filter_map(move |item| {
+            futures::future::ready(
+                item.ok()
+                    .filter(|event| event.id > last_id)
+                    .map(|event| Ok::<Event, Infallible>(to_host_sse_event(&event))),
+            )
+        });
     let replay_stream = futures::stream::iter(
         replay
             .into_iter()
