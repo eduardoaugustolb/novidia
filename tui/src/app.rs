@@ -1285,6 +1285,13 @@ impl AppInner {
             .editor
             .as_ref()
             .is_some_and(|rc| rc.borrow().is_showing_autocomplete());
+        // Esc cancela a geração em andamento (o hint do composer promete
+        // isso; antes só o Ctrl+C tinha esse caminho). Não vale com o
+        // autocomplete aberto, onde Esc fecha o menu no editor.
+        if data == "\x1b" && self.running && !editor_showing {
+            self.cancel_running_generation();
+            return InputListenerResult::Consume;
+        }
         if scroll_not_end && (matches_key(data, "alt+b") || (data == "\x1b" && !editor_showing)) {
             if let Some(scroll) = &self.scroll {
                 scroll.borrow_mut().scroll_to_end();
@@ -1302,18 +1309,7 @@ impl AppInner {
         }
         if is_ctrl_c {
             if self.running {
-                let client = self.client.clone();
-                let sid = self.session.id.clone();
-                std::thread::spawn(move || {
-                    let _ = client.cancel_session(&sid);
-                });
-                self.running = false;
-                if let Some(loader) = &self.loader {
-                    loader.borrow_mut().stop();
-                }
-                self.loader = None;
-                self.write_log_line("Generation cancelled.");
-                self.sync_pi_status();
+                self.cancel_running_generation();
             } else {
                 self.closed = true;
                 quit.store(true, Ordering::Relaxed);
@@ -1321,6 +1317,22 @@ impl AppInner {
             return InputListenerResult::Consume;
         }
         InputListenerResult::Pass
+    }
+
+    fn cancel_running_generation(&mut self) {
+        let client = self.client.clone();
+        let sid = self.session.id.clone();
+        std::thread::spawn(move || {
+            let _ = client.cancel_session(&sid);
+        });
+        self.running = false;
+        self.pending_turn = None;
+        if let Some(loader) = &self.loader {
+            loader.borrow_mut().stop();
+        }
+        self.loader = None;
+        self.write_log_line("Generation cancelled.");
+        self.sync_pi_status();
     }
 
     fn toggle_tool_groups(&mut self) {

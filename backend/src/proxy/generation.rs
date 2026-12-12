@@ -219,9 +219,14 @@ pub async fn run_generation(
     reset: Option<GenReset>,
     options: &RunOptions,
 ) -> Result<Completion, UpstreamError> {
-    run_generation_inner(deps, lease, model, payload_in, signal, sink, reset, options)
+    let result = run_generation_inner(deps, lease.clone(), model, payload_in, signal, sink, reset, options)
         .await
-        .map_err(GenError::into_upstream)
+        .map_err(GenError::into_upstream);
+    // Libera o slot do gate já: o lease também circula em Arcs retidos
+    // (voo guardado para reuso), e o Drop só rodaria quando o último
+    // clone morresse, prendendo o in_flight por até 30 segundos.
+    lease.release();
+    result
 }
 
 #[allow(clippy::too_many_arguments)]

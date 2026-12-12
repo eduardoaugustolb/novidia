@@ -1121,19 +1121,18 @@ impl TuiAltScreen {
             .or_else(|| self.press_info.as_ref().and_then(|p| p.target.clone()))
         {
             let local = super::tui::retarget_mouse_event(&target, &ev);
+            let was_release = ev.typ == TuiMouseEventType::Release;
             if let Some((result, dispatch_target)) =
                 self.dispatch_to_component(target.component_id, &local)
             {
-                let was_release = ev.typ == TuiMouseEventType::Release;
                 self.apply_mouse_result(result, dispatch_target, &local, true);
-                if was_release {
-                    self.maybe_synthesize_click(&target, &ev);
-                    self.mouse_capture = None;
-                    self.press_info = None;
-                }
-                return;
             }
-            if ev.typ == TuiMouseEventType::Release {
+            if was_release {
+                // O clique é sintetizado mesmo quando o componente não
+                // trata Release (retorno None): componentes que só tratam
+                // Press/Click, como o header do grupo de tools, dependem
+                // dessa síntese para receber o Click.
+                self.maybe_synthesize_click(&target, &ev);
                 self.mouse_capture = None;
                 self.press_info = None;
             }
@@ -1334,7 +1333,11 @@ impl TuiAltScreen {
         for hit in frame {
             let mut local = ev.clone();
             local.x = ev.screen_x.saturating_sub(hit.x);
-            local.y = ev.screen_y.saturating_sub(hit.y) + hit.line_offset;
+            // Sem somar hit.line_offset: o ScrollView já soma o scroll_top
+            // no próprio handle_mouse. Somar aqui dobrava o deslocamento e
+            // cliques dentro do conteúdo rolado caíam fora das faixas dos
+            // componentes filhos (ex.: header do grupo de tools).
+            local.y = ev.screen_y.saturating_sub(hit.y);
             local.width = hit.width;
             local.height = hit.height;
             if let Some((result, target)) = self.dispatch_to_component(hit.id, &local) {
@@ -2443,6 +2446,45 @@ mod tests {
         // Linha curta mantém o reset anexado.
         let short = apply_line_resets_line("oi", 20);
         assert!(short.ends_with(SEGMENT_RESET), "{short:?}");
+    }
+
+    #[test]
+    fn clique_no_header_do_grupo_alterna_expansao_mesmo_rolado() {
+        use crate::app::ToolCallGroup;
+        let (mut alt, _out) = test_alt(8);
+        // 30 linhas de preenchimento antes do grupo: header fora do topo do
+        // conteúdo (scroll_top > 0), como numa sessão longa real.
+        let mut history = Container::new();
+        for i in 0..30 {
+            history.add_child(Box::new(Text::new(&format!("filler {i}"), 0, 0)));
+        }
+        let group = ToolCallGroup::new(false, Rc::new(|| {}));
+        group.borrow_mut().append("detalhe-da-tool", "call");
+        history.add_child(Box::new(Shared(group.clone())));
+        let scroll = ScrollView::new(
+            Box::new(history),
+            super::super::components::scroll_view::ScrollViewOptions {
+                follow: super::super::components::scroll_view::FollowMode::End,
+                primary: true,
+                ..Default::default()
+            },
+        );
+        alt.set_layout_root(Box::new(scroll));
+        alt.start();
+        alt.render_now(false);
+        assert!(!group.borrow().expanded);
+        // Linha da tela onde o header aparece no frame anterior.
+        let row = alt
+            .previous_screen
+            .iter()
+            .position(|l| l.contains("tool call"))
+            .expect("header do grupo visível no frame");
+        let y = row + 1; // SGR é 1-based
+        alt.process_input_now(&format!("\x1b[<0;2;{y}M"));
+        alt.process_input_now(&format!("\x1b[<0;2;{y}m"));
+        alt.render_now(false);
+        assert!(group.borrow().expanded, "clique no header deveria expandir (scroll_top={})", alt.previous_screen.len());
+        alt.stop();
     }
 
     #[test]

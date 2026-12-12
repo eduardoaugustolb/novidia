@@ -33,6 +33,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Fixed
 
+- Pressing Esc now cancels the running generation in the TUI, as the composer hint promises. Before, only Ctrl+C cancelled.
+- Clicking a tool group header now toggles its expansion in scrolled sessions. The click synthesis was skipped when the release had no handler, and the scroll offset was being counted twice in mouse dispatch.
+- Dashboard in flight counts per profile now drop as soon as a generation ends, instead of lingering while the finished flight sits in the reuse window.
 - Generations now finish as soon as the model sends its finish reason instead of waiting for the transport stream to close, which could hang in flight and hold the profile busy long after the answer was complete.
 - Role based page locators now return matches again. The predicate query builder was missing its return statement, so the chat textbox and Send button never matched and every Playground generation stalled waiting for elements.
 - Playground pages no longer fail with ERR_HTTP2_PROTOCOL_ERROR after restoring a saved session. Bot sensor cookies are now filtered out during restore because the server validates them against the browser session that created them, and every account now gets its own isolated browser context instead of sharing the default one.
