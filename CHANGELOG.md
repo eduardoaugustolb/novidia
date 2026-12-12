@@ -43,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Fixed
 
+- `serve` loads all local profiles at startup when no account selection is configured, including installations without a `default` profile. It loads configured NVIDIA keys so the dashboard can switch sources live, and applies the saved Chromium device-mask settings at startup.
 - Desktop agents receive goal criteria and metrics, retain turn instructions on context overflow retries, and treat commands terminated by signals as failures.
 - Loop warnings now guide the desktop agent back to the task. Goal mode allows one recovery round with tools within the existing turn budget.
 

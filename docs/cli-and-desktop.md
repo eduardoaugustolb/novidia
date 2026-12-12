@@ -112,7 +112,7 @@ Built in Rust with **gpUI** (no Electron, no embedded browser), using the [Novid
 - **Integrated PTY terminal:** real PTY instances (`novidia-terminal`, up to 8 per host) with resize support, continuous input and output streaming.
 - **GitHub-style activity heatmap:** a `53×7` week grid in the **Atividade** (Activity) tab, with a toggle between **Gerações** (Generations) and **Tokens**, interactive day selection and a 5-level intensity scale.
 - **Workspace tools and context:** DockKit with a real file browser, a **Trajetória** (Trajectory) view, a window usage meter (`ContextMeter`), instant `/` and `@` popups, a native Markdown renderer and collapsible `<think>` blocks, plus the NVIDIA proxy monitoring tabs.
-- **Profiles and keys at boot:** when starting the shared backend, the app uses `--all-accounts --nvidia-api`, loading all profiles from `.playground/accounts` and the keys from `.playground/keys.env`. Disable with `NOVIDIA_BACKEND_ALL_ACCOUNTS=0` and/or `NOVIDIA_BACKEND_NVIDIA_API=0`.
+- **Profiles and keys at boot:** when starting the shared backend, the app uses `--all-accounts --nvidia-api`, loading all profiles from `.playground/accounts` and the keys from `.playground/keys.env`. Set `NOVIDIA_BACKEND_ALL_ACCOUNTS=0` to allow `PLAYGROUND_ACCOUNTS` to select profiles. If the list is unset, all local profiles are loaded. Set `NOVIDIA_BACKEND_NVIDIA_API=0` to disable API keys at boot.
 
 ## `novidia` Binary and IDE Integration (ACP)
 

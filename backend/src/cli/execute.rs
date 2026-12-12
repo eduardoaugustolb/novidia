@@ -383,48 +383,36 @@ async fn run_serve(parsed: &super::ParsedArgs, root: &Path, db_path: &Path) -> R
     if parsed.all_accounts && !parsed.selected_accounts.is_empty() {
         return Err(format!("Use --all-accounts ou --account, uma opção por vez.\n{help_hint}"));
     }
-    let env_accounts_set = std::env::var("PLAYGROUND_ACCOUNTS").is_ok();
-    let mut names: Vec<String> = if !parsed.selected_accounts.is_empty() {
-        parsed.selected_accounts.clone()
-    } else if parsed.all_accounts {
-        Vec::new()
+    let found = if parsed.all_accounts {
+        local_accounts(root)?
+    } else if !parsed.selected_accounts.is_empty() {
+        require_local_accounts(root, parsed.selected_accounts.iter().map(String::as_str))?
+    } else if let Ok(accounts) = std::env::var("PLAYGROUND_ACCOUNTS") {
+        require_local_accounts(root, accounts.split(',').map(str::trim))?
     } else {
-        std::env::var("PLAYGROUND_ACCOUNTS")
-            .unwrap_or_else(|_| "default".to_string())
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .collect()
+        local_accounts(root)?
     };
-    if parsed.all_accounts {
-        names = local_accounts(root)?;
-    }
-    let mut profiles: Vec<String> = Vec::new();
-    for n in names {
-        if !profiles.contains(&n) {
-            profiles.push(n);
-        }
-    }
-    let mut found: Vec<String> = Vec::new();
-    for name in &profiles {
-        state_for(root, name)?;
-        if has_local_account(root, name)? {
-            found.push(name.clone());
-        } else if !parsed.all_accounts && (!parsed.selected_accounts.is_empty() || env_accounts_set) {
-            return Err(format!("Perfil não encontrado. Execute novidia-backend login --account {name}."));
-        }
-    }
-
-    let (device_mask, rotation) = if parsed.core_mode {
-        (true, true)
-    } else {
-        runtime_settings(db_path)
-    };
-    let _ = rotation;
 
     if !parsed.core_mode {
-        return run_supervisor_serve(parsed, root, found).await;
+        return run_supervisor_serve(parsed, root).await;
     }
-    run_core_serve(parsed, root, db_path, found, device_mask).await
+    run_core_serve(parsed, root, db_path, found).await
+}
+
+fn require_local_accounts<'a>(
+    root: &Path,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    for name in names {
+        if !has_local_account(root, name)? {
+            return Err(format!("Perfil não encontrado. Execute novidia-backend login --account {name}."));
+        }
+        if !found.iter().any(|existing| existing == name) {
+            found.push(name.to_owned());
+        }
+    }
+    Ok(found)
 }
 
 async fn run_core_serve(
@@ -432,11 +420,13 @@ async fn run_core_serve(
     root: &Path,
     db_path: &Path,
     found: Vec<String>,
-    device_mask: bool,
 ) -> Result<i32, String> {
     let env = process_env();
-    let api_sources = if parsed.nvidia_api {
-        crate::proxy::transports::nvidia_api::load_nvidia_api_sources(&env).await
+    let auto_api = !crate::http::settings::env_flag_disabled(
+        env.get("NOVIDIA_BACKEND_NVIDIA_API").map(String::as_str),
+    );
+    let api_sources = if parsed.nvidia_api || auto_api {
+        crate::proxy::keys::load_key_sources(&env).await
     } else {
         Vec::new()
     };
@@ -449,9 +439,10 @@ async fn run_core_serve(
     }
     mkdir_700(root)?;
     let state = Arc::new(open_dashboard_state(db_path));
+    let (device_mask, rotation) = runtime_settings(db_path);
     let options = launch_base(parsed.headed);
     let shared = SharedBrowser::new(options.clone(), device_mask);
-    let configuration_rows = browser_configuration(parsed.headed, device_mask, true);
+    let configuration_rows = browser_configuration(parsed.headed, device_mask, rotation);
     let dashboard = Arc::new(CliDashboard {
         root: root.to_path_buf(),
         repo_root: repo_root(),
@@ -498,7 +489,6 @@ async fn run_core_serve(
 async fn run_supervisor_serve(
     parsed: &super::ParsedArgs,
     root: &Path,
-    _found: Vec<String>,
 ) -> Result<i32, String> {
     let repo = repo_root();
     mkdir_700(root)?;

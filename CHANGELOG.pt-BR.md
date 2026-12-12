@@ -43,6 +43,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- `serve` carrega todos os perfis locais no rodízio ao iniciar sem uma seleção de contas, inclusive em instalações sem o perfil `default`. Também carrega as chaves NVIDIA configuradas para permitir a troca de origens pelo painel em tempo real e aplica as preferências salvas de máscara do Chromium na inicialização.
 - O agente desktop recebe critérios e métricas da meta, preserva as instruções do turno ao tentar novamente após excesso de contexto e reconhece comandos encerrados por sinal como falhas.
 - Os avisos de repetição orientam o agente desktop a retomar a tarefa. O modo Goal permite uma rodada de recuperação com ferramentas dentro do limite do turno.
 

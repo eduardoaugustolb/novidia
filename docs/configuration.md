@@ -12,7 +12,7 @@ This page lists every environment variable checked in the code, multi-account ma
 | --- | --- | --- |
 | `PLAYGROUND_PORT` | `8788` | Local server port on `127.0.0.1` |
 | `PLAYGROUND_STATE_DIR` | `.playground/` | State directory, profiles, keys, and `dashboard.sqlite` |
-| `PLAYGROUND_ACCOUNTS` | `default` | Profiles to load on `serve`, comma-separated |
+| `PLAYGROUND_ACCOUNTS` | All local profiles | Profiles to load on `serve`, comma-separated |
 | `PLAYGROUND_CONCURRENCY` | Max. between `2` and the number of profiles | Global concurrency across connections |
 | `PLAYGROUND_MODEL_CONCURRENCY` | `1` | Concurrency per model on each connection |
 | `PLAYGROUND_ACCOUNT_CONCURRENCY` | `1` with multiple connections | Simultaneous generations per account or key |
@@ -119,7 +119,7 @@ The account email is read from the `__ngc_ui` cookie (with a fallback to the Pla
 
 ## Hot sync of API keys
 
-With `--nvidia-api`, Novidia reads `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, etc. from the environment and also from the file pointed to by `PLAYGROUND_KEYS_FILE` (default `.playground/keys.env`, which takes precedence and can be edited without restarting the server):
+On `serve`, Novidia reads `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, etc. from the environment and also from the file pointed to by `PLAYGROUND_KEYS_FILE` (default `.playground/keys.env`, which takes precedence and can be edited without restarting the server). The dashboard controls which sources handle new requests and preserves the selection across restarts. Set `NOVIDIA_BACKEND_NVIDIA_API=0` to disable automatic key loading. Use `--nvidia-api` to request it explicitly.
 
 ```sh
 mkdir -p -m 700 .playground

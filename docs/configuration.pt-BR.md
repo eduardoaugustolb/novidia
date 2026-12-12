@@ -12,7 +12,7 @@ Esta página lista todas as variáveis de ambiente verificadas no código, o ger
 | --- | --- | --- |
 | `PLAYGROUND_PORT` | `8788` | Porta do servidor local em `127.0.0.1` |
 | `PLAYGROUND_STATE_DIR` | `.playground/` | Diretório de estado, perfis, chaves e `dashboard.sqlite` |
-| `PLAYGROUND_ACCOUNTS` | `default` | Perfis a carregar no `serve`, separados por vírgula |
+| `PLAYGROUND_ACCOUNTS` | Todos os perfis locais | Perfis a carregar no `serve`, separados por vírgula |
 | `PLAYGROUND_CONCURRENCY` | Máx. entre `2` e nº de perfis | Concorrência global entre conexões |
 | `PLAYGROUND_MODEL_CONCURRENCY` | `1` | Concorrência por modelo em cada conexão |
 | `PLAYGROUND_ACCOUNT_CONCURRENCY` | `1` com várias conexões | Gerações simultâneas por conta ou chave |
@@ -119,7 +119,7 @@ O email da conta é lido do cookie `__ngc_ui` (com fallback para o `localStorage
 
 ## Sincronização a quente de API Keys
 
-Com `--nvidia-api`, o Novidia lê `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, etc. do ambiente e também do arquivo apontado por `PLAYGROUND_KEYS_FILE` (padrão `.playground/keys.env`, que tem precedência e pode ser editado sem reiniciar o servidor):
+Ao iniciar com `serve`, o Novidia lê `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, etc. do ambiente e também do arquivo apontado por `PLAYGROUND_KEYS_FILE` (padrão `.playground/keys.env`, que tem precedência e pode ser editado sem reiniciar o servidor). O painel controla quais origens atendem novas requisições, e a seleção é preservada após reiniciar. Defina `NOVIDIA_BACKEND_NVIDIA_API=0` para desativar a carga automática de chaves. Use `--nvidia-api` para solicitá-la explicitamente.
 
 ```sh
 mkdir -p -m 700 .playground
