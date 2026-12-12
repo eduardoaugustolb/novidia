@@ -1383,7 +1383,7 @@ impl RuntimeAgentLauncher {
                     .current_goal_id
                     .and_then(|id| state.goals.iter().find(|goal| goal.id == id))
                     .filter(|goal| matches!(goal.status, novidia_planner::GoalStatus::Active))
-                    .map(|goal| goal.objective.clone())
+                    .map(crate::planner::goal_context)
             };
             let loop_instance = AgentLoop::new(
                 Arc::new(context_sink),

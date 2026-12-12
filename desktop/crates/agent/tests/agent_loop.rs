@@ -999,3 +999,108 @@ async fn interrupted_partial_stream_is_never_replayed() {
     assert!(matches!(result, Err(novidia_agent::AgentError::PartialStream(_))));
     assert_eq!(provider.request_count(), 1);
 }
+
+#[tokio::test]
+async fn goal_recovery_keeps_tools_available_but_duplicates_blocked() {
+    for (command, reason, executions) in [
+        ("./verify.sh", FinishReason::Completed, 3),
+        ("./check.sh", FinishReason::ToolLoop, 2),
+    ] {
+        let mut responses: Vec<_> = (1..=5)
+            .map(|id| {
+                let cmd = if id == 5 { command } else { "./check.sh" };
+                vec![ProviderEvent::ToolCall {
+                    call: ToolCall::new(id.to_string(), "bash", json!({"command": cmd})),
+                }]
+            })
+            .collect();
+        responses.push(vec![ProviderEvent::TextDelta {
+            text: "Resultado da verificação".to_owned(),
+        }]);
+        let provider = Arc::new(FakeProvider::new(responses));
+        let counter = Arc::new(AtomicUsize::new(0));
+        let registry = novidia_agent::ToolRegistry::new();
+        registry.register(fake_shell(counter.clone())).expect("shell");
+        let outcome = AgentLoop::new(
+            Arc::new(MemorySession::new()),
+            provider.clone(),
+            registry,
+            Policy::Auto,
+        )
+        .with_config(AgentLoopConfig {
+            goal: Some("Verificar a mudança".to_owned()),
+            ..Default::default()
+        })
+        .run()
+        .await
+        .expect("recovery");
+        assert_eq!(outcome.reason, reason);
+        assert_eq!(counter.load(Ordering::SeqCst), executions);
+        let requests = provider.requests();
+        assert!(!requests[4].tools.is_empty());
+        for cue in ["Retome o objetivo agora", "Objetivo atual da sessão: Verificar a mudança"] {
+            assert!(requests[4].messages.iter().any(|message| {
+                message.role == Role::System && message.text().contains(cue)
+            }));
+        }
+        assert_eq!(requests[5].tools.is_empty(), executions == 2);
+        assert!(requests[5].messages.iter().all(|message| {
+            !message.text().contains("Retome o objetivo agora")
+        }));
+    }
+}
+
+#[tokio::test]
+async fn overflow_preserves_request_goal_and_parallel_tool_results() {
+    let session = MemorySession::new();
+    for message in [
+        ChatMessage::user("antigo"),
+        ChatMessage::assistant("anterior"),
+        ChatMessage::user("Verifique ambos"),
+    ] {
+        session.append(message).await.expect("append");
+    }
+    let provider = Arc::new(FakeProvider::scripted([
+        vec![
+            Ok(ProviderEvent::ToolCall { call: ToolCall::new("a", "echo", json!({"text":"A"})) }),
+            Ok(ProviderEvent::ToolCall { call: ToolCall::new("b", "echo", json!({"text":"B"})) }),
+            Ok(ProviderEvent::Done),
+        ],
+        vec![Err(novidia_agent::ProviderError::Request("context_length".into()))],
+        vec![Ok(ProviderEvent::TextDelta { text: "A e B".into() }), Ok(ProviderEvent::Done)],
+    ].into()));
+    let registry = novidia_agent::ToolRegistry::new();
+    registry.register(echo_tool(Arc::default())).expect("echo");
+    AgentLoop::new(Arc::new(session), provider.clone(), registry, Policy::Auto)
+        .with_config(AgentLoopConfig { goal: Some("Validar".into()), ..Default::default() })
+        .run().await.expect("retry");
+    let requests = provider.requests();
+    let retry = &requests[2].messages;
+    assert_eq!(retry.iter().map(|m| m.role).collect::<Vec<_>>(),
+        [Role::User, Role::Assistant, Role::Tool, Role::Tool, Role::System]);
+    assert_eq!(retry[0].text(), "Verifique ambos");
+    assert!(retry[4].text().contains("Objetivo atual da sessão: Validar"));
+    assert!(retry[4].text().contains("apenas para consultar"));
+}
+
+#[tokio::test]
+async fn signal_metadata_marks_command_as_failed() {
+    let registry = novidia_agent::ToolRegistry::new();
+    registry.register(Arc::new(FunctionTool::new(
+        "bash", "Shell", json!({"type":"object"}), false,
+        |_, _| async {
+            let mut output = ToolOutput::text("terminated");
+            output.metadata.insert("data".into(), json!({"exitCode": null, "signal": "15"}));
+            Ok(output)
+        },
+    ))).expect("shell");
+    let provider = Arc::new(FakeProvider::new(vec![
+        vec![ProviderEvent::ToolCall { call: ToolCall::new("a", "bash", json!({})) }],
+        vec![ProviderEvent::TextDelta { text: "Interrompido".into() }],
+    ]));
+    let session = MemorySession::new();
+    AgentLoop::new(Arc::new(session.clone()), provider, registry, Policy::Auto)
+        .run().await.expect("run");
+    let history = session.history().await.expect("history");
+    assert!(matches!(&history[1].content[0], ContentBlock::ToolResult { result } if result.is_error));
+}

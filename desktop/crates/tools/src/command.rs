@@ -168,7 +168,8 @@ impl Tool for RunCommandTool {
         }
         if content.trim().is_empty() {
             content = match exit_code {
-                Some(0) | None => "(Command succeeded with no output.)".to_owned(),
+                Some(0) => "(Command succeeded with no output.)".to_owned(),
+                None => String::new(),
                 Some(code) => format!("(Command exited with code {code} and no output.)"),
             };
         } else {
@@ -179,7 +180,11 @@ impl Tool for RunCommandTool {
                 content.push_str(&format!("\n[exit code: {code}]"));
             }
         }
-        let rtk_enabled = ctx.rtk().is_enabled();
+        let signal = status_signal(&status);
+        if let Some(number) = &signal {
+            content.push_str(&format!("\n[command terminated by signal: {number}]"));
+        }
+        let rtk_enabled = ctx.rtk().is_enabled() && signal.is_none();
         let (final_content, rtk_json) = if rtk_enabled {
             let compressed =
                 crate::rtk::compress_command_output(&args.command, exit_code, &content);
@@ -222,7 +227,7 @@ impl Tool for RunCommandTool {
             json!({
                 "cwd": relative_to_root(&workdir, ctx.root()),
                 "exitCode": exit_code,
-                "signal": status_signal(&status),
+                "signal": signal,
                 "timedOut": false,
                 "timeoutMs": timeout_ms,
                 "description": args.description,

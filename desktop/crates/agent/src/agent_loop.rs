@@ -181,6 +181,8 @@ impl AgentLoop {
         let mut executed_calls: Vec<HashSet<String>> = Vec::new();
         let mut looping_rounds = 0usize;
 
+        let goal = self.config.goal.as_deref().map(str::trim).filter(|g| !g.is_empty());
+        let mut recovering = false;
         for iteration in 1..=max_iterations {
             if self.cancellation.is_cancelled() {
                 self.emit_finished(FinishReason::Cancelled).await?;
@@ -198,6 +200,7 @@ impl AgentLoop {
             }
 
             let mut history = self.session.history().await?;
+            let history_len = history.len();
             if truncations > 0 {
                 if !partial_answer.is_empty() {
                     history.push(ChatMessage::assistant(partial_answer.clone()));
@@ -211,28 +214,25 @@ impl AgentLoop {
                     "Respeite o escopo do pedido. Se a ação anunciada foi solicitada, execute-a com a próxima ferramenta. Atualize as tarefas deste turno com o resultado real. Se alguma depender do usuário, marque-a como bloqueada e explique o motivo.",
                 ));
             }
-            if stalled_rounds >= 2 {
+            if recovering || looping_rounds >= 4 {
+                history.push(ChatMessage::system(RECOVERY_PROMPT));
+            } else if stalled_rounds >= 2 || blocked_rounds > 0 {
                 history.push(ChatMessage::system(
-                    "As últimas rodadas de ferramentas repetiram observações ou falharam sem progresso. Use a evidência já obtida. Se ainda faltar algo, escolha uma ação materialmente diferente ou explique o bloqueio específico. Não declare trabalho ou verificações que não ocorreram.",
+                    "As últimas tentativas ficaram sem progresso. Confira o erro e as ferramentas disponíveis. Retome o objetivo a partir do último resultado confirmado e execute uma ação diferente que resolva a causa ou avance outra etapa independente.",
                 ));
-            }
-            if looping_rounds >= 2 {
-                history.push(ChatMessage::system(loop_coaching_message(looping_rounds)));
+            } else if looping_rounds >= 2 {
+                history.push(ChatMessage::system(
+                    "As últimas chamadas repetem quase a mesma consulta. Identifique o que já sabe e qual fato ainda falta para avançar. Busque esse fato em outra fonte ou inspecione a estrutura dos dados antes de consultar campos. Se já tem a resposta, execute a próxima etapa do objetivo.",
+                ));
             }
             if self.config.plan_mode {
                 history.push(ChatMessage::system(
                     "Plan mode: investigate with read-only actions and propose a concrete implementation plan. Do not modify files or other state.",
                 ));
             }
-            if let Some(goal) = self
-                .config
-                .goal
-                .as_deref()
-                .map(str::trim)
-                .filter(|goal| !goal.is_empty())
-            {
+            if let Some(goal) = goal {
                 history.push(ChatMessage::system(format!(
-                    "Objetivo atual da sessão: {goal}. Trabalhe para concluí-lo ao longo da sessão: registre avanços com a tool progress somente com evidência real, declare bloqueios específicos quando travar e só considere o objetivo cumprido com evidência verificável."
+                    "Objetivo atual da sessão: {goal}. Trabalhe para concluí-lo ao longo da sessão.\nUse progress com target=goal apenas para consultar a meta, se disponível. Considere os resultados mais recentes das ferramentas ao avaliar os critérios, continue pelas etapas viáveis quando uma abordagem falhar e só considere o objetivo cumprido com evidência verificável."
                 )));
             }
             let mut tools = self.tools.schemas();
@@ -244,7 +244,7 @@ impl AgentLoop {
                 tools,
             };
 
-            let reply = match self.stream_with_retry(request).await {
+            let reply = match self.stream_with_retry(request, history_len).await {
                 Err(AgentError::OutputLimit { partial, .. }) if truncations < 2 => {
                     partial_answer.push_str(&partial);
                     truncations += 1;
@@ -376,7 +376,13 @@ impl AgentLoop {
             } else {
                 looping_rounds + 1
             };
-            if blocked_rounds >= 2 || stalled_rounds >= 4 {
+            let limit_reached = blocked_rounds >= 2 || stalled_rounds >= 4;
+            if limit_reached && goal.is_some() && !recovering && iteration < max_iterations {
+                // Uma rodada com ferramentas, mantendo os bloqueios e o orçamento do turno.
+                recovering = true;
+                continue;
+            }
+            if limit_reached || (recovering && !made_progress) {
                 return self
                     .finish_with_conclusion(
                         FinishReason::ToolLoop,
@@ -385,6 +391,7 @@ impl AgentLoop {
                     )
                     .await;
             }
+            recovering = false;
         }
 
         self.finish_with_conclusion(
@@ -398,6 +405,7 @@ impl AgentLoop {
     async fn stream_with_retry(
         &self,
         mut request: ChatRequest,
+        history_len: usize,
     ) -> Result<Option<(String, Vec<ToolCall>)>, AgentError> {
         let mut transient_attempts: u32 = 0;
         let mut empty_attempts: u32 = 0;
@@ -442,7 +450,7 @@ impl AgentLoop {
                         {
                             overflow_attempts += 1;
                             let recovered = self
-                                .recover_context_overflow(&mut request.messages, overflow_attempts)
+                                .recover_context_overflow(&mut request.messages, overflow_attempts, history_len)
                                 .await?;
                             if !recovered {
                                 return Err(AgentError::Provider(error));
@@ -460,15 +468,18 @@ impl AgentLoop {
         &self,
         messages: &mut Vec<ChatMessage>,
         attempt: u32,
+        history_len: usize,
     ) -> Result<bool, AgentError> {
         if attempt == 1
             && let Some(compactor) = &self.compactor
             && let Ok(outcome) = compactor
-                .compact(self.session.as_ref(), messages.clone(), Some(&self.provider))
+                .compact(self.session.as_ref(), messages[..history_len].to_vec(), Some(&self.provider))
                 .await
             && outcome.compacted
         {
-            *messages = self.session.history().await?;
+            let mut compacted = self.session.history().await?;
+            compacted.extend(messages.drain(history_len..));
+            *messages = compacted;
             return Ok(true);
         }
 
@@ -480,19 +491,18 @@ impl AgentLoop {
             return Ok(true);
         }
 
-        // Último recurso: remove mensagens intermediárias antigas preservando sistema e cauda.
-        if messages.len() > 4 {
-            let sys_count = messages
-                .iter()
-                .take_while(|m| m.role == Role::System)
-                .count();
-            let drop_until = (messages.len() - 2).max(sys_count);
-            if drop_until > sys_count {
-                messages.drain(sys_count..drop_until);
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        // Preserve o pedido, as instruções e a última troca completa com as ferramentas.
+        let user = messages.iter().rposition(|m| m.role == Role::User);
+        let assistant = messages.iter().rposition(|m| m.role == Role::Assistant);
+        let tail = assistant.filter(|&i| user.is_none_or(|u| i > u)).unwrap_or(messages.len());
+        let before = messages.len();
+        let mut index = 0;
+        messages.retain(|message| {
+            let keep = message.role == Role::System || Some(index) == user || index >= tail;
+            index += 1;
+            keep
+        });
+        Ok(messages.len() < before)
     }
 
     async fn sleep_with_cancel(&self, delay: Duration) -> bool {
@@ -559,7 +569,7 @@ impl AgentLoop {
             Ok(ToolCallResult::failure(
                 call.id.clone(),
                 vec![ContentBlock::text(
-                    "Chamada repetida bloqueada pelo harness. Use os resultados anteriores ou tente outra abordagem.",
+                    "Chamada repetida bloqueada pelo harness. Reaproveite o resultado anterior e avance por outro caminho dentro do escopo autorizado.",
                 )],
             ))
         } else {
@@ -629,10 +639,11 @@ impl AgentLoop {
             Ok(output) => {
                 let mut result = ToolCallResult::success(call.id.clone(), output.content);
                 if matches!(call.name.as_str(), "bash" | "run_command") {
-                    result.is_error = output.metadata.get("data")
-                        .and_then(|data| data.get("exitCode"))
-                        .and_then(Value::as_i64)
-                        .is_some_and(|code| code != 0);
+                    result.is_error = output.metadata.get("data").is_some_and(|data| {
+                        data.get("exitCode").and_then(Value::as_i64).is_some_and(|code| code != 0)
+                            || data.get("signal").is_some_and(|signal| !signal.is_null())
+                            || data.get("timedOut").and_then(Value::as_bool) == Some(true)
+                    });
                 }
                 result.metadata = output.metadata;
                 Ok(result)
@@ -770,13 +781,14 @@ impl AgentLoop {
             return None;
         }
         let mut history = self.session.history().await.ok()?;
+        let history_len = history.len();
         history.push(ChatMessage::system(CONCLUSION_PROMPT));
         let request = ChatRequest {
             model: self.config.model.clone(),
             messages: history,
             tools: Vec::new(),
         };
-        match self.stream_with_retry(request).await {
+        match self.stream_with_retry(request, history_len).await {
             Ok(Some((text, _tool_calls))) => Some(text),
             _ => None,
         }
@@ -808,18 +820,7 @@ const LOOP_SIMILARITY_THRESHOLD: f64 = 0.75;
 /// termination: the model concludes from the evidence already gathered.
 const CONCLUSION_PROMPT: &str = "Orçamento de rodadas encerrado pelo harness. Sem ferramentas nesta rodada: conclua com base apenas na evidência já obtida — o que foi feito, o que foi verificado (com os resultados reais) e o que ficou pendente ou bloqueado, e por quê. Não declare trabalho ou verificações que não ocorreram.";
 
-/// Escalating coaching injected when executed calls keep resembling each
-/// other. Teaches the method to break out of the loop instead of guessing
-/// another cosmetic variation of the same probe.
-fn loop_coaching_message(looping_rounds: usize) -> &'static str {
-    const FIRST: &str = "As últimas chamadas repetem quase a mesma consulta com variações pequenas, sem responder à pergunta em aberto. Não chute outra variação da mesma sondagem. Pare e siga este método: (1) nomeie o fato já estabelecido e a pergunta que ainda falta; (2) inspecione a estrutura antes de consultá-la — por exemplo, liste as chaves de um JSON em vez de adivinhar caminhos; (3) mude uma variável por vez e só repita uma pergunta se a anterior não foi respondida; (4) se já tentou duas abordagens para o mesmo subproblema, troque de estratégia ou declare o bloqueio específico e a evidência que falta. Use a evidência já obtida.";
-    const ESCALATED: &str = "Você já recebeu esta orientação e continua repetindo a mesma sondagem. Decida agora: execute a próxima ação materialmente diferente que responde à pergunta em aberto, ou conclua relatando o que foi feito, o que foi verificado e o que ficou pendente ou bloqueado. Não declare verificações que não ocorreram.";
-    if looping_rounds >= 4 {
-        ESCALATED
-    } else {
-        FIRST
-    }
-}
+const RECOVERY_PROMPT: &str = "Retome o objetivo agora. Separe fatos confirmados de hipóteses e descarte a estratégia que falhou. Escolha uma ação autorizada com resultado verificável e execute-a nesta rodada. Se uma etapa depender de algo indisponível, avance nas demais. Só relate um bloqueio como impedimento do objetivo se nenhuma ação viável restar. Indique a evidência e o que falta para prosseguir. Só declare sucesso após verificar o resultado.";
 
 /// Lowercased alphanumeric tokens (length >= 2) of a call signature.
 /// Quoting and punctuation are ignored, so cosmetic rewrites of the same

@@ -138,6 +138,16 @@ Adapters prontos: OpenAI-compat, Anthropic-compat e o proxy NVIDIA local
   emitindo eventos; `ApprovalResolver`/`ApprovalPolicy` controlam as aprovações;
   `Compactor`/`CompactionConfig` cuidam da compactação de contexto.
 
+O contexto de Goal inclui os critérios e métricas do planner no início do turno.
+A ferramenta `progress` consulta o estado. Resultados mais recentes têm prioridade.
+Na recuperação por excesso de contexto, as instruções temporárias de Goal e Plan
+são reaplicadas após o resumo sem gravá-las no histórico.
+
+Com objetivo ativo, após duas rodadas totalmente bloqueadas ou quatro sem progresso,
+o agente tenta outra estratégia por uma rodada dentro do orçamento restante.
+As chamadas duplicadas continuam bloqueadas. Se nenhuma ferramenta tiver sucesso
+nessa rodada, o turno termina com `ToolLoop`.
+
 ### host
 
 - HTTP em `127.0.0.1` (porta 0 por padrão), SSE para eventos de sessão.

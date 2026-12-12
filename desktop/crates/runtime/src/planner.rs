@@ -135,3 +135,33 @@ impl Tool for PlannerTool {
         Ok(ToolOutput::text(result.to_string()))
     }
 }
+
+/// Estado inicial do turno. O planner pode mudar durante a execução.
+pub(crate) fn goal_context(goal: &novidia_planner::Goal) -> String {
+    let mut context = goal.objective.clone();
+    if !goal.criteria.is_empty() || !goal.metrics.is_empty() {
+        context.push_str("\nDados do planner no início do turno (confirme com evidências):");
+        for criterion in &goal.criteria {
+            let status = if criterion.met { "atendido" } else { "pendente" };
+            context.push_str(&format!("\n- [{status}] {}", criterion.description));
+        }
+        for metric in &goal.metrics {
+            context.push_str(&format!(
+                "\n- {}: atual {}, alvo {} {}",
+                metric.name, metric.current, metric.target, metric.unit.as_deref().unwrap_or("")
+            ));
+        }
+    }
+    context
+}
+
+#[test]
+fn goal_context_includes_completion_conditions() {
+    let mut goal = novidia_planner::Goal::new("Validar").expect("goal");
+    assert_eq!(goal_context(&goal), "Validar");
+    goal.add_criterion("Testar importação").expect("criterion");
+    goal.metrics.push(novidia_planner::GoalMetric::new("Casos", 8.0));
+    let context = goal_context(&goal);
+    assert!(context.contains("[pendente] Testar importação"));
+    assert!(context.contains("Casos: atual 0, alvo 8"));
+}

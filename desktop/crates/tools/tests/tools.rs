@@ -353,3 +353,17 @@ async fn rtk_toggle_on_off_and_metrics_track_efficiency() {
     assert_eq!(snap_reset.commands_total, 0);
     assert!(!snap_reset.enabled);
 }
+
+#[tokio::test]
+async fn signal_termination_without_output_is_not_success() {
+    let root = TempDir::new().expect("temp root");
+    let ctx = context(&root, ApprovalPolicy::Always).await;
+    let output = RunCommandTool::new()
+        .call(json!({"command": "kill -TERM $$"}), &ctx)
+        .await
+        .expect("command terminated");
+    assert!(output.data["exitCode"].is_null());
+    assert_eq!(output.data["signal"], "15");
+    assert!(output.content.contains("terminated by signal: 15"));
+    assert!(!output.content.contains("succeeded"));
+}

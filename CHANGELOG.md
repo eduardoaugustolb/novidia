@@ -39,6 +39,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Fixed
 
+- Desktop agents receive goal criteria and metrics, retain turn instructions on context overflow retries, and treat commands terminated by signals as failures.
+- Loop warnings now guide the desktop agent back to the task. Goal mode allows one recovery round with tools within the existing turn budget.
+
 - Resolve pending tab resets on success and failure so consecutive tool calls can continue. Release cancelled browser launches and allow Anthropic failover before the first emitted event.
 - Release cancelled queue entries, preserve split UTF-8 stream events and saved IndexedDB, and report browser generation timings without opening extra tabs to save idle origins.
 

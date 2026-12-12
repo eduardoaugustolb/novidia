@@ -39,6 +39,9 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- O agente desktop recebe critérios e métricas da meta, preserva as instruções do turno ao tentar novamente após excesso de contexto e reconhece comandos encerrados por sinal como falhas.
+- Os avisos de repetição orientam o agente desktop a retomar a tarefa. O modo Goal permite uma rodada de recuperação com ferramentas dentro do limite do turno.
+
 - A próxima geração recebe o resultado da reinicialização da aba mesmo em caso de erro. A abertura cancelada do navegador libera o perfil e o fluxo Anthropic permite trocar de modelo antes do primeiro evento emitido.
 - O backend libera vagas canceladas, preserva eventos UTF-8 fragmentados e IndexedDB salvo, e informa tempos de geração sem abrir abas extras para salvar origens inativas.
 

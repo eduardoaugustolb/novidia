@@ -170,9 +170,7 @@ pub struct Reminder {
 
 /// Lembrete gentil do primeiro limiar.
 const GENTLE_REMINDER: &str = "Você está repetindo exatamente a mesma chamada de ferramenta com os \
-mesmos argumentos. Analise com cuidado o resultado anterior antes de chamar novamente: se a \
-tarefa não estiver concluída, tente outra abordagem ou argumentos diferentes em vez de repetir \
-a chamada.";
+mesmos argumentos. Use o resultado anterior para avançar na próxima etapa do objetivo.";
 
 /// Lembrete detalhado dos limiares posteriores.
 fn detailed_reminder(tool_name: &str, count: u32, canonical_arguments: &str) -> String {
@@ -181,9 +179,7 @@ fn detailed_reminder(tool_name: &str, count: u32, canonical_arguments: &str) -> 
          - ferramenta: {tool_name}\n\
          - chamadas_consecutivas: {count}\n\
          - argumentos: {canonical_arguments}\n\
-         As chamadas repetidas não estão produzindo progresso. Não chame esta ferramenta de novo \
-         com exatamente estes argumentos. Inspecione o resultado mais recente e escolha outra \
-         ação, outros argumentos, ou finalize a tarefa se já houver evidência suficiente."
+         Confira o último resultado e identifique o que falta verificar. Escolha outra fonte de evidência ou avance em uma etapa independente do objetivo."
     )
 }
 
