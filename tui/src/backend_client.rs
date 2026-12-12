@@ -1401,6 +1401,43 @@ impl NovidiaBackendClient {
         )
     }
 
+    pub(crate) fn list_subagents(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<crate::subagents::Child>, BackendError> {
+        let session = encode_uri_component(session_id);
+        self.request_json("GET", &format!("/api/sessions/{session}/subagents"), None)
+    }
+
+    pub(crate) fn subagent_activity(
+        &self,
+        session_id: &str,
+        child_id: &str,
+    ) -> Result<crate::subagents::Activity, BackendError> {
+        let session = encode_uri_component(session_id);
+        let child = encode_uri_component(child_id);
+        self.request_json(
+            "GET",
+            &format!("/api/sessions/{session}/subagents/{child}"),
+            None,
+        )
+    }
+
+    pub(crate) fn interrupt_subagent(
+        &self,
+        session_id: &str,
+        child_id: &str,
+    ) -> Result<(), BackendError> {
+        let session = encode_uri_component(session_id);
+        let child = encode_uri_component(child_id);
+        self.request_raw(
+            "POST",
+            &format!("/api/sessions/{session}/subagents/{child}/interrupt"),
+            None,
+        )?;
+        Ok(())
+    }
+
     pub fn cancel_session(&self, session_id: &str) -> Result<Value, BackendError> {
         self.request_raw(
             "POST",

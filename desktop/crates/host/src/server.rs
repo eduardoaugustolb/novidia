@@ -517,6 +517,15 @@ impl Host {
             .route("/sessions/{id}/messages", post(send_message))
             .route("/sessions/{id}/continue", post(continue_session))
             .route("/sessions/{id}/cancel", post(cancel_session))
+            .route("/sessions/{id}/subagents", get(list_subagents))
+            .route(
+                "/sessions/{id}/subagents/{child_id}",
+                get(subagent_activity),
+            )
+            .route(
+                "/sessions/{id}/subagents/{child_id}/interrupt",
+                post(interrupt_subagent),
+            )
             .route("/sessions/{id}/diffs", get(session_diffs))
             .route("/sessions/{id}/btw", post(btw_session))
             .route("/models", get(list_models))
@@ -744,8 +753,31 @@ async fn delete_session(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     state.deps.sessions.delete(&id).await?;
+    state.deps.agent.forget_subagents(&id);
     state.publish_global_event(Some(&id), "session.deleted", json!({ "sessionId": id }));
     Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+async fn list_subagents(
+    State(state): State<Arc<HostState>>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.deps.agent.list_subagents(&id)?))
+}
+
+async fn subagent_activity(
+    State(state): State<Arc<HostState>>,
+    Path((id, child_id)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.deps.agent.subagent_activity(&id, &child_id)?))
+}
+
+async fn interrupt_subagent(
+    State(state): State<Arc<HostState>>,
+    Path((id, child_id)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.deps.agent.interrupt_subagent(&id, &child_id).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn session_diffs(

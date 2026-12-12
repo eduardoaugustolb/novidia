@@ -31,6 +31,22 @@ struct ChildEntry {
     result: Option<SubagentResult>,
 }
 
+impl ChildEntry {
+    fn catalog_entry(&self) -> SubagentCatalogEntry {
+        SubagentCatalogEntry {
+            id: self.id.clone(),
+            label: self.label.clone(),
+            name: self.name.clone(),
+            status: self.execution.status().unwrap_or(self.status),
+            provider: self.provider.clone(),
+            depth: self.depth,
+            created_at_ms: self.created_at_ms,
+            finished_at_ms: self.finished_at_ms,
+            duration_ms: self.duration_ms,
+        }
+    }
+}
+
 struct Inner {
     providers: RwLock<HashMap<String, Arc<dyn SubagentProvider>>>,
     default_provider: RwLock<Option<String>>,
@@ -160,23 +176,12 @@ impl SubagentManager {
         let Ok(children) = self.inner.children.read() else {
             return Vec::new();
         };
-        let mut entries: Vec<SubagentCatalogEntry> = children
+        let mut entries: Vec<_> = children
             .values()
             .filter(|entry| entry.parent_id == parent_id)
-            .map(|entry| SubagentCatalogEntry {
-                id: entry.id.clone(),
-                label: entry.label.clone(),
-                name: entry.name.clone(),
-                status: entry.status,
-                provider: entry.provider.clone(),
-                depth: entry.depth,
-                created_at_ms: entry.created_at_ms,
-                finished_at_ms: entry.finished_at_ms,
-                duration_ms: entry.duration_ms,
-            })
             .collect();
-        entries.sort_by_key(|entry| entry.created_at_ms);
-        entries
+        entries.sort_by_key(|entry| entry.order);
+        entries.into_iter().map(ChildEntry::catalog_entry).collect()
     }
 
     /// Catálogo completo dos filhos conhecidos pelo manager.
@@ -184,22 +189,9 @@ impl SubagentManager {
         let Ok(children) = self.inner.children.read() else {
             return Vec::new();
         };
-        let mut entries: Vec<ChildEntry> = children.values().cloned().collect();
+        let mut entries: Vec<_> = children.values().collect();
         entries.sort_by_key(|entry| entry.order);
-        entries
-            .into_iter()
-            .map(|entry| SubagentCatalogEntry {
-                id: entry.id.clone(),
-                label: entry.label.clone(),
-                name: entry.name.clone(),
-                status: entry.status,
-                provider: entry.provider.clone(),
-                depth: entry.depth,
-                created_at_ms: entry.created_at_ms,
-                finished_at_ms: entry.finished_at_ms,
-                duration_ms: entry.duration_ms,
-            })
-            .collect()
+        entries.into_iter().map(ChildEntry::catalog_entry).collect()
     }
 
     /// Linha de catálogo de um filho, quando ele existe.
@@ -207,6 +199,11 @@ impl SubagentManager {
         self.list_all()
             .into_iter()
             .find(|entry| entry.id == child_id)
+    }
+
+    /// Retorna a atividade recente sem consumir o resultado do filho.
+    pub fn activity(&self, child_id: &str) -> Result<String, SubagentError> {
+        Ok(self.execution(child_id)?.activity())
     }
 
     /// Envia uma mensagem de continuação para um filho em execução.
@@ -218,6 +215,9 @@ impl SubagentManager {
     /// Interrompe o turno corrente de um filho.
     pub async fn interrupt(&self, child_id: &str) -> Result<(), SubagentError> {
         let execution = self.execution(child_id)?;
+        if execution.status().is_some_and(SubagentStatus::is_terminal) {
+            return Ok(());
+        }
         execution.interrupt().await?;
         if let Ok(mut children) = self.inner.children.write()
             && let Some(entry) = children.get_mut(child_id)

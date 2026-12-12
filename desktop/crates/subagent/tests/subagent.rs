@@ -20,6 +20,7 @@ enum Script {
     Reply(String),
     /// Nunca responde: usado para testar interrupção.
     Hang,
+    ReplyThenHang,
 }
 
 /// Provider de LLM falso, controlado por script.
@@ -45,6 +46,12 @@ impl ChatProvider for FakeProvider {
                 ];
                 Ok(Box::pin(futures::stream::iter(events)))
             }
+            Script::ReplyThenHang => Ok(Box::pin(
+                futures::stream::iter([Ok(ProviderEvent::TextDelta {
+                    text: "atividade em andamento".into(),
+                })])
+                .chain(futures::stream::pending()),
+            )),
             Script::Hang => Ok(Box::pin(futures::stream::pending())),
         }
     }
@@ -170,6 +177,50 @@ async fn interrupt_cancela_o_filho() {
 
     assert_eq!(result.status, SubagentStatus::Interrupted);
     assert!(result.error.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn acompanha_atividade_e_interrompe_apenas_o_filho_selecionado() {
+    let manager = manager_with(Script::ReplyThenHang, 1);
+    let selected = manager
+        .spawn_child("pai", SubagentOptions::new().with_task("primeiro"))
+        .await
+        .expect("filho selecionado");
+    let sibling = manager
+        .spawn_child("pai", SubagentOptions::new().with_task("segundo"))
+        .await
+        .expect("irmão");
+
+    tokio::task::yield_now().await;
+    assert_eq!(
+        manager.activity(&selected.child_id).expect("atividade"),
+        "atividade em andamento"
+    );
+    assert_eq!(
+        manager
+            .child(&selected.child_id)
+            .expect("selecionado")
+            .status,
+        SubagentStatus::Running
+    );
+
+    manager
+        .interrupt(&selected.child_id)
+        .await
+        .expect("interrupção");
+    let result = tokio::time::timeout(Duration::from_secs(5), manager.wait(&selected.child_id))
+        .await
+        .expect("filho deve parar")
+        .expect("resultado preservado");
+    assert_eq!(result.status, SubagentStatus::Interrupted);
+    assert_eq!(
+        manager.child(&sibling.child_id).expect("irmão").status,
+        SubagentStatus::Running
+    );
+    manager
+        .interrupt(&sibling.child_id)
+        .await
+        .expect("limpeza do teste");
 }
 
 #[tokio::test(start_paused = true)]
@@ -307,7 +358,10 @@ async fn delegate_background_spawns_parallel_children_collected_by_wait() {
             .await
             .expect("subagent_wait concluído");
         let text = output_text(&output);
-        assert!(text.contains("saída via tool"), "resultado coletado: {text}");
+        assert!(
+            text.contains("saída via tool"),
+            "resultado coletado: {text}"
+        );
         assert!(text.contains(child_id.as_str()));
     }
 
@@ -339,7 +393,10 @@ async fn subagent_wait_timeout_returns_running_state_without_error() {
         .await
         .expect("timeout não é erro");
     let text = output_text(&output);
-    assert!(text.contains("ainda executando"), "estado devolvido: {text}");
+    assert!(
+        text.contains("ainda executando"),
+        "estado devolvido: {text}"
+    );
 
     let interrupt = novidia_subagent::SubagentInterruptTool::new(manager.clone(), "sessao-pai");
     interrupt

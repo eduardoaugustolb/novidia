@@ -61,6 +61,7 @@ bun run cli --prompt "Explique backend/src/backend_hub/mod.rs" --model orchestra
 | `Shift+Tab` | Alterna o modo de aprovação (`Normal` → `Accept Edits` → `YOLO`) |
 | `Y` / `A` / `N` | No painel de aprovação, aprova uma vez, permite na sessão ou nega. As três ações também aceitam clique |
 | `Alt+M` | Abre o seletor interativo de modelos. `Ctrl+M` também funciona em terminais com suporte a teclas estendidas |
+| `Alt+A` | Abre o seletor de subagentes da sessão atual. Use ↑/↓ e Enter para acompanhar a atividade ao vivo. Na tela de atividade, `Ctrl+C` interrompe apenas o filho selecionado e `Esc` volta ao seletor. Pressione `Esc` novamente para voltar à conversa |
 | `Ctrl+C` | Cancela o turno ativo (pressione novamente ou quando ocioso para sair) |
 | `Ctrl+L` | Redesenha a tela |
 | `Ctrl+V` | Cola texto ou adiciona uma imagem PNG ao rascunho |

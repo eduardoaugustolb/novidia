@@ -42,7 +42,7 @@ impl Tool for DelegateTool {
     }
 
     fn description(&self) -> &str {
-        "Delega uma tarefa a um subagente novo. O subagente não vê esta conversa, então descreva todo o contexto necessário no prompt. Modo padrão (síncrono): bloqueia este turno até o filho concluir e devolve só a resposta final dele. Modo paralelo: chame delegate várias vezes com background=true para criar filhos que executam ao mesmo tempo, continue seu próprio trabalho e colete os resultados com subagent_wait(child_id). Use rótulos distintos para distinguir os filhos. Filhos em execução podem receber correções e coordenações via subagent_message (inclusive entre irmãos, usando os ids de subagent_list); um filho reporta ao pai pela resposta final coletada com subagent_wait."
+        "Delega uma tarefa a um subagente novo. O subagente não vê esta conversa, então descreva todo o contexto necessário no prompt. Modo padrão (síncrono): aguarda até 60 segundos e retorna a resposta final ou o child_id para continuar aguardando. Para tarefas longas, use background=true e aguarde com subagent_wait. Em trabalho serial, colete e verifique o resultado antes de delegar a próxima etapa. Modo paralelo: chame delegate várias vezes com background=true para criar filhos que executam ao mesmo tempo, continue seu próprio trabalho e colete os resultados com subagent_wait(child_id). Use rótulos distintos para distinguir os filhos. Filhos em execução podem receber correções e coordenações via subagent_message (inclusive entre irmãos, usando os ids de subagent_list); um filho reporta ao pai pela resposta final coletada com subagent_wait."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -71,7 +71,7 @@ impl Tool for DelegateTool {
     async fn execute(
         &self,
         arguments: Value,
-        _context: ToolContext,
+        context: ToolContext,
     ) -> Result<ToolOutput, ToolError> {
         let prompt = arguments
             .get("prompt")
@@ -95,28 +95,34 @@ impl Tool for DelegateTool {
             options = options.with_provider(provider);
         }
 
-        if background {
-            let handle = self
-                .manager
-                .spawn_child(&self.parent_id, options.with_task(prompt))
-                .await
-                .map_err(|error| ToolError::new(error.to_string()))?;
-            return Ok(ToolOutput::text(format!(
-                "child_id: {}\nstatus: running\nrótulo: {}\nSubagente iniciado em segundo plano; ele já está trabalhando. Colete o resultado com subagent_wait(child_id=\"{}\") quando precisar, ou envie correções com subagent_message enquanto ele executa.",
-                handle.child_id, handle.label, handle.child_id
-            )));
-        }
-
-        let result = self
+        let handle = self
             .manager
-            .run_task(&self.parent_id, &prompt, options)
+            .spawn_child(&self.parent_id, options.with_task(prompt))
             .await
             .map_err(|error| ToolError::new(error.to_string()))?;
+        let pending = || ToolOutput::text(format!(
+            "child_id: {}\nstatus: running\nrótulo: {}\nColete o resultado com subagent_wait(child_id=\"{}\"). O filho existente continua trabalhando.",
+            handle.child_id, handle.label, handle.child_id
+        ));
+        if background {
+            return Ok(pending());
+        }
+
+        let result = tokio::select! {
+            _ = context.cancellation.cancelled() => return Ok(pending()),
+            result = tokio::time::timeout(
+                std::time::Duration::from_secs(60),
+                self.manager.wait(&handle.child_id),
+            ) => match result {
+                Ok(result) => result.map_err(|error| ToolError::new(error.to_string()))?,
+                Err(_) => return Ok(pending()),
+            }
+        };
 
         if let Some(error) = result.error {
             return Err(ToolError::new(format!(
-                "subagente {} terminou com erro: {error}",
-                result.child_id
+                "subagente {} terminou com erro: {error}\n{}",
+                result.child_id, result.output
             )));
         }
         Ok(ToolOutput::text(result.output))
@@ -344,7 +350,7 @@ impl Tool for SubagentWaitTool {
     }
 
     fn description(&self) -> &str {
-        "Aguarda o resultado de um subagente iniciado com delegate(background=true) e devolve a resposta final dele. Sempre passe timeout_ms: se o tempo estourar, a tool devolve o estado atual do filho sem erro, para você seguir trabalhando e chamar subagent_wait de novo depois — não fique preso esperando. Para coletar vários filhos em paralelo, chame subagent_wait para cada child_id; resultados já concluídos retornam na hora."
+        "Aguarda o resultado de um subagente identificado por child_id e devolve a resposta final dele. Cada espera tem teto de 60000 ms: se o tempo estourar, a tool devolve o estado atual do filho sem erro, para você seguir trabalhando e chamar subagent_wait de novo depois — não fique preso esperando. Para coletar vários filhos em paralelo, chame subagent_wait para cada child_id; resultados já concluídos retornam na hora."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -377,7 +383,8 @@ impl Tool for SubagentWaitTool {
             .get("timeout_ms")
             .and_then(Value::as_u64)
             .filter(|value| *value > 0)
-            .unwrap_or(120_000);
+            .unwrap_or(60_000)
+            .min(60_000);
         tokio::select! {
             biased;
             _ = context.cancellation.cancelled() => {
@@ -393,8 +400,8 @@ impl Tool for SubagentWaitTool {
                     Ok(Ok(outcome)) => {
                         if let Some(error) = outcome.error {
                             Err(ToolError::new(format!(
-                                "subagente {child_id} terminou com erro ({:?}): {error}",
-                                outcome.status
+                                "subagente {child_id} terminou com erro ({:?}): {error}\n{}",
+                                outcome.status, outcome.output
                             )))
                         } else {
                             Ok(ToolOutput::text(format!(

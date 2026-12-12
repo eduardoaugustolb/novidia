@@ -61,6 +61,7 @@ bun run cli --prompt "Explain backend/src/backend_hub/mod.rs" --model orchestrat
 | `Shift+Tab` | Cycles the approval mode (`Normal` → `Accept Edits` → `YOLO`) |
 | `Y` / `A` / `N` | In the approval panel, approves once, allows in the session or denies. All three actions also accept a click |
 | `Alt+M` | Opens the interactive model picker. `Ctrl+M` also works in terminals with extended key support |
+| `Alt+A` | Opens the current session’s subagent picker. Use ↑/↓ and Enter to follow a child’s live activity. In the activity view, `Ctrl+C` interrupts the selected child and `Esc` returns to the picker. Press `Esc` again to return to the chat |
 | `Ctrl+C` | Cancels the active turn (press again, or while idle, to quit) |
 | `Ctrl+L` | Redraws the screen |
 | `Ctrl+V` | Pastes text or adds a PNG image to the draft |

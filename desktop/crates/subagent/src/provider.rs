@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 
 use crate::error::SubagentError;
-use crate::types::SubagentResult;
+use crate::types::{SubagentResult, SubagentStatus};
 
 /// Pedido de criação de um filho entregue a um provider.
 #[derive(Debug, Clone)]
@@ -28,6 +28,16 @@ pub struct SubagentStartRequest {
 /// do cancelamento, do envio de mensagens e da coleta do resultado.
 #[async_trait]
 pub trait SubagentExecution: Send + Sync {
+    /// Estado observado sem consumir o resultado que o pai aguarda.
+    fn status(&self) -> Option<SubagentStatus> {
+        None
+    }
+
+    /// Atividade recente para a interface do usuário.
+    fn activity(&self) -> String {
+        String::new()
+    }
+
     /// Aguarda o resultado do próximo turno concluído do filho.
     async fn wait_turn(&self) -> Result<SubagentResult, SubagentError>;
 

@@ -349,6 +349,7 @@ struct AppInner {
     skills: Vec<SkillCommandInfo>,
 
     session_picker: Option<SessionPickerState>,
+    subagents: Rc<RefCell<crate::subagents::Panel>>,
     picker_generation: u64,
     session_opening: bool,
     model_picker_open: bool,
@@ -514,6 +515,7 @@ impl NovidiaTui {
             clipboard_read_in_flight: false,
             skills: Vec::new(),
             session_picker: None,
+            subagents: Rc::new(RefCell::new(crate::subagents::Panel::default())),
             picker_generation: 0,
             session_opening: false,
             model_picker_open: false,
@@ -994,10 +996,14 @@ impl AppInner {
                 ..Default::default()
             },
         );
-        Box::new(VStack::new(
-            vec![scroll_entry, dock_entry],
-            StackOptions::default(),
-        ))
+        Box::new(crate::subagents::Layout {
+            chat: Box::new(VStack::new(
+                vec![scroll_entry, dock_entry],
+                StackOptions::default(),
+            )),
+            panel: self.subagents.clone(),
+            color: self.color,
+        })
     }
 
     fn sync_pi_status(&mut self) {
@@ -1150,6 +1156,13 @@ impl AppInner {
     }
 
     fn drain_queues(&mut self, now: Instant) {
+        if self
+            .subagents
+            .borrow_mut()
+            .refresh(now, &self.client, &self.session.id)
+        {
+            self.render_flags.request(false);
+        }
         if let Some(result) = self.session_name_rx.as_ref().map(mpsc::Receiver::try_recv) {
             match result {
                 Ok(summary) => {
@@ -1319,6 +1332,24 @@ impl AppInner {
         }
         let parsed = crate::legacy::parse_terminal_key(data);
         let is_ctrl_c = matches_key(data, "ctrl+c");
+
+        let mut subagents = self.subagents.borrow_mut();
+        if subagents.is_open() {
+            subagents.handle_key(data, &self.kb, &self.client, &self.session.id);
+            flags.request(false);
+            return InputListenerResult::Consume;
+        }
+        if self.pending_approval.is_none()
+            && self.session_picker.is_none()
+            && !self.model_picker_open
+            && self.kb.matches(data, "tui.subagents.open")
+        {
+            subagents.open();
+            subagents.refresh(Instant::now(), &self.client, &self.session.id);
+            flags.request(false);
+            return InputListenerResult::Consume;
+        }
+        drop(subagents);
 
         if self.pending_approval.is_some() && !is_ctrl_c {
             match data.chars().next() {
@@ -1748,6 +1779,9 @@ impl AppInner {
     // -- sessão / conversa --------------------------------------------------------------
 
     fn set_session(&mut self, next: SessionDetail) {
+        if self.session.id != next.id {
+            self.subagents.borrow_mut().close();
+        }
         let old_workspace = if self.session.workspace.is_empty() {
             self.cwd.clone()
         } else {

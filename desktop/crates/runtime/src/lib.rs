@@ -22,6 +22,7 @@ pub mod schedule;
 pub mod session;
 pub mod session_extras;
 pub mod skills;
+mod subagents;
 pub mod timeout;
 pub mod toolbridge;
 pub mod workflow;

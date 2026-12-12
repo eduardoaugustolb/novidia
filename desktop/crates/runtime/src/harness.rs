@@ -54,7 +54,7 @@ use crate::toolbridge::{build_session_tools, build_session_tools_with_mode};
 
 /// Tools que esperam o usuário e, por isso, não recebem o orçamento padrão
 /// de execução das demais chamadas.
-const BLOCKING_TOOLS: &[&str] = &["ask_user", "wait", "subagent_wait"];
+const BLOCKING_TOOLS: &[&str] = &["ask_user", "wait", "delegate", "subagent_wait"];
 
 /// Modelo usado para gerar títulos curtos de novas sessões.
 pub const TITLE_GENERATION_MODEL: &str = "thinkingmachines/inkling-2-mini";
@@ -913,6 +913,7 @@ pub struct RuntimeAgentLauncher {
     config_home: Option<PathBuf>,
     spill_dir: PathBuf,
     tool_timeout: std::time::Duration,
+    subagents: crate::subagents::SessionSubagents,
 }
 
 struct RuntimeRtkMetricsProvider {
@@ -990,6 +991,7 @@ impl RuntimeAgentLauncher {
             config_home: None,
             spill_dir,
             tool_timeout: crate::timeout::DEFAULT_TOOL_TIMEOUT,
+            subagents: Default::default(),
         }
     }
 
@@ -1081,6 +1083,7 @@ impl RuntimeAgentLauncher {
             .unwrap_or_default();
         let spill_dir = self.spill_dir.clone();
         let tool_timeout = self.tool_timeout;
+        let subagents = self.subagents.clone();
         let model = model_override
             .filter(|m| !m.trim().is_empty())
             .or_else(|| message.as_ref().and_then(|m| m.model.clone()))
@@ -1259,6 +1262,7 @@ impl RuntimeAgentLauncher {
                 &session_id,
             ) {
                 Ok(manager) => {
+                    subagents.register(&session_id, manager.clone());
                     if let Err(error) =
                         crate::workflow::register_workflow_tool(&tools, manager, &session_id)
                     {
@@ -1480,6 +1484,26 @@ impl AgentLauncher for RuntimeAgentLauncher {
             .unwrap_or_default();
         self.launch_inner(session_id, None, started_message_id, model, plan_mode)
             .await
+    }
+
+    fn list_subagents(&self, session_id: &str) -> Result<serde_json::Value, HostError> {
+        self.subagents.list(session_id)
+    }
+
+    fn subagent_activity(
+        &self,
+        session_id: &str,
+        child_id: &str,
+    ) -> Result<serde_json::Value, HostError> {
+        self.subagents.activity(session_id, child_id)
+    }
+
+    async fn interrupt_subagent(&self, session_id: &str, child_id: &str) -> Result<(), HostError> {
+        self.subagents.interrupt(session_id, child_id).await
+    }
+
+    fn forget_subagents(&self, session_id: &str) {
+        self.subagents.forget(session_id);
     }
 
     async fn btw(&self, session_id: &str, request: BtwRequest) -> Result<BtwResponse, HostError> {

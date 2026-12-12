@@ -7,7 +7,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use novidia_agent::{
     AgentLoop, AgentLoopConfig, ApprovalPolicy, CancellationToken, ChatMessage, ChatProvider,
-    ContentBlock, FinishReason, MemorySession, Role, SessionSink, ToolRegistry,
+    ContentBlock, FinishReason, MemorySession, Role, RunOutcome, SessionEvent, SessionSink,
+    ToolRegistry,
 };
 use tokio::sync::{Mutex, mpsc};
 
@@ -46,7 +47,7 @@ impl InProcessConfig {
             tools: ToolRegistry::new(),
             model: None,
             system_prompt: None,
-            max_iterations: 16,
+            max_iterations: 48,
             approval_policy: ApprovalPolicy::AlwaysAsk,
         }
     }
@@ -117,6 +118,8 @@ impl SubagentProvider for InProcessProvider {
         let (result_tx, result_rx) =
             mpsc::unbounded_channel::<Result<SubagentResult, SubagentError>>();
         let inner = Arc::new(InProcessInner {
+            session: Arc::clone(&session),
+            status: std::sync::Mutex::new(SubagentStatus::Running),
             child_id: request.child_id.clone(),
             label: request.label.clone(),
             inbox: Mutex::new(Some(inbox_tx)),
@@ -136,6 +139,8 @@ impl SubagentProvider for InProcessProvider {
 }
 
 struct InProcessInner {
+    session: Arc<MemorySession>,
+    status: std::sync::Mutex<SubagentStatus>,
     child_id: String,
     label: String,
     inbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
@@ -150,6 +155,38 @@ struct InProcessExecution {
 
 #[async_trait]
 impl SubagentExecution for InProcessExecution {
+    fn status(&self) -> Option<SubagentStatus> {
+        self.inner.status.lock().ok().map(|status| *status)
+    }
+
+    fn activity(&self) -> String {
+        let events = self.inner.session.events();
+        let mut activity = String::new();
+        for event in &events[events.len().saturating_sub(512)..] {
+            match event {
+                SessionEvent::TextDelta { text } => activity.push_str(text),
+                SessionEvent::ToolCall { call } => {
+                    activity.push_str(&format!("\n→ {}\n", call.name));
+                }
+                SessionEvent::ToolResult { result } => {
+                    activity.push_str(if result.is_error {
+                        "Tool failed\n"
+                    } else {
+                        "Tool finished\n"
+                    });
+                }
+                SessionEvent::Error { message } => activity.push_str(message),
+                _ => {}
+            }
+        }
+        let mut start = activity.len().saturating_sub(24_000);
+        while !activity.is_char_boundary(start) {
+            start += 1;
+        }
+        activity.drain(..start);
+        activity
+    }
+
     async fn wait_turn(&self) -> Result<SubagentResult, SubagentError> {
         let mut results = self.inner.results.lock().await;
         match results.recv().await {
@@ -159,8 +196,11 @@ impl SubagentExecution for InProcessExecution {
     }
 
     async fn interrupt(&self) -> Result<(), SubagentError> {
-        self.inner.interrupted.store(true, Ordering::SeqCst);
         let current = self.inner.current.lock().await;
+        if self.status().is_some_and(SubagentStatus::is_terminal) {
+            return Ok(());
+        }
+        self.inner.interrupted.store(true, Ordering::SeqCst);
         if let Some(token) = current.as_ref() {
             token.cancel();
         }
@@ -196,6 +236,9 @@ async fn run_child(
             break;
         };
 
+        if let Ok(mut status) = inner.status.lock() {
+            *status = SubagentStatus::Running;
+        }
         let framed = format!("Agent {} sent a message: {message}", request.parent_id);
         if session
             .append(ChatMessage::new(
@@ -231,12 +274,18 @@ async fn run_child(
         }
 
         let started = Instant::now();
-        let outcome = agent_loop.run().await;
+        let outcome = tokio::select! {
+            biased;
+            _ = token.cancelled() => Ok(RunOutcome {
+                reason: FinishReason::Cancelled,
+                iterations: 0,
+                final_message: None,
+            }),
+            outcome = agent_loop.run() => outcome,
+        };
         let duration_ms = started.elapsed().as_millis() as u64;
-        {
-            let mut current = inner.current.lock().await;
-            *current = None;
-        }
+        let mut current = inner.current.lock().await;
+        *current = None;
 
         let result = match outcome {
             Ok(outcome) => match outcome.reason {
@@ -255,7 +304,7 @@ async fn run_child(
                     child_id: inner.child_id.clone(),
                     label: inner.label.clone(),
                     output: String::new(),
-                    status: if inner.interrupted.load(Ordering::SeqCst) {
+                    status: if inner.interrupted.swap(false, Ordering::SeqCst) {
                         SubagentStatus::Interrupted
                     } else {
                         SubagentStatus::Cancelled
@@ -266,7 +315,7 @@ async fn run_child(
                 FinishReason::MaxIterations | FinishReason::ToolLoop => SubagentResult {
                     child_id: inner.child_id.clone(),
                     label: inner.label.clone(),
-                    output: String::new(),
+                    output: outcome.final_message.map(|message| message.text()).unwrap_or_default(),
                     status: SubagentStatus::Failed,
                     duration_ms,
                     error: Some(if outcome.reason == FinishReason::ToolLoop {
@@ -285,6 +334,21 @@ async fn run_child(
                 error: Some(error.to_string()),
             },
         };
+
+        if result.status == SubagentStatus::Failed
+            && let Some(message) = &result.error
+        {
+            let _ = session
+                .emit(SessionEvent::Error {
+                    message: format!("\n{message}\n"),
+                })
+                .await;
+        }
+        inner.interrupted.store(false, Ordering::SeqCst);
+        if let Ok(mut status) = inner.status.lock() {
+            *status = result.status;
+        }
+        drop(current);
 
         if results.send(Ok(result)).is_err() {
             break;

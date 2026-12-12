@@ -10,6 +10,7 @@ pub mod home;
 pub mod legacy;
 pub mod palette;
 pub mod pi_tui;
+mod subagents;
 pub mod update;
 pub mod workspace_preferences;
 

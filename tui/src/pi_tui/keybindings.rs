@@ -16,6 +16,20 @@ pub struct KeybindingDefinition {
 pub fn tui_keybindings() -> Vec<(&'static str, KeybindingDefinition)> {
     vec![
         (
+            "tui.subagents.open",
+            KeybindingDefinition {
+                default_keys: &["alt+a"],
+                description: "Open subagent picker",
+            },
+        ),
+        (
+            "tui.subagents.interrupt",
+            KeybindingDefinition {
+                default_keys: &["ctrl+c"],
+                description: "Interrupt selected subagent",
+            },
+        ),
+        (
             "tui.editor.cursorUp",
             KeybindingDefinition {
                 default_keys: &["up"],

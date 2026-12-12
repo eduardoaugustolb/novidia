@@ -242,7 +242,7 @@ pub fn render_composer_hints(options: &ComposerHintsOptions) -> String {
             approval_label(options.approval_mode)
         )
     };
-    let right_plain = if options.running {
+    let mut right_plain = if options.running {
         "Esc cancela  ·  aguarde".to_string()
     } else if options.resumable {
         "⏎ enviar  ·  Ctrl+R reenviar".to_string()
@@ -250,6 +250,12 @@ pub fn render_composer_hints(options: &ComposerHintsOptions) -> String {
         "⏎ enviar  ·  ⇧⏎ nova linha".to_string()
     };
     let width = options.width;
+    let subagents_hint = "  ·  Alt+A subagentes";
+    if left_plain.chars().count() + right_plain.chars().count() + subagents_hint.chars().count() + 2
+        <= width
+    {
+        right_plain.push_str(subagents_hint);
+    }
     if left_plain.chars().count() + right_plain.chars().count() + 2 > width {
         let truncated = truncate_width(&left_plain, width as i32, "…");
         return if has_images {

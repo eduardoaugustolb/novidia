@@ -15,6 +15,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 ### Adicionado
 
 - Metas ativas podem estender um turno produtivo até quatro ciclos. O planner registra evidências por critério e rejeita conclusão com critérios ou métricas pendentes. A espera por subagente tem teto de 60 segundos e inclui o relatório parcial quando o filho esgota as iterações.
+- Na TUI, `Alt+A` abre o seletor de subagentes da sessão atual. Selecione um filho para acompanhar a atividade ao vivo, pressione `Ctrl+C` para interrompê-lo e use `Esc` para voltar.
 - Turnos interrompidos podem ser reenviados sem um novo prompt: após um cancelamento ou erro, `Ctrl+R` na TUI retoma a sessão a partir do histórico persistido pelo novo endpoint `POST /sessions/{id}/continue` do host (o hint do composer anuncia isso enquanto o reenvio está disponível). O `Esc` também cancela de forma confiável em terminais com protocolo kitty, onde a tecla não chega mais como byte ESC puro.
 - A stream de eventos da TUI ganhou timeout de leitura de 45s (acima do heartbeat de 15s do hub) e ressincroniza a sessão aberta após reconectar, para que um restart do backend não deixe mais o chat congelado enquanto o agente continua rodando.
 - A aba de perfis do dashboard ganhou um botão Parar que interrompe o processamento em andamento naquele perfil sem afetar os demais nem os pedidos futuros.

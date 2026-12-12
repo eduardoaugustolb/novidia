@@ -109,6 +109,24 @@ pub trait AgentLauncher: Send + Sync + 'static {
         ))
     }
 
+    /// Lista os subagentes da sessão para a interface do usuário.
+    fn list_subagents(&self, _session_id: &str) -> Result<Value, HostError> {
+        Ok(serde_json::json!([]))
+    }
+
+    /// Consulta a atividade recente de um filho da sessão.
+    fn subagent_activity(&self, _session_id: &str, child_id: &str) -> Result<Value, HostError> {
+        Err(HostError::NotFound(child_id.to_owned()))
+    }
+
+    /// Interrompe o filho selecionado pelo usuário.
+    async fn interrupt_subagent(&self, _session_id: &str, child_id: &str) -> Result<(), HostError> {
+        Err(HostError::NotFound(child_id.to_owned()))
+    }
+
+    /// Libera as referências de acompanhamento ao excluir uma sessão.
+    fn forget_subagents(&self, _session_id: &str) {}
+
     /// Executa uma pergunta rápida somente leitura (`/btw`) sem mutar o histórico.
     async fn btw(&self, _session_id: &str, _request: BtwRequest) -> Result<BtwResponse, HostError> {
         Err(HostError::Unavailable(
