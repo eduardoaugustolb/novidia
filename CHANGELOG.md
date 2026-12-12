@@ -33,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Fixed
 
+- Generations now finish as soon as the model sends its finish reason instead of waiting for the transport stream to close, which could hang in flight and hold the profile busy long after the answer was complete.
 - Role based page locators now return matches again. The predicate query builder was missing its return statement, so the chat textbox and Send button never matched and every Playground generation stalled waiting for elements.
 - Playground pages no longer fail with ERR_HTTP2_PROTOCOL_ERROR after restoring a saved session. Bot sensor cookies are now filtered out during restore because the server validates them against the browser session that created them, and every account now gets its own isolated browser context instead of sharing the default one.
 - The session picker no longer comes up empty when the host sends null text fields such as model. Null values now decode as empty strings and each session parses independently.

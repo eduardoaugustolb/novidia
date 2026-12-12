@@ -1027,6 +1027,11 @@ pub async fn generate(
                 tokio::time::sleep(std::time::Duration::from_millis(60)).await;
             }
             abort_task.abort();
+            // O timer de stall pendente segura um clone do canal; sem
+            // cancelá-lo, o stream nunca fecharia para o consumidor.
+            if let Some(handle) = state.timer.lock().unwrap().take() {
+                handle.abort();
+            }
             status_final = *state.status.lock().unwrap();
             if signal.aborted() {
                 return Err(abort_error(&signal));

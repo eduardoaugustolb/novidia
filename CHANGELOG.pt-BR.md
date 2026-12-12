@@ -33,6 +33,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Gerações agora terminam assim que o modelo envia o motivo de término, em vez de esperar o stream do transporte fechar, o que podia travar em andamento e manter o perfil ocupado muito depois de a resposta estar completa.
 - Localizadores de página por role voltam a encontrar elementos. O construtor de consulta por predicado estava sem a instrução de retorno, então o campo de chat e o botão de enviar nunca combinavam e toda geração do Playground travava esperando elementos.
 - As páginas do Playground não falham mais com ERR_HTTP2_PROTOCOL_ERROR depois da restauração de uma sessão salva. Cookies de sensor de bot agora são filtrados no momento da restauração porque o servidor valida esses cookies contra a sessão do navegador que os criou, e cada conta agora tem seu contexto de navegador isolado em vez de compartilhar o contexto padrão.
 - O seletor de sessões não abre mais vazio quando o host envia campos de texto nulos como model. Valores nulos agora são lidos como texto vazio e cada sessão é interpretada de forma independente.

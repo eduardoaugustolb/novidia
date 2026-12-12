@@ -231,3 +231,47 @@ async fn glm_sem_saida_repete_com_orcamento_maior() {
     assert_eq!(seen.len(), 2, "primeira tentativa + retry com orçamento");
     assert_eq!(seen[1], 32_768.min(16_384.max(200)), "budget = min(32768, max(16384, 2*100))");
 }
+
+#[tokio::test]
+async fn conclui_quando_finish_chega_mesmo_com_stream_aberto() {
+    // O transporte pode manter o canal aberto depois do finish_reason
+    // (clones do canal em closures na página). A geração precisa encerrar
+    // pela conclusão, não pelo fim do stream.
+    let upstream: Arc<dyn Fn(usize, AnyModel, serde_json::Value, AbortSignal) -> Pin<Box<dyn std::future::Future<Output = Result<StepStream, UpstreamError>> + Send>> + Send + Sync> =
+        Arc::new(move |_, _, _, _| {
+            Box::pin(async move {
+                Ok(Box::pin(
+                    futures::stream::iter(vec![
+                        Ok(Step::Meta { status: 200, headers: vec![] }),
+                        Ok(Step::Event { event: json!({"choices": [{"index": 0, "delta": {"content": "4"}}]}) }),
+                        Ok(Step::Event { event: json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 29, "completion_tokens": 3}}) }),
+                    ])
+                    .chain(futures::stream::pending()),
+                ) as StepStream)
+            })
+        });
+    let deps = make_deps(upstream, None, None);
+    let lease = lease_for(&deps).await;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        run_generation(
+            &deps,
+            std::sync::Arc::new(lease),
+            AnyModel::Playground(ModelId::Glm),
+            json!({"messages": [{"role": "user", "content": "Quanto é 2 + 2?"}]}),
+            AbortSignal::new(),
+            None,
+            None,
+            &RunOptions::default(),
+        ),
+    )
+    .await
+    .expect("geração travou esperando o fim do stream após o finish_reason");
+    let completion = result.expect("geração deveria concluir");
+    assert!(completion.complete());
+    assert_eq!(
+        deps.gate.snapshot().accounts.first().map(|a| a.in_flight),
+        Some(0),
+        "lease liberado ao concluir"
+    );
+}

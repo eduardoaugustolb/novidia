@@ -410,7 +410,15 @@ async fn run_generation_inner(
                 if let Some(cb) = &options.on_event {
                     cb();
                 }
+                // O stream do transporte pode continuar aberto depois do
+                // finish_reason (o canal fica vivo em closures registradas
+                // na página); concluída a resposta, não esperar o fim dele.
+                // O rompimento acontece depois do flush para o sink abaixo.
+                let done_now = completion.complete();
                 if status == 0 || sink.is_none() {
+                    if done_now {
+                        break;
+                    }
                     continue;
                 }
                 if let Some(pending_list) = &mut pending {
@@ -448,6 +456,9 @@ async fn run_generation_inner(
                     if s(event.clone()) {
                         sent += 1;
                     }
+                }
+                if done_now {
+                    break;
                 }
             }
             if signal.aborted() {
