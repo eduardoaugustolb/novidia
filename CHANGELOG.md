@@ -33,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Fixed
 
+- Playground pages no longer fail with ERR_HTTP2_PROTOCOL_ERROR after restoring a saved session. Bot sensor cookies are now filtered out during restore because the server validates them against the browser session that created them, and every account now gets its own isolated browser context instead of sharing the default one.
 - The session picker no longer comes up empty when the host sends null text fields such as model. Null values now decode as empty strings and each session parses independently.
 - The TUI update notice now always revalidates against GitHub when the TUI opens, instead of showing the backend's 6-hour cached status.
 - User message bubbles no longer bleed their background color into the following lines (the line reset was being sliced off at exact terminal width).

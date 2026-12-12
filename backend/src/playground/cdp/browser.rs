@@ -281,19 +281,22 @@ impl CdpBrowser {
         slim_assets: bool,
         storage_state: Option<&Value>,
     ) -> Result<Arc<CdpContext>, String> {
-        let browser_context_id = match &options.proxy {
-            Some(proxy) if !proxy.server.is_empty() && proxy.server != "http://per-context" => {
-                let result = self
-                    .client
-                    .send(
-                        "Target.createBrowserContext",
-                        json!({"proxyServer": proxy.server, "proxyBypassList": proxy.bypass.clone().unwrap_or_default()}),
-                        None,
-                    )
-                    .await?;
-                result.get("browserContextId").and_then(|v| v.as_str()).map(|s| s.to_string())
+        // Sempre um contexto isolado (como o newContext do Playwright no TS):
+        // sem proxy, pular a criação fazia todas as contas compartilharem o
+        // contexto padrão, misturando cookies e storage entre perfis.
+        let browser_context_id = {
+            let mut params = json!({});
+            if let Some(proxy) = &options.proxy {
+                if !proxy.server.is_empty() && proxy.server != "http://per-context" {
+                    params["proxyServer"] = json!(proxy.server);
+                    params["proxyBypassList"] = json!(proxy.bypass.clone().unwrap_or_default());
+                }
             }
-            _ => None,
+            let result = self
+                .client
+                .send("Target.createBrowserContext", params, None)
+                .await?;
+            result.get("browserContextId").and_then(|v| v.as_str()).map(|s| s.to_string())
         };
         let ctx = Arc::new(CdpContext {
             browser: Arc::downgrade(&self),
@@ -622,8 +625,18 @@ impl CdpContext {
     }
 }
 
+/// Cookies de sensor de bot (Akamai) e de WAF: são gerados pela sessão do
+/// navegador e o servidor os valida contra a impressão digital dela.
+/// Restaurar o par salvo de outra sessão faz o servidor derrubar o stream
+/// HTTP/2 na primeira navegação (ERR_HTTP2_PROTOCOL_ERROR). Eles são
+/// reemitidos pelo servidor na navegação, por isso ficam de fora do restore.
+const SENSOR_COOKIE_NAMES: &[&str] = &["ak_bmsc", "bm_sv", "_abck", "bm_sz", "bm_lso", "aws-waf-token"];
+
 fn playwright_cookie_to_cdp(cookie: &Value) -> Option<Value> {
     let name = cookie.get("name")?.as_str()?;
+    if SENSOR_COOKIE_NAMES.contains(&name) {
+        return None;
+    }
     let value = cookie.get("value")?.as_str()?;
     let mut out = json!({
         "name": name,
@@ -706,6 +719,23 @@ pub fn temp_user_data_dir(prefix: &str) -> PathBuf {
     use rand::Rng;
     let suffix: u64 = rand::rng().random();
     std::env::temp_dir().join(format!("{prefix}{suffix}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_filtra_cookies_de_sensor() {
+        for name in SENSOR_COOKIE_NAMES {
+            let cookie = json!({"name": name, "value": "x", "domain": ".nvidia.com", "path": "/"});
+            assert!(playwright_cookie_to_cdp(&cookie).is_none(), "{name} deveria ser filtrado");
+        }
+        let auth = json!({"name": "__ngc_ui", "value": "abc", "domain": ".nvidia.com", "path": "/", "expires": -1, "sameSite": "Lax"});
+        let converted = playwright_cookie_to_cdp(&auth).expect("cookie de auth passa");
+        assert_eq!(converted["name"], "__ngc_ui");
+        assert_eq!(converted["sameSite"], "Lax");
+    }
 }
 
 impl Drop for CdpBrowser {
