@@ -33,6 +33,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- A TUI indica quando o agente está pensando, trabalhando ou aguardando uma ferramenta, MCP ou subagente. O cancelamento interrompe requisições silenciosas e libera o perfil. Leitores do stream deixam de perder avisos de conclusão.
+
 - Apertar Esc agora cancela a geração em andamento na TUI, como promete a dica do composer. Antes, só o Ctrl+C cancelava.
 - Clicar no cabeçalho de um grupo de ferramentas agora alterna a expansão em sessões roladas. A síntese do clique era pulada quando o release não tinha handler, e o deslocamento de rolagem era contado duas vezes no despacho do mouse.
 - As contagens em andamento por perfil no dashboard agora caem assim que a geração termina, em vez de permanecerem enquanto o voo concluído fica na janela de reuso.

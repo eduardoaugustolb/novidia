@@ -201,6 +201,59 @@ impl Component for ToolCallGroup {
     }
 }
 
+#[derive(Default)]
+struct TurnActivity {
+    phase: Option<&'static str>,
+    tools: Vec<(String, &'static str)>,
+}
+
+impl TurnActivity {
+    fn label(&self) -> &'static str {
+        self.tools
+            .last()
+            .map(|tool| tool.1)
+            .or(self.phase)
+            .unwrap_or("Requesting...")
+    }
+
+    fn update(&mut self, event: &str, data: &serde_json::Map<String, Value>) {
+        let id = || {
+            data.get("id")
+                .or_else(|| data.get("callId"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        };
+        match event {
+            "agent.started" | "assistant.reasoning" => self.phase = Some("Thinking..."),
+            "assistant.delta" => self.phase = Some("Working..."),
+            "tool.called" => {
+                let name = data
+                    .get("name")
+                    .or_else(|| data.get("tool"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let label = match name {
+                    "delegate" | "subagent_wait" | "spawn_agent" | "wait_agent" | "subagent"
+                    | "agent" => "Waiting for subagent...",
+                    _ if name.starts_with("mcp__") => "Waiting for MCP...",
+                    _ => "Waiting for tool...",
+                };
+                self.tools.push((id().to_owned(), label));
+            }
+            "tool.result" => {
+                if let Some(index) = self.tools.iter().position(|tool| tool.0 == id()) {
+                    self.tools.remove(index);
+                }
+                self.phase = Some("Working...");
+            }
+            "agent.done" | "agent.finished" | "assistant.done" | "agent.error" => {
+                *self = Self::default()
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PendingTurn {
     session_id: String,
@@ -282,7 +335,7 @@ struct AppInner {
     subscription: Option<crate::backend_client::EventSubscription>,
     running: bool,
     pending_turn: Option<PendingTurn>,
-    streaming_reasoning: bool,
+    activity: TurnActivity,
     streaming_assistant_text: String,
     turn_diffs: Vec<FileDiffEntry>,
     pending_approval: Option<PendingApproval>,
@@ -445,7 +498,7 @@ impl NovidiaTui {
             subscription: None,
             running,
             pending_turn: None,
-            streaming_reasoning: false,
+            activity: TurnActivity::default(),
             streaming_assistant_text: String::new(),
             turn_diffs: Vec::new(),
             pending_approval,
@@ -1012,11 +1065,7 @@ impl AppInner {
                     loader.start();
                     self.loader = Some(Rc::new(RefCell::new(loader)));
                 }
-                let msg = if self.streaming_reasoning {
-                    "Thinking..."
-                } else {
-                    "Requesting..."
-                };
+                let msg = self.activity.label();
                 if let Some(loader) = &self.loader {
                     loader.borrow_mut().set_message(msg);
                 }
@@ -1326,6 +1375,8 @@ impl AppInner {
             let _ = client.cancel_session(&sid);
         });
         self.running = false;
+        self.activity = TurnActivity::default();
+        self.finish_turn_stream();
         self.pending_turn = None;
         if let Some(loader) = &self.loader {
             loader.borrow_mut().stop();
@@ -1653,7 +1704,7 @@ impl AppInner {
         }
         self.assistant_text = None;
         self.pending_turn = None;
-        self.streaming_reasoning = false;
+        self.activity = TurnActivity::default();
         self.streaming_assistant_text.clear();
         self.draft_images.clear();
         self.running = next.state == "running" || next.state == "waiting_approval";
@@ -1980,7 +2031,7 @@ impl AppInner {
         self.append_user_message(&display);
         self.running = true;
         self.turn_diffs.clear();
-        self.streaming_reasoning = false;
+        self.activity = TurnActivity::default();
         self.streaming_assistant_text.clear();
         self.assistant_text = None;
         self.dismiss_home();
@@ -2249,17 +2300,11 @@ impl AppInner {
             }
             None
         };
+        self.activity.update(ty, data);
         match ty {
-            "assistant.reasoning" => {
-                let text = dstr(&["text", "reasoning"]).unwrap_or_default();
-                self.streaming_reasoning = !text.is_empty();
-                if !text.is_empty() {
-                    self.sync_pi_status();
-                }
-            }
+            "agent.started" | "assistant.reasoning" => self.sync_pi_status(),
             "assistant.delta" => {
                 let text = dstr(&["text", "delta"]).unwrap_or_default();
-                self.streaming_reasoning = false;
                 if self
                     .pending_turn
                     .as_ref()
@@ -2300,6 +2345,7 @@ impl AppInner {
                     self.color,
                 );
                 self.append_tool_card(&card, "call");
+                self.sync_pi_status();
             }
             "tool.result" => {
                 if let Some(turn) = &mut self.pending_turn {
@@ -2314,6 +2360,7 @@ impl AppInner {
                 let text = dstr(&["text", "content"]).unwrap_or_default();
                 let card = format_tool_result_card(None, is_error, &text, None, self.color);
                 self.append_tool_card(&card, "result");
+                self.sync_pi_status();
             }
             "turn.diff" => {
                 let path = dstr(&["path"]).unwrap_or_default();
@@ -2450,6 +2497,7 @@ impl AppInner {
                             && matches!(st, "idle" | "completed" | "failed" | "cancelled")
                         {
                             self.finish_turn_stream();
+                            self.activity = TurnActivity::default();
                             self.running = false;
                             if let Some(loader) = &self.loader {
                                 loader.borrow_mut().stop();
@@ -2516,7 +2564,6 @@ impl AppInner {
     }
 
     fn finish_turn_stream(&mut self) {
-        self.streaming_reasoning = false;
         self.streaming_assistant_text.clear();
         self.assistant_text = None;
     }
@@ -2659,4 +2706,76 @@ fn merge_session_partial(
 
 fn base64_of(data: &[u8]) -> String {
     crate::pi_tui::terminal_image::base64_encode(data)
+}
+
+#[test]
+fn activity_tracks_parallel_calls_and_resets_on_exit() {
+    use serde_json::json;
+    fn update(activity: &mut TurnActivity, event: &str, data: &Value) {
+        activity.update(event, data.as_object().unwrap_or(&Default::default()));
+    }
+    let mut activity = TurnActivity::default();
+    assert_eq!(activity.label(), "Requesting...");
+    update(&mut activity, "agent.started", &Value::Null);
+    assert_eq!(activity.label(), "Thinking...");
+    update(&mut activity, "assistant.delta", &json!({"text":"ok"}));
+    assert_eq!(activity.label(), "Working...");
+    update(
+        &mut activity,
+        "tool.called",
+        &json!({"id":"a","name":"delegate"}),
+    );
+    assert_eq!(activity.label(), "Waiting for subagent...");
+    update(
+        &mut activity,
+        "tool.called",
+        &json!({"id":"b","name":"read_file"}),
+    );
+    assert_eq!(activity.label(), "Waiting for tool...");
+    update(
+        &mut activity,
+        "tool.called",
+        &json!({"id":"c","name":"mcp__docs__search"}),
+    );
+    update(&mut activity, "tool.result", &json!({"id":"b"}));
+    assert_eq!(activity.label(), "Waiting for MCP...");
+    update(&mut activity, "tool.result", &json!({"id":"c"}));
+    assert_eq!(activity.label(), "Waiting for subagent...");
+    update(&mut activity, "tool.result", &json!({"id":"a"}));
+    assert_eq!(activity.label(), "Working...");
+    update(&mut activity, "assistant.reasoning", &json!({"text":"x"}));
+    assert_eq!(activity.label(), "Thinking...");
+    update(&mut activity, "agent.finished", &Value::Null);
+    assert_eq!(activity.label(), "Requesting...");
+}
+
+#[test]
+fn escape_clears_loader_while_waiting_for_tool() {
+    let mut app = NovidiaTui::new(NovidiaTuiOptions {
+        client: Arc::new(NovidiaBackendClient::new("http://127.0.0.1:0")),
+        session: serde_json::from_value(serde_json::json!({"id":"test","state":"running"}))
+            .unwrap(),
+        cwd: ".".into(),
+        model: "test".into(),
+        approval_mode: ApprovalMode::Normal,
+        models: vec![],
+        git_branch: None,
+        plan_mode: false,
+        goal: None,
+        on_preferences_changed: None,
+        read_clipboard: None,
+    });
+    let _components = app.build_components(&Rc::downgrade(&app.inner));
+    let mut inner = app.inner.borrow_mut();
+    let mut parser = crate::backend_client::SseFrameParser::new();
+    let events = parser.feed("event: tool.called\ndata: {\"id\":\"a\",\"name\":\"delegate\"}\n\n");
+    inner.handle_realtime_event(&events[0]);
+    assert!(inner.loader.is_some());
+    assert_eq!(inner.activity.label(), "Waiting for subagent...");
+    let flags = inner.render_flags.clone();
+    let quit = inner.quit_flag.clone();
+    inner.handle_pi_key("\x1b", &flags, &quit);
+    assert!(!inner.running);
+    assert!(inner.loader.is_none());
+    assert_eq!(inner.activity.label(), "Requesting...");
 }

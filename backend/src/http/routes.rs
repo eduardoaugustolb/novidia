@@ -66,7 +66,7 @@ impl StreamWriter {
         self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     fn is_closed(&self) -> bool {
-        self.closed.load(std::sync::atomic::Ordering::SeqCst)
+        self.tx.is_closed() || self.closed.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

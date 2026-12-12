@@ -9,6 +9,8 @@ use tokio::sync::Notify;
 
 #[derive(Debug)]
 struct SignalState {
+    children: Vec<std::sync::Weak<Mutex<SignalState>>>,
+    notify: Arc<Notify>,
     aborted: bool,
     reason: Option<UpstreamError>,
 }
@@ -16,7 +18,7 @@ struct SignalState {
 #[derive(Debug, Clone)]
 pub struct AbortSignal {
     state: Arc<Mutex<SignalState>>,
-    notify: Arc<Notify>,
+    parents: Arc<Vec<AbortSignal>>,
 }
 
 impl Default for AbortSignal {
@@ -28,8 +30,13 @@ impl Default for AbortSignal {
 impl AbortSignal {
     pub fn new() -> Self {
         AbortSignal {
-            state: Arc::new(Mutex::new(SignalState { aborted: false, reason: None })),
-            notify: Arc::new(Notify::new()),
+            state: Arc::new(Mutex::new(SignalState {
+                children: Vec::new(),
+                notify: Arc::new(Notify::new()),
+                aborted: false,
+                reason: None,
+            })),
+            parents: Arc::new(Vec::new()),
         }
     }
 
@@ -50,44 +57,46 @@ impl AbortSignal {
     }
 
     pub fn abort_with(&self, reason: Option<UpstreamError>) {
-        {
-            let mut st = self.state.lock().unwrap();
+        let mut pending = vec![self.state.clone()];
+        while let Some(state) = pending.pop() {
+            let mut st = state.lock().unwrap();
             if st.aborted {
-                return;
+                continue;
             }
             st.aborted = true;
-            st.reason = reason;
+            st.reason = reason.clone();
+            pending.extend(st.children.drain(..).filter_map(|child| child.upgrade()));
+            st.notify.notify_waiters();
         }
-        self.notify.notify_waiters();
     }
 
     pub async fn wait_aborted(&self) {
-        if self.aborted() {
-            return;
+        let notify = self.notify();
+        let notified = notify.notified();
+        if !self.aborted() {
+            notified.await;
         }
-        self.notify.notified().await;
     }
     /// Futuro de abort que pode ser registrado (enable) antes de soltar o
     /// lock do chamador, evitando perder o wake entre checar e esperar.
     pub fn notify(&self) -> Arc<Notify> {
-        self.notify.clone()
+        self.state.lock().unwrap().notify.clone()
     }
 
     /// `AbortSignal.any([...])` do TS: aborta quando qualquer fonte aborta,
     /// propagando a razão da primeira.
     pub fn any(sources: &[AbortSignal]) -> AbortSignal {
-        let combined = AbortSignal::new();
+        // Keep intermediate signals alive without spawning a task per source.
+        let mut combined = AbortSignal::new();
+        combined.parents = Arc::new(sources.to_vec());
         for source in sources {
-            if source.aborted() {
-                combined.abort_with(source.reason());
-                return combined;
+            let mut state = source.state.lock().unwrap();
+            if state.aborted {
+                combined.abort_with(state.reason.clone());
+                break;
             }
-            let combined2 = combined.clone();
-            let source2 = source.clone();
-            tokio::spawn(async move {
-                source2.wait_aborted().await;
-                combined2.abort_with(source2.reason());
-            });
+            state.children.retain(|child| child.strong_count() > 0);
+            state.children.push(Arc::downgrade(&combined.state));
         }
         combined
     }

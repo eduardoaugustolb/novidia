@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Fixed
 
+- The TUI shows thinking, working and pending tool, MCP and subagent calls. Stream cancellation now interrupts silent requests and releases the profile. Stream readers no longer miss completion notifications.
+
 - Pressing Esc now cancels the running generation in the TUI, as the composer hint promises. Before, only Ctrl+C cancelled.
 - Clicking a tool group header now toggles its expansion in scrolled sessions. The click synthesis was skipped when the release had no handler, and the scroll offset was being counted twice in mouse dispatch.
 - Dashboard in flight counts per profile now drop as soon as a generation ends, instead of lingering while the finished flight sits in the reuse window.

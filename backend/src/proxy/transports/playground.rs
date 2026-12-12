@@ -925,7 +925,6 @@ pub async fn generate(
 
             arm_timer(&state, integer(settings(LiveSetting::FirstByteTimeout).as_deref(), 300_000), "O Playground não iniciou a geração.", tx.clone());
             let predict_state = state.clone();
-            let predict_tx = tx.clone();
             let predict_context = context.clone();
             let predict_settings = settings.clone();
             let post_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -936,7 +935,6 @@ pub async fn generate(
                     if !can_recycle || spare_target(&predict_settings) > 1 {
                         warm_page(&predict_context, model, None, &predict_settings);
                     }
-                    let _ = &predict_tx;
                 }
             }));
             let page_submit = page.clone();
@@ -967,33 +965,13 @@ pub async fn generate(
                 }
             });
 
-            // watcher de abort e de fechamento da página
-            let abort_state = state.clone();
-            let abort_tx = tx.clone();
-            let abort_signal = signal.clone();
-            let abort_page = page.clone();
-            let abort_task = tokio::spawn(async move {
-                loop {
-                    if abort_signal.aborted() {
-                        if !*abort_state.settled.lock().unwrap() {
-                            *abort_state.settled.lock().unwrap() = true;
-                            let _ = abort_tx.send(Err(abort_error(&abort_signal)));
-                        }
-                        abort_page.close().await;
-                        break;
-                    }
-                    if *abort_state.settled.lock().unwrap() {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-                }
-            });
-
-            // aguarda conclusão: settled ou fim do submit com erro já tratado;
-            // o canal fecha quando este bloco termina (drop de tx)
             let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3600);
             loop {
                 if *state.settled.lock().unwrap() {
+                    break;
+                }
+                if signal.aborted() || tx.is_closed() {
+                    can_recycle = false;
                     break;
                 }
                 if submit_handle.is_finished() {
@@ -1026,7 +1004,9 @@ pub async fn generate(
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(60)).await;
             }
-            abort_task.abort();
+            *state.settled.lock().unwrap() = true;
+            submit_handle.abort();
+            let _ = submit_handle.await;
             // O timer de stall pendente segura um clone do canal; sem
             // cancelá-lo, o stream nunca fecharia para o consumidor.
             if let Some(handle) = state.timer.lock().unwrap().take() {
@@ -1046,9 +1026,6 @@ pub async fn generate(
                 let _ = tx.send(Err(e.clone()));
             }
             Ok(()) => {}
-        }
-        if let Some(handle) = None::<tokio::task::JoinHandle<()>> {
-            handle.abort();
         }
         if let Some(page) = &page_opt {
             drop_bridge(page);

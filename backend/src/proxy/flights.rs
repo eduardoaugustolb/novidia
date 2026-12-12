@@ -235,10 +235,8 @@ impl Flights {
                             flights2.forget(&flight, &key3);
                         }
                     }
-                    // Quem já está lendo recebe pelo log; sem leitores, ele pode ser descartado.
-                    if *flight.readers.lock().unwrap() == 0 {
-                        flight.log.lock().unwrap().clear();
-                    } else {
+                    // O produtor pode iniciar antes do primeiro attach ou durante uma reconexão.
+                    if !*flight.truncated.lock().unwrap() || *flight.readers.lock().unwrap() > 0 {
                         flight.log.lock().unwrap().push(Step::Event { event });
                     }
                     flight.notify();
@@ -265,8 +263,8 @@ impl Flights {
                     *sink_flight.failure.lock().unwrap() = Some(error);
                 }
             }
-            *sink_flight.done.lock().unwrap() = true;
             *sink_flight.finished_at.lock().unwrap() = now_ms();
+            *sink_flight.done.lock().unwrap() = true;
             sink_flight.notify();
             if sink_flight.failure.lock().unwrap().is_some() {
                 flights_self.forget(&sink_flight, &key_clone);
@@ -279,7 +277,7 @@ impl Flights {
     }
 
     pub fn attach(&self, flight: &Flight, streaming: bool) {
-        if *flight.readers.lock().unwrap() == 0 && flight.expiry.lock().unwrap().is_some() {
+        if *flight.readers.lock().unwrap() == 0 && !flight.done() {
             // Alguém voltou antes do abandono: a geração não é mais descartada.
             flight.cancel_expiry();
         }
@@ -318,6 +316,12 @@ impl Flights {
         let state = FollowState { flight, signal, cursor: 0 };
         futures::stream::unfold(state, |mut st| async move {
             loop {
+                let waiters = st.flight.waiters.clone();
+                let notified = waiters.notified();
+                tokio::pin!(notified);
+                let _ = notified.as_mut().enable();
+                // Read done first so completion cannot hide the final event.
+                let done = st.flight.done();
                 let next_event = {
                     let log = st.flight.log.lock().unwrap();
                     if st.cursor < log.len() {
@@ -336,16 +340,12 @@ impl Flights {
                 if let Some(failure) = st.flight.failure() {
                     return Some((Err(failure), st));
                 }
-                if st.flight.done() {
+                if done {
                     return None;
                 }
                 if st.signal.aborted() {
                     return Some((Err(abort_error(&st.signal)), st));
                 }
-                let waiters = st.flight.waiters.clone();
-                let notified = waiters.notified();
-                tokio::pin!(notified);
-                let _ = notified.as_mut().enable();
                 tokio::select! {
                     biased;
                     () = st.signal.wait_aborted() => {
@@ -359,19 +359,16 @@ impl Flights {
 
     /// Espera o fim de um voo sem streaming (resposta JSON).
     pub async fn wait(&self, flight: &Flight, signal: &AbortSignal) -> Result<(), UpstreamError> {
-        if flight.done() {
-            return Ok(());
-        }
         loop {
+            let notified = flight.waiters.notified();
+            tokio::pin!(notified);
+            let _ = notified.as_mut().enable();
             if flight.done() {
                 return Ok(());
             }
             if signal.aborted() {
                 return Err(UpstreamError::new(499, "O cliente cancelou a requisição.".to_string()));
             }
-            let notified = flight.waiters.notified();
-            tokio::pin!(notified);
-            let _ = notified.as_mut().enable();
             tokio::select! {
                 biased;
                 () = signal.wait_aborted() => {
@@ -407,6 +404,10 @@ impl Flights {
 
     pub fn get(&self, key: &str) -> Option<Arc<Flight>> {
         self.flights.lock().unwrap().get(key).cloned()
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.flights.lock().unwrap().values().filter(|flight| !flight.done()).count()
     }
 
     pub fn size(&self) -> usize {

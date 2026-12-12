@@ -275,3 +275,52 @@ async fn conclui_quando_finish_chega_mesmo_com_stream_aberto() {
         "lease liberado ao concluir"
     );
 }
+
+#[tokio::test]
+async fn cancellation_interrupts_silent_upstream_after_first_delta() {
+    let deps = make_deps(Arc::new(|_, _, _, _| Box::pin(async {
+        Ok(Box::pin(futures::stream::iter([
+            Ok(Step::Meta { status: 200, headers: vec![] }),
+            Ok(Step::Event { event: json!({"choices":[{"index":0,"delta":{"content":"partial"}}]}) }),
+        ]).chain(futures::stream::pending())) as StepStream)
+    })), None, None);
+    let lease = Arc::new(lease_for(&deps).await);
+    let stop = AbortSignal::new();
+    let signal = AbortSignal::any(&[AbortSignal::any(&[stop.clone()])]);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), run_generation(
+        &deps, lease.clone(), AnyModel::Playground(ModelId::Glm),
+        json!({"messages":[]}), signal, Some(Arc::new(move |_| {
+            stop.abort();
+            true
+        })), None, &RunOptions::default(),
+    )).await.expect("cancellation must not wait for another chunk");
+    assert_eq!(result.unwrap_err().status(), 499);
+    assert_eq!(deps.gate.snapshot().accounts[0].in_flight, 0);
+}
+
+#[tokio::test]
+async fn cancellation_during_retry_clears_dashboard_activity() {
+    use novidia_backend::proxy::live_chats::LiveChatStore;
+    let mut deps = make_deps(Arc::new(|_, _, _, _| Box::pin(async {
+        Err(UpstreamError::new(502, "temporary failure".into()))
+    })), None, None);
+    let chats = Arc::new(LiveChatStore::new());
+    deps.live_chats = Some(chats.clone());
+    let signal = AbortSignal::new();
+    let stop = signal.clone();
+    deps.log = Arc::new(move |_, message, _, _| {
+        if message.starts_with("Nova tentativa") {
+            stop.abort();
+        }
+    });
+    let lease = Arc::new(lease_for(&deps).await);
+    let result = run_generation(
+        &deps, lease, AnyModel::Playground(ModelId::Minimax),
+        json!({"messages":[]}), signal, None, None, &RunOptions::default(),
+    ).await;
+    assert_eq!(result.unwrap_err().status(), 499);
+    let activity = chats.account_activity("conta-1");
+    assert!(activity.latest_chat_id.is_some());
+    assert!(activity.active_chat_id.is_none());
+    assert_eq!(deps.gate.snapshot().accounts[0].in_flight, 0);
+}

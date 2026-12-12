@@ -885,7 +885,7 @@ impl ProxyCore {
                 }
                 if opts.has_in_flight_generations.is_none() {
                     let flights = self.flights.clone();
-                    opts.has_in_flight_generations = Some(Arc::new(move || flights.size() > 0));
+                    opts.has_in_flight_generations = Some(Arc::new(move || flights.active_count() > 0));
                 }
                 BackendHub::new(opts)
             }
@@ -900,7 +900,7 @@ impl ProxyCore {
                         .unwrap_or(serde_json::json!({}))
                 }));
                 let flights = self.flights.clone();
-                opts.has_in_flight_generations = Some(Arc::new(move || flights.size() > 0));
+                opts.has_in_flight_generations = Some(Arc::new(move || flights.active_count() > 0));
                 BackendHub::new(opts)
             }
         }
@@ -1004,7 +1004,7 @@ impl ProxyCore {
         pool.insert("queued".to_string(), json!(snapshot.queued));
         pool.insert("cooldown_ms".to_string(), json!(snapshot.cooldown_ms));
         pool.insert("accounts".to_string(), Value::Array(accounts));
-        pool.insert("flights".to_string(), json!(self.flights.size()));
+        pool.insert("flights".to_string(), json!(self.flights.active_count()));
         Value::Object(pool)
     }
 
@@ -1131,7 +1131,7 @@ impl ProxyCore {
             warm_pool_limit: crate::proxy::transports::playground::warm_pool_capacity(&self.settings_fn()),
             in_flight: total_in_flight,
             queued: gate_snap.queued,
-            flights: self.flights.size() as i64,
+            flights: self.flights.active_count() as i64,
             accounts,
         }
     }

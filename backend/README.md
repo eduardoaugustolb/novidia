@@ -89,3 +89,10 @@ git, como antes).
 - **E2E contra o site real do Playground** (`build.nvidia.com`) depende de
   conta autenticada e não roda em CI; o caminho serve/restart/dashboard/hal
   é coberto por smoke local e pelos testes com Chromium real.
+
+### Contagem de gerações
+
+O campo `flights` no status do pool e no resumo de recursos conta gerações
+em andamento. Respostas concluídas que ainda podem ser reutilizadas não
+mantêm esse contador ativo. O campo `in_flight` de cada perfil conta os
+slots ocupados no gate.

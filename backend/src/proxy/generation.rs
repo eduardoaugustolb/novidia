@@ -341,11 +341,21 @@ async fn run_generation_inner(
             let dispatched_at = now_ms();
             dispatched_at_ms = dispatched_at;
             revision = Some(deps.gate.revision(index));
-            let mut steps = (deps.upstream)(index, model, payload.clone(), signal.clone())
-                .await
-                .map_err(GenError::Upstream)?;
+            let mut steps = tokio::select! {
+                biased;
+                () = signal.wait_aborted() => return Err(GenError::Upstream(abort_error(&signal))),
+                result = (deps.upstream)(index, model, payload.clone(), signal.clone()) => result.map_err(GenError::Upstream)?,
+            };
             use futures::StreamExt;
-            while let Some(step) = steps.next().await {
+            loop {
+                let step = tokio::select! {
+                    biased;
+                    () = signal.wait_aborted() => return Err(GenError::Upstream(abort_error(&signal))),
+                    step = steps.next() => match step {
+                        Some(step) => step,
+                        None => break,
+                    },
+                };
                 let step = step.map_err(GenError::Upstream)?;
                 if let Step::Timing { timing } = &step {
                     attempt_timing.merge(timing);
@@ -1001,7 +1011,8 @@ async fn run_generation_inner(
                 if let Some(r) = &reset {
                     r();
                 }
-                sleep_ms(wait, &signal).await.map_err(GenError::Upstream)?;
+                // Keep cancellation during backoff inside the attempt cleanup path.
+                retry_wait = wait;
             }
         }
     }

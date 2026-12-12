@@ -130,3 +130,23 @@ async fn wait_aborta_com_499() {
     assert_eq!(err.status(), 499);
     flights.close();
 }
+
+#[tokio::test]
+async fn completed_before_attach_replays_entire_stream() {
+    let run: RunFn = Arc::new(|_, _, _, _, sink, _, _| Box::pin(async move {
+        sink(json!({"delta": 1}));
+        sink(json!({"finish_reason": "stop"}));
+        Ok(Completion::default())
+    }));
+    let flights = Arc::new(Flights::new(run, settings(HashMap::new())));
+    let flight = flights.create("fast".into(), lease(), ModelId::Kimi, json!({}), None);
+    flights.wait(&flight, &AbortSignal::new()).await.unwrap();
+    assert_eq!(flights.active_count(), 0);
+    assert_eq!(flights.size(), 1);
+    flights.attach(&flight, true);
+    let mut stream = Box::pin(flights.follow(flight.clone(), AbortSignal::new()));
+    assert_eq!(stream.next().await.unwrap().unwrap(), json!({"delta": 1}));
+    assert_eq!(stream.next().await.unwrap().unwrap(), json!({"finish_reason": "stop"}));
+    assert!(stream.next().await.is_none());
+    flights.detach(flight, "fast", true);
+}
