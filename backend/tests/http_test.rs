@@ -318,6 +318,99 @@ async fn dashboard_assets_tem_content_type_por_extensao() {
 }
 
 #[tokio::test]
+async fn parar_perfil_aborta_geracao_em_andamento_e_proximo_pedido_funciona() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Predict que bloqueia até o sinal abortar (só no modo bloqueio).
+    let blocking = Arc::new(AtomicBool::new(true));
+    let blocking2 = blocking.clone();
+    let predict: PredictFn = Arc::new(move |_ctx, model, _payload, signal, _settings| {
+        let blocking = blocking2.clone();
+        Box::pin(async move {
+            if blocking.load(Ordering::SeqCst) {
+                signal.wait_aborted().await;
+                return Err(UpstreamError::new(499, "cancelado".to_string()));
+            }
+            let model_name = model.as_str().to_string();
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(Step::Meta { status: 200, headers: vec![] }),
+                Ok(Step::Event {
+                    event: json!({
+                        "id": "chatcmpl-test",
+                        "created": 1,
+                        "model": model_name,
+                        "choices": [{"index": 0, "delta": {"content": "ok-depois-do-stop"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 5, "completion_tokens": 2}
+                    }),
+                }),
+            ])) as novidia_backend::proxy::generation::StepStream)
+        })
+    });
+
+    let proxy = proxy_with_predict(predict).await;
+    let req = request(
+        "POST",
+        "/v1/chat/completions",
+        Some(json!({
+            "model": "orchestrator",
+            "messages": [{"role": "user", "content": "Oi"}]
+        })),
+    );
+    let proxy2 = proxy.clone();
+    let task = tokio::spawn(async move { handle_http_request(&proxy2, &req).await });
+    // Espera a geração entrar no predict bloqueante.
+    for _ in 0..100 {
+        let in_flight = proxy.gate.snapshot().accounts.first().map(|a| a.in_flight).unwrap_or(0);
+        if in_flight > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        proxy.gate.snapshot().accounts.first().map(|a| a.in_flight),
+        Some(1),
+        "geração deveria estar em andamento no perfil default"
+    );
+
+    let stopped = proxy.stop_account("default").expect("stop_account");
+    assert_eq!(stopped["ok"], json!(true));
+
+    let resp = tokio::time::timeout(std::time::Duration::from_secs(15), task)
+        .await
+        .expect("requisição não terminou após o stop")
+        .expect("task terminou")
+        .expect("resposta presente");
+    assert_eq!(resp.status, 499, "status {}", resp.status);
+    assert_eq!(
+        proxy.gate.snapshot().accounts.first().map(|a| a.in_flight),
+        Some(0),
+        "slot do perfil liberado após o aborto"
+    );
+
+    // Pedidos novos não são afetados pelo stop anterior.
+    blocking.store(false, Ordering::SeqCst);
+    let resp = handle_http_request(
+        &proxy,
+        &request(
+            "POST",
+            "/v1/chat/completions",
+            Some(json!({
+                "model": "minimaxai/minimax-m3.1-flash",
+                "messages": [{"role": "user", "content": "Oi de novo"}]
+            })),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resp.status, 200, "status {}", resp.status);
+    let body = body_json(resp).await;
+    assert_eq!(body["choices"][0]["message"]["content"], json!("ok-depois-do-stop"));
+
+    // Perfil inexistente: erro claro.
+    assert!(proxy.stop_account("fantasma").is_err());
+}
+
+#[tokio::test]
 async fn rejeita_origem_cruzada_e_dns_rebinding() {
     let proxy = proxy_with_predict(fake_predict(false)).await;
 

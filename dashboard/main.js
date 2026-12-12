@@ -271,14 +271,16 @@ function renderProfiles() {
     }
     const validating = pendingValidation === id;
     const actions = [
+      ...(account?.in_flight ? [["Parar", () => stopProfile(id), "danger"]] : []),
       [validating ? "Validando…" : "Validar", () => check(id)], ["Entrar", () => openDialog("add", id)],
       ["Renomear", () => openDialog("rename", id)], ["Mascote", () => openDialog("mascot", id)],
       ["Remover", () => openDialog("remove", id)],
     ];
-    for (const [label, handler] of actions) {
+    for (const [label, handler, cls] of actions) {
       const control = button(label, handler);
       const pending = validating && label === "Validando…";
       control.setAttribute("aria-label", (pending ? "Validar" : label) + " " + id);
+      if (cls) control.classList.add(cls);
       if (pending) {
         control.classList.add("loading");
         control.setAttribute("aria-disabled", "true");
@@ -319,6 +321,12 @@ function renderProfiles() {
     details.append(node("strong", account.id, "profile-name"), badges);
     identity.append(icon, details);
     const controls = node("div", undefined, "controls");
+    if (account.in_flight) {
+      const stopBtn = button("Parar", () => stopProfile(account.id));
+      stopBtn.classList.add("danger");
+      stopBtn.setAttribute("aria-label", "Parar " + account.id);
+      controls.append(stopBtn);
+    }
     if (account.active_chat_id) {
       const chatBtn = button("Ver chat ao vivo", () => openLiveChat(account.active_chat_id));
       chatBtn.classList.add("is-live-chat");
@@ -1391,6 +1399,16 @@ async function perform(payload) {
   } finally {
     await refresh();
     busy = false;
+  }
+}
+
+async function stopProfile(id) {
+  if (busy) { inform("Aguarde a operação em andamento."); return; }
+  try {
+    await perform({ action: "stop", id });
+    inform("Processamento de " + id + " interrompido.");
+  } catch (error) {
+    inform(error.message);
   }
 }
 

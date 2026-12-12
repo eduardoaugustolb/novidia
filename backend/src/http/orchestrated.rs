@@ -130,12 +130,13 @@ pub async fn run_orchestrated_attempt(
             *captured_failure2.lock().unwrap() = Some(info.timing.clone());
         })),
     };
+    let run_signal = AbortSignal::any(&[attempt_signal.clone(), proxy.account_stop_signal(lease_index)]);
     let run_result = crate::proxy::generation::run_generation(
         &proxy.runner_deps,
-        lease,
+        std::sync::Arc::new(lease),
         crate::models::AnyModel::Playground(model),
         payload,
-        attempt_signal.clone(),
+        run_signal,
         sink,
         reset,
         &run_options,

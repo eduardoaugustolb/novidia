@@ -159,6 +159,10 @@ pub struct ProxyCore {
     pub resources: Arc<Mutex<Option<Arc<ResourceMonitor>>>>,
     pub backend_hub: Arc<Mutex<Option<Arc<BackendHub>>>>,
     pub admin_signal: AbortSignal,
+    /// Sinais de parada por conta (botão Parar do painel): abortar o sinal
+    /// corrente interrompe as gerações em andamento no perfil; o próximo
+    /// pedido recebe um sinal novo, não abortado.
+    pub account_stop: Mutex<Vec<AbortSignal>>,
     pub benchmark_running: Mutex<bool>,
     pub supervisor_token: String,
     pub glm_min_output_tokens: Option<i64>,
@@ -631,7 +635,7 @@ impl ProxyCore {
                     };
                     let result = crate::proxy::generation::run_generation(
                         &self.deps,
-                        lease,
+                        std::sync::Arc::new(lease),
                         AnyModel::Vision(model),
                         payload,
                         signal.clone(),
@@ -809,6 +813,9 @@ impl ProxyCore {
             resources: Arc::new(Mutex::new(None)),
             backend_hub: hub_slot.clone(),
             admin_signal: AbortSignal::new(),
+            account_stop: Mutex::new(
+                (0..sources_arc.lock().unwrap().len()).map(|_| AbortSignal::new()).collect(),
+            ),
             benchmark_running: Mutex::new(false),
             supervisor_token: env.get("PLAYGROUND_SUPERVISOR_TOKEN").map(|s| s.trim().to_string()).unwrap_or_default(),
             glm_min_output_tokens: options.glm_min_output_tokens,
@@ -1127,6 +1134,54 @@ impl ProxyCore {
             flights: self.flights.size() as i64,
             accounts,
         }
+    }
+
+    /// Sinal de parada corrente de uma conta do gate (cresce sob demanda se
+    /// as fontes mudarem depois do build).
+    pub fn account_stop_signal(&self, index: usize) -> AbortSignal {
+        let mut stops = self.account_stop.lock().unwrap();
+        if index >= stops.len() {
+            stops.resize_with(index + 1, AbortSignal::new);
+        }
+        stops[index].clone()
+    }
+
+    /// Interrompe o processamento em andamento de um perfil: aborta o sinal
+    /// de parada corrente da conta (gerações orquestradas em andamento) e
+    /// os voos diretos presos à conta no gate. Pedidos novos seguem com um
+    /// sinal novo, não abortado.
+    pub fn stop_account(&self, id: &str) -> Result<Value, String> {
+        let removed = self.removed.lock().unwrap().clone();
+        let index = {
+            let sources = self.sources.lock().unwrap();
+            sources
+                .iter()
+                .enumerate()
+                .find(|(i, s)| !removed.contains(i) && s.account_name(*i) == id)
+                .map(|(i, _)| i)
+        }
+        .ok_or_else(|| format!("Perfil não encontrado: {id}"))?;
+        let reason = UpstreamError::new(499, "Processamento interrompido pelo painel.".to_string());
+        let flights_aborted = self.flights.abort_for_index(index, reason.clone());
+        let current = {
+            let mut stops = self.account_stop.lock().unwrap();
+            if index >= stops.len() {
+                stops.resize_with(index + 1, AbortSignal::new);
+            }
+            let current = stops[index].clone();
+            stops[index] = AbortSignal::new();
+            current
+        };
+        current.abort_with(Some(reason));
+        if let Some(hub) = self.backend_hub() {
+            hub.schedule_snapshot_push();
+        }
+        Ok(json!({
+            "ok": true,
+            "id": id,
+            "index": index,
+            "flights_aborted": flights_aborted,
+        }))
     }
 
     pub fn state_snapshot(&self) -> Value {

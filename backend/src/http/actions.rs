@@ -324,6 +324,18 @@ pub async fn handle_accounts_action(proxy: Arc<ProxyCore>, input: &Value) -> Htt
         }
         return handle_vision_action(&proxy, &payload).await;
     }
+    if action == "stop" {
+        // Parar o processamento de um perfil: instantâneo, sem o lock de
+        // gerenciamento (que outras operações podem estar segurando).
+        if !valid_account_name(&id_value) {
+            return err(400, "Informe uma conta válida.");
+        }
+        let id = id_value.as_str().unwrap_or("");
+        return match proxy.stop_account(id) {
+            Ok(result) => HttpResponse::json_value(200, &result).no_store(),
+            Err(e) => err(404, &e),
+        };
+    }
 
     let id = id_value.as_str().unwrap_or("");
     let name = name_value.as_str().unwrap_or("");

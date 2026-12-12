@@ -106,7 +106,7 @@ async fn runner_combina_timestamps_no_sucesso_e_na_falha() {
         ..Default::default()
     };
     let lease = lease_for(&deps).await;
-    let completion = run_generation(&deps, lease, AnyModel::Playground(ModelId::Minimax), json!({"messages": [{"role": "user", "content": "oi"}], "stream": true}), AbortSignal::new(), Some(Arc::new(|_| true)), None, &options).await.unwrap();
+    let completion = run_generation(&deps, std::sync::Arc::new(lease), AnyModel::Playground(ModelId::Minimax), json!({"messages": [{"role": "user", "content": "oi"}], "stream": true}), AbortSignal::new(), Some(Arc::new(|_| true)), None, &options).await.unwrap();
     assert!(completion.complete());
     let ct = completed.lock().unwrap().clone().unwrap();
     assert_eq!(ct.queue_ms, Some(25));
@@ -154,7 +154,7 @@ async fn runner_combina_timestamps_no_sucesso_e_na_falha() {
         ..Default::default()
     };
     let lease2 = lease_for(&deps2).await;
-    let err = run_generation(&deps2, lease2, AnyModel::Playground(ModelId::Minimax), json!({"messages": [{"role": "user", "content": "oi"}]}), AbortSignal::new(), None, None, &options2).await.unwrap_err();
+    let err = run_generation(&deps2, std::sync::Arc::new(lease2), AnyModel::Playground(ModelId::Minimax), json!({"messages": [{"role": "user", "content": "oi"}]}), AbortSignal::new(), None, None, &options2).await.unwrap_err();
     assert_eq!(err.message(), "timeout simulado");
     let ft = failed.lock().unwrap().clone().unwrap();
     assert_eq!(ft.queue_ms, Some(9));
@@ -191,7 +191,7 @@ async fn repete_quando_token_captcha_recusado() {
         });
     let deps = make_deps(upstream, None, None);
     let lease = lease_for(&deps).await;
-    let completion = run_generation(&deps, lease, AnyModel::Playground(ModelId::Minimax), json!({"messages": []}), AbortSignal::new(), None, None, &RunOptions::default()).await.unwrap();
+    let completion = run_generation(&deps, std::sync::Arc::new(lease), AnyModel::Playground(ModelId::Minimax), json!({"messages": []}), AbortSignal::new(), None, None, &RunOptions::default()).await.unwrap();
     assert!(completion.complete());
     assert_eq!(*calls.lock().unwrap(), 2);
 }
@@ -215,7 +215,7 @@ async fn glm_sem_saida_repete_com_orcamento_maior() {
     let lease = lease_for(&deps).await;
     let err = run_generation(
         &deps,
-        lease,
+        std::sync::Arc::new(lease),
         AnyModel::Playground(ModelId::Glm),
         json!({"messages": [], "max_tokens": 100}),
         AbortSignal::new(),

@@ -24,7 +24,7 @@ pub type Sink = Arc<dyn Fn(Value) -> bool + Send + Sync>;
 pub type Reset = Arc<dyn Fn() + Send + Sync>;
 pub type RunFuture = Pin<Box<dyn Future<Output = Result<Completion, UpstreamError>> + Send>>;
 pub type RunFn = Arc<
-    dyn Fn(GateLease, ModelId, Value, AbortSignal, Sink, Reset, Option<i64>) -> RunFuture + Send + Sync,
+    dyn Fn(std::sync::Arc<GateLease>, ModelId, Value, AbortSignal, Sink, Reset, Option<i64>) -> RunFuture + Send + Sync,
 >;
 pub type SettingsFn = Arc<dyn Fn(LiveSetting) -> Option<String> + Send + Sync>;
 
@@ -75,6 +75,7 @@ pub struct Flight {
     failure: Mutex<Option<UpstreamError>>,
     completion: Mutex<Option<Completion>>,
     controller: AbortSignal,
+    lease: std::sync::Arc<GateLease>,
     expiry: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -194,6 +195,7 @@ impl Flights {
         payload: Value,
         queue_ms: Option<i64>,
     ) -> Arc<Flight> {
+        let lease = std::sync::Arc::new(lease);
         let flight = Arc::new(Flight {
             model,
             log: Mutex::new(Vec::new()),
@@ -207,6 +209,7 @@ impl Flights {
             failure: Mutex::new(None),
             completion: Mutex::new(None),
             controller: AbortSignal::new(),
+            lease: lease.clone(),
             expiry: Mutex::new(None),
         });
         self.flights.lock().unwrap().insert(key.clone(), flight.clone());
@@ -253,7 +256,7 @@ impl Flights {
                     flight.notify();
                 })
             };
-            let result = run(lease, model, payload, controller, sink, reset, queue_ms).await;
+            let result = run(lease.clone(), model, payload, controller, sink, reset, queue_ms).await;
             match result {
                 Ok(completion) => {
                     *sink_flight.completion.lock().unwrap() = Some(completion);
@@ -377,6 +380,20 @@ impl Flights {
                 _ = &mut notified => {}
             }
         }
+    }
+
+    /// Aborta os voos em andamento de uma conta do gate (botão Parar do
+    /// painel). Retorna quantos voos foram abortados.
+    pub fn abort_for_index(&self, index: usize, reason: UpstreamError) -> usize {
+        let flights: Vec<Arc<Flight>> = self.flights.lock().unwrap().values().cloned().collect();
+        let mut aborted = 0;
+        for flight in flights {
+            if !flight.done() && flight.lease.index() == index {
+                flight.controller.abort_with(Some(reason.clone()));
+                aborted += 1;
+            }
+        }
+        aborted
     }
 
     pub fn find(&self, key: &str) -> Option<Arc<Flight>> {

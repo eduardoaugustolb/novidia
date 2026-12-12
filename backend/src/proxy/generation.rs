@@ -211,7 +211,7 @@ struct AttemptOutcome {
 #[allow(clippy::too_many_arguments)]
 pub async fn run_generation(
     deps: &GenerationDeps,
-    lease: GateLease,
+    lease: std::sync::Arc<GateLease>,
     model: AnyModel,
     payload_in: Value,
     signal: AbortSignal,
@@ -227,7 +227,7 @@ pub async fn run_generation(
 #[allow(clippy::too_many_arguments)]
 async fn run_generation_inner(
     deps: &GenerationDeps,
-    lease: GateLease,
+    lease: std::sync::Arc<GateLease>,
     model: AnyModel,
     mut payload: Value,
     signal: AbortSignal,
