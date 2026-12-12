@@ -180,16 +180,26 @@ pub struct PendingApproval {
     pub diff_stats: Option<(i64, i64)>,
 }
 
+/// O host emite `null` em campos de texto opcionais (ex.: `model` sem
+/// modelo definido). `#[serde(default)]` só cobre campo ausente, não null:
+/// um único item assim derrubava o parse da lista inteira de sessões.
+fn de_string_or_empty<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SessionSummary {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_string_or_empty")]
     pub title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_string_or_empty")]
     pub model: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_string_or_empty")]
     pub workspace: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_string_or_empty")]
     pub state: String,
     #[serde(default)]
     pub pinned: Option<bool>,
@@ -1195,9 +1205,17 @@ impl NovidiaBackendClient {
         workspace: Option<&str>,
     ) -> Result<Vec<SessionSummary>, BackendError> {
         let v = self.request_raw("GET", "/api/sessions", None)?;
-        let mut sessions: Vec<SessionSummary> =
-            serde_json::from_value(v.get("sessions").cloned().unwrap_or(Value::Null))
-                .unwrap_or_default();
+        // Parse por item: um item malformado não pode derrubar a lista toda.
+        let mut sessions: Vec<SessionSummary> = v
+            .get("sessions")
+            .and_then(|s| s.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| serde_json::from_value::<SessionSummary>(item.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(ws) = workspace {
             let target = resolve_path(ws);
             sessions.retain(|s| !s.workspace.is_empty() && resolve_path(&s.workspace) == target);
@@ -1739,6 +1757,37 @@ fn is_time_pattern(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_aliases_camelcase_do_host() {
+        // O host responde em camelCase; o picker filtra por messageCount > 0.
+        let v: SessionSummary = serde_json::from_value(serde_json::json!({
+            "id": "s1",
+            "title": "t",
+            "workspace": "/w",
+            "messageCount": 323,
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-02T00:00:00Z",
+        }))
+        .expect("deserialize camelCase");
+        assert_eq!(v.message_count, Some(323));
+        assert_eq!(v.created_at.as_deref(), Some("2026-01-01T00:00:00Z"));
+        assert_eq!(v.updated_at.as_deref(), Some("2026-01-02T00:00:00Z"));
+
+        // O host emite model:null em sessões sem modelo; isso derrubava a
+        // lista inteira (picker vazio) porque default só cobre ausência.
+        let null_model: SessionSummary = serde_json::from_value(serde_json::json!({
+            "id": "s2",
+            "title": null,
+            "model": null,
+            "workspace": "/w",
+            "messageCount": 5,
+        }))
+        .expect("deserialize com nulls");
+        assert_eq!(null_model.model, "");
+        assert_eq!(null_model.title, "");
+        assert_eq!(null_model.message_count, Some(5));
+    }
 
     #[test]
     fn aliases_and_modes() {

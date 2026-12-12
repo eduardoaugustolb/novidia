@@ -32,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Fixed
 
+- The session picker no longer comes up empty when the host sends null text fields such as model. Null values now decode as empty strings and each session parses independently.
 - The TUI update notice now always revalidates against GitHub when the TUI opens, instead of showing the backend's 6-hour cached status.
 - User message bubbles no longer bleed their background color into the following lines (the line reset was being sliced off at exact terminal width).
 - Dashboard assets are now served with a `Content-Type` by file extension (HTML/CSS/JS/images). Without it, browsers showed the panel HTML as plain text instead of rendering it.

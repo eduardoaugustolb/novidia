@@ -32,6 +32,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- O seletor de sessões não abre mais vazio quando o host envia campos de texto nulos como model. Valores nulos agora são lidos como texto vazio e cada sessão é interpretada de forma independente.
 - O aviso de atualização da TUI agora sempre revalida no GitHub ao abrir, em vez de mostrar o status cacheado de 6 horas do backend.
 - O fundo dos balões de mensagem do usuário não vaza mais para as linhas seguintes (o reset de linha era cortado em largura exata do terminal).
 - Os assets do dashboard agora são servidos com `Content-Type` por extensão do arquivo (HTML/CSS/JS/imagens). Sem ele, o navegador mostrava o HTML do painel como texto puro em vez de renderizá-lo.
