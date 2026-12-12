@@ -529,3 +529,23 @@ async fn workspace_loader_creates_empty_planner() {
     assert!(planner.plan().is_none());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+async fn goal_tool_requires_criterion_evidence_before_completion() {
+    let mut planner = Planner::new();
+    let created = planner.execute_tool("set_goal", serde_json::json!({
+        "objective": "Validar a mudança",
+        "criteria": ["Testes passaram"]
+    })).await.expect("cria meta");
+    let id = created["goal"]["id"].as_str().expect("id");
+    let criterion = created["goal"]["criteria"][0]["id"].as_str().expect("critério");
+    let mut update = serde_json::json!({
+        "id": id,
+        "objective": "",
+        "status": "complete"
+    });
+    assert!(planner.execute_tool("set_goal", update.clone()).await.is_err());
+    update["criterion_evidence"] = serde_json::json!({(criterion): "23 testes passaram"});
+    let completed = planner.execute_tool("set_goal", update).await.expect("conclui meta");
+    assert_eq!(completed["goal"]["criteria"][0]["evidence"], "23 testes passaram");
+}

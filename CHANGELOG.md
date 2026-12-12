@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) a
 
 ### Added
 
+- Active goals can extend a productive turn up to four iteration cycles. The planner can record criterion evidence and rejects completion with pending criteria or metrics. Subagent waits return after at most 60 seconds and include the final partial report when a child runs out of iterations.
 - Interrupted turns can be resent without a new prompt: after a cancellation or error, `Ctrl+R` in the TUI resumes the session from its persisted history through the host's new `POST /sessions/{id}/continue` endpoint (the composer hint advertises this while resending is available). `Esc` also cancels reliably in kitty-protocol terminals, where the key no longer arrives as a raw ESC byte.
 - The TUI event stream gained a 45s read timeout (above the hub's 15s heartbeat) and resyncs the open session after reconnecting, so a backend restart no longer leaves the chat frozen while the agent keeps running.
 - The dashboard profiles tab gained a Stop button that interrupts the processing running on that profile without affecting the others or future requests.

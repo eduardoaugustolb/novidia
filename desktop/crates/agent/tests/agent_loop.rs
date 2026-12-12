@@ -1104,3 +1104,25 @@ async fn signal_metadata_marks_command_as_failed() {
     let history = session.history().await.expect("history");
     assert!(matches!(&history[1].content[0], ContentBlock::ToolResult { result } if result.is_error));
 }
+
+#[tokio::test]
+async fn live_goal_extends_budget_only_after_productive_round() {
+    for active in [false, true] {
+        let provider = Arc::new(FakeProvider::new(vec![
+            vec![ProviderEvent::ToolCall {
+                call: ToolCall::new("call-1", "bash", json!({"command": "./check.sh"})),
+            }],
+            vec![ProviderEvent::TextDelta { text: "Verificado.".to_owned() }],
+        ]));
+        let registry = novidia_agent::ToolRegistry::new();
+        registry.register(fake_shell(Arc::new(AtomicUsize::new(0)))).expect("shell");
+        let outcome = AgentLoop::new(
+            Arc::new(MemorySession::new()), provider.clone(), registry, Policy::Auto,
+        )
+        .with_config(AgentLoopConfig { max_iterations: 1, ..Default::default() })
+        .with_active_goal(move || active.then(|| "Verificar a mudança".to_owned()))
+        .run().await.expect("run");
+        assert_eq!(outcome.reason, if active { FinishReason::Completed } else { FinishReason::MaxIterations });
+        assert_eq!(!provider.requests()[1].tools.is_empty(), active);
+    }
+}

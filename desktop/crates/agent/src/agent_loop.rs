@@ -119,6 +119,7 @@ pub struct AgentLoop {
     compactor: Option<Compactor>,
     config: AgentLoopConfig,
     cancellation: CancellationToken,
+    active_goal: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
 }
 
 impl AgentLoop {
@@ -137,7 +138,17 @@ impl AgentLoop {
             compactor: None,
             config: AgentLoopConfig::default(),
             cancellation: CancellationToken::new(),
+            active_goal: None,
         }
+    }
+
+    /// Read the current planner state at each round, including goals created mid-turn.
+    pub fn with_active_goal(
+        mut self,
+        active_goal: impl Fn() -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.active_goal = Some(Arc::new(active_goal));
+        self
     }
 
     /// Resolver used by the `AlwaysAsk` policy.
@@ -170,7 +181,11 @@ impl AgentLoop {
     /// Runs the loop until the model answers, the budget ends or the run is
     /// cancelled.
     pub async fn run(&self) -> Result<RunOutcome, AgentError> {
-        let max_iterations = self.config.max_iterations.max(1);
+        let cycle_budget = self.config.max_iterations.max(1);
+        let mut max_iterations = cycle_budget;
+        let mut iteration = 0;
+        let mut cycle_progress = false;
+        let mut requested_goal_update = false;
         let mut tool_attempts = HashMap::new();
         let mut blocked_rounds = 0;
         let mut needs_action = false;
@@ -181,9 +196,12 @@ impl AgentLoop {
         let mut executed_calls: Vec<HashSet<String>> = Vec::new();
         let mut looping_rounds = 0usize;
 
-        let goal = self.config.goal.as_deref().map(str::trim).filter(|g| !g.is_empty());
         let mut recovering = false;
-        for iteration in 1..=max_iterations {
+        while iteration < max_iterations {
+            iteration += 1;
+            let live_goal = self.active_goal.as_ref().and_then(|read| read());
+            let goal = live_goal.as_deref().or(self.config.goal.as_deref())
+                .map(str::trim).filter(|goal| !goal.is_empty());
             if self.cancellation.is_cancelled() {
                 self.emit_finished(FinishReason::Cancelled).await?;
                 return Ok(RunOutcome {
@@ -231,8 +249,13 @@ impl AgentLoop {
                 ));
             }
             if let Some(goal) = goal {
+                if iteration > cycle_budget && (iteration - 1) % cycle_budget == 0 {
+                    history.push(ChatMessage::system(
+                        "O orçamento de rodadas foi renovado. Antes de repetir uma investigação, confira o plano e os últimos resultados. Registre o progresso, as verificações e a próxima ação no plano e retome pela primeira etapa elegível.",
+                    ));
+                }
                 history.push(ChatMessage::system(format!(
-                    "Objetivo atual da sessão: {goal}. Trabalhe para concluí-lo ao longo da sessão.\nUse progress com target=goal apenas para consultar a meta, se disponível. Considere os resultados mais recentes das ferramentas ao avaliar os critérios, continue pelas etapas viáveis quando uma abordagem falhar e só considere o objetivo cumprido com evidência verificável."
+                    "Objetivo atual da sessão: {goal}. Trabalhe para concluí-lo ao longo da sessão.\nUse progress com target=goal apenas para consultar a meta. Atualize o plano e os critérios com evidências. Ao terminar ou encontrar um bloqueio que exige intervenção, registre o estado da meta antes de responder. Considere os resultados mais recentes das ferramentas ao avaliar os critérios, continue pelas etapas viáveis quando uma abordagem falhar e só considere o objetivo cumprido com evidência verificável."
                 )));
             }
             let mut tools = self.tools.schemas();
@@ -280,6 +303,13 @@ impl AgentLoop {
                 continue;
             }
             needs_action = false;
+            if tool_calls.is_empty() && live_goal.is_some() && has_tools
+                && !self.config.plan_mode && !requested_goal_update && iteration < max_iterations
+            {
+                requested_goal_update = true;
+                needs_action = true;
+                continue;
+            }
             if tool_calls.is_empty() {
                 self.emit_finished(FinishReason::Completed).await?;
                 return Ok(RunOutcome {
@@ -322,7 +352,9 @@ impl AgentLoop {
                 };
                 let signature = (key.0.to_owned(), key.1);
                 let attempts = tool_attempts.entry(signature.clone()).or_insert(0);
-                let blocked = *attempts >= 2 || !round_calls.insert(signature.clone());
+                let repeated_in_round = !round_calls.insert(signature.clone());
+                // Waiting again on the same running child is part of the tool contract.
+                let blocked = repeated_in_round || (*attempts >= 2 && call.name != "subagent_wait");
                 let mut executed_tokens: Option<HashSet<String>> = None;
                 if !blocked {
                     *attempts += 1;
@@ -337,7 +369,7 @@ impl AgentLoop {
                     {
                         round_has_similar = true;
                     } else {
-                        round_has_novel = true;
+                        round_has_novel |= call.name != "subagent_wait";
                     }
                     executed_tokens = Some(tokens.clone());
                     executed_calls.push(tokens);
@@ -392,6 +424,19 @@ impl AgentLoop {
                     .await;
             }
             recovering = false;
+            requested_goal_update = false;
+            cycle_progress |= made_progress && round_has_novel;
+            if iteration == max_iterations
+                && !self.config.plan_mode
+                && cycle_progress
+                && max_iterations < cycle_budget.saturating_mul(4)
+                && !self.cancellation.is_cancelled()
+                && self.active_goal.as_ref().and_then(|read| read()).is_some()
+            {
+                // Keep the loop guards, cancellation token and persisted history across cycles.
+                max_iterations = max_iterations.saturating_add(cycle_budget);
+                cycle_progress = false;
+            }
         }
 
         self.finish_with_conclusion(

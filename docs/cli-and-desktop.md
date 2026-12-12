@@ -32,6 +32,8 @@ Long-running work no longer needs polling loops. `job_start` runs a command in t
 
 Delegation runs in parallel. `delegate` with `background=true` spawns a subagent and returns its `child_id` immediately; several `delegate(background=true)` calls run at the same time while the parent keeps working. `subagent_wait` (also time-bounded) collects each child's final answer, `subagent_message` delivers follow-ups to a running child — including between sibling subagents, which coordinate autonomously through the ids in `subagent_list` and report to the parent through their final answers — and `subagent_interrupt` stops a child's current turn. The tool descriptions teach this pattern to the model.
 
+An active goal can extend a productive turn up to four cycles of 32 rounds. The planner reads current goal state each round. Use `set_goal` with `criterion_evidence` (criterion IDs mapped to verification summaries) before completing a goal. A subagent has 48 rounds by default. Synchronous `delegate` returns the existing child ID if it is still running after 60 seconds. Use `delegate(background=true)` for long tasks and `subagent_wait` to collect the result, with each wait capped at 60 seconds.
+
 The CLI saves the interactive model, Plan mode and goal for the session's workspace — not just the launch directory — whenever they change, so resuming with `--session` from another directory and even a killed terminal keep them. Preferences live locally in `$NOVIDIA_HOME/cli/workspaces/` (`~/.novidia/cli/workspaces/` by default). `--model` overrides the saved model. Approval mode is a shared backend setting persisted in the host settings (`approvalMode` in `~/.novidia/settings.json`), so Normal/Accept Edits/YOLO also survives host restarts.
 
 ### Command-line options

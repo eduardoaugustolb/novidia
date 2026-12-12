@@ -140,6 +140,9 @@ pub struct SetGoalArgs {
     /// Conditions that define completion; replacing the list of the goal.
     #[serde(default)]
     pub criteria: Vec<String>,
+    /// Verification evidence keyed by the ID of each satisfied criterion.
+    #[serde(default)]
+    pub criterion_evidence: std::collections::BTreeMap<Uuid, String>,
     /// Measurable indicators; replacing the list of the goal.
     #[serde(default)]
     pub metrics: Vec<GoalMetricInput>,
@@ -321,6 +324,7 @@ pub fn tool_schemas() -> Vec<ToolSchema> {
                 "properties": {
                     "id": { "type": "string" },
                     "objective": { "type": "string", "minLength": 1 },
+                    "criterion_evidence": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Map of criterion IDs to verification evidence" },
                     "criteria": { "type": "array", "items": { "type": "string" } },
                     "metrics": {
                         "type": "array",
@@ -476,7 +480,7 @@ impl Planner {
                 if let Some(parent_id) = args.parent_id {
                     crate::goal::validate_goal_hierarchy(self.goals(), id, Some(parent_id))?;
                 }
-                let goal = self.goal_mut(id)?;
+                let mut goal = self.goal(id)?.clone();
                 if !args.objective.trim().is_empty() {
                     goal.objective = args.objective.clone();
                 }
@@ -513,12 +517,24 @@ impl Planner {
                 if let Some(progress) = args.progress {
                     goal.set_progress(progress)?;
                 }
+                for (id, evidence) in &args.criterion_evidence {
+                    if evidence.trim().is_empty() {
+                        return Err(PlannerError::InvalidArguments {
+                            tool: "set_goal".to_owned(),
+                            reason: "registre a evidência de verificação do critério".to_owned(),
+                        });
+                    }
+                    goal.meet_criterion(*id)?;
+                    if let Some(criterion) = goal.criteria.iter_mut().find(|criterion| criterion.id == *id) {
+                        criterion.evidence = Some(evidence.clone());
+                    }
+                }
                 if let Some(status) = args.status {
                     goal.set_status(status, args.blocked_reason.clone())?;
                 }
                 goal.revision += 1;
                 goal.updated_at = Utc::now();
-                let goal = goal.clone();
+                *self.goal_mut(id)? = goal.clone();
                 Ok(goal)
             }
             None => {

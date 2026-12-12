@@ -68,6 +68,9 @@ pub struct CompletionCriterion {
     pub description: String,
     /// Whether the condition is already satisfied.
     pub met: bool,
+    /// Verification recorded by the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
     /// Timestamp of the moment the condition was satisfied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met_at: Option<DateTime<Utc>>,
@@ -80,6 +83,7 @@ impl CompletionCriterion {
             id: Uuid::new_v4(),
             description: description.into(),
             met: false,
+            evidence: None,
             met_at: None,
         }
     }
@@ -271,6 +275,12 @@ impl Goal {
             return Err(PlannerError::InvalidGoalTransition {
                 from: self.status,
                 to: status,
+            });
+        }
+        if status == GoalStatus::Complete && !self.is_satisfied() {
+            return Err(PlannerError::InvalidArguments {
+                tool: "set_goal".to_owned(),
+                reason: "a meta tem critérios ou métricas pendentes".to_owned(),
             });
         }
         if status == GoalStatus::Blocked {

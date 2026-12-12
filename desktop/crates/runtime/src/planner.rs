@@ -140,10 +140,10 @@ impl Tool for PlannerTool {
 pub(crate) fn goal_context(goal: &novidia_planner::Goal) -> String {
     let mut context = goal.objective.clone();
     if !goal.criteria.is_empty() || !goal.metrics.is_empty() {
-        context.push_str("\nDados do planner no início do turno (confirme com evidências):");
+        context.push_str("\nDados atuais do planner (confirme com evidências):");
         for criterion in &goal.criteria {
             let status = if criterion.met { "atendido" } else { "pendente" };
-            context.push_str(&format!("\n- [{status}] {}", criterion.description));
+            context.push_str(&format!("\n- [{status}] {} (ID: {})", criterion.description, criterion.id));
         }
         for metric in &goal.metrics {
             context.push_str(&format!(

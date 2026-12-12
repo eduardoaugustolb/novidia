@@ -1377,7 +1377,7 @@ impl RuntimeAgentLauncher {
             if skill_registration.is_ok() {
                 context_sink = context_sink.with_skill_catalog(&skills);
             }
-            let goal = {
+            let read_goal = move || {
                 let state = planner.state();
                 state
                     .current_goal_id
@@ -1392,10 +1392,10 @@ impl RuntimeAgentLauncher {
                 ApprovalPolicy::Dynamic(approval_mode),
             )
             .with_approval_resolver(resolver)
+            .with_active_goal(read_goal)
             .with_config(AgentLoopConfig {
                 model: Some(model),
                 plan_mode,
-                goal,
                 ..AgentLoopConfig::default()
             });
             let cancellation = loop_instance.cancellation_token();
