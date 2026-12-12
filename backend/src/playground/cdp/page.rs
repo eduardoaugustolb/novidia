@@ -253,7 +253,7 @@ impl CdpPage {
                 mode
             ),
             Locator::Predicate(pred) => format!(
-                "(() => {{ {} const __pred = {}; const els = [...document.querySelectorAll('*')].filter(__pred); {} }})()",
+                "(() => {{ {} const __pred = {}; const els = [...document.querySelectorAll('*')].filter(__pred); return {}; }})()",
                 LOCATOR_PRELUDE, pred, mode
             ),
         }

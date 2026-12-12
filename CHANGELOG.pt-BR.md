@@ -33,6 +33,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Corrigido
 
+- Localizadores de página por role voltam a encontrar elementos. O construtor de consulta por predicado estava sem a instrução de retorno, então o campo de chat e o botão de enviar nunca combinavam e toda geração do Playground travava esperando elementos.
 - As páginas do Playground não falham mais com ERR_HTTP2_PROTOCOL_ERROR depois da restauração de uma sessão salva. Cookies de sensor de bot agora são filtrados no momento da restauração porque o servidor valida esses cookies contra a sessão do navegador que os criou, e cada conta agora tem seu contexto de navegador isolado em vez de compartilhar o contexto padrão.
 - O seletor de sessões não abre mais vazio quando o host envia campos de texto nulos como model. Valores nulos agora são lidos como texto vazio e cada sessão é interpretada de forma independente.
 - O aviso de atualização da TUI agora sempre revalida no GitHub ao abrir, em vez de mostrar o status cacheado de 6 horas do backend.

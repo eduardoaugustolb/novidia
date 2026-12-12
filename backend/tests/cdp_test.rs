@@ -58,3 +58,40 @@ async fn chromium_real_navega_avalia_e_expõe_binding() {
     browser.close().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn locator_por_role_encontra_textarea_e_preenche() {
+    // Regressão: o ramo Predicate do locator_query_js não tinha `return`,
+    // então todo locator por role (textbox do chat, botão Send) contava 0
+    // e os formulários do Playground travavam em timeout de elemento.
+    let dir = temp_user_data_dir("novidia-cdp-locator-test-");
+    let browser = CdpBrowser::launch(LaunchSpec {
+        executable_path: None,
+        args: vec!["--no-sandbox".to_string(), "--disable-gpu".to_string()],
+        headless: true,
+        user_data_dir: dir.clone(),
+        proxy: None,
+    })
+    .await
+    .expect("launch chromium");
+    let ctx = browser
+        .new_context(ContextOptionsData::default(), None, false, false, None)
+        .await
+        .expect("context");
+    let page = ctx.new_page().await.expect("page");
+    let html = "data:text/html;charset=utf-8,<title>t</title><textarea aria-label=\"chat prompt\" placeholder=\"digite\"></textarea><button aria-label=\"Send\">Send</button>";
+    page.goto(html, 15_000).await.expect("goto");
+
+    let textbox = Locator::role("textbox", Some("chat prompt"), true);
+    assert_eq!(page.locator_count(&textbox).await, 1);
+    assert!(page.locator_is_visible(&textbox).await);
+    page.locator_fill(&textbox, "olá mundo", 5_000).await.expect("fill");
+    assert_eq!(page.locator_input_value(&textbox).await, "olá mundo");
+
+    let send = Locator::role("button", Some("Send"), true);
+    assert_eq!(page.locator_count(&send).await, 1);
+
+    let _ = page.close().await;
+    browser.close().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
