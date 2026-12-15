@@ -1,4 +1,4 @@
-# Especificação de design — `ivvo-app` (Deep Pine & Mint)
+# Especificação de design: `ivvo-app` (Deep Pine & Mint)
 
 Referência obrigatória de estilo para `desktop/app`, combinando a estrutura de
 telas do harness com a estética **Deep Pine (`#0B1918`) & Mint (`#A3EAD3`)**
@@ -8,7 +8,7 @@ hairlines translúcidas e telemetria em tempo real.
 
 ## 1. Paleta (tema dark Deep Pine & Mint é o padrão; light Frost & Deep Pine também implementado)
 
-### Dark (padrão — Deep Pine & Mint)
+### Dark (padrão: Deep Pine & Mint)
 
 | Alias | Valor |
 | --- | --- |

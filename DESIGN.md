@@ -107,7 +107,7 @@ components:
 
 **Creative North Star: "Operate"**
 
-Reading begins with usage and with the state of the rotation. Navigation splits the panel into tabs — Activity, Telemetry, Resources, Tools, Profiles, Models and Logs — to investigate a connection, CPU/RAM consumption, or act on profiles. Deep Pine (`#0b1918`), fine hairlines (`rgba(163, 234, 211, .15)`) and Mint (`#a3ead3`) make controls and selection visible without competing with the data.
+Reading begins with usage and with the state of the rotation. Navigation splits the panel into tabs (Activity, Telemetry, Resources, Tools, Profiles, Models and Logs) to investigate a connection, CPU/RAM consumption, or act on profiles. Deep Pine (`#0b1918`), fine hairlines (`rgba(163, 234, 211, .15)`) and Mint (`#a3ead3`) make controls and selection visible without competing with the data.
 
 **Key Characteristics**
 
@@ -140,7 +140,7 @@ Profile creation and API key sync are available in Profiles. Restart is availabl
 
 Settings keeps origin and priority visible. Advanced parameters and the configuration in use live in expandable sections, closed by default. Save feedback sits next to the button.
 
-Telemetry and Resources use four bands: filters/controls, gauges, charts and tables. The charts split the row into two columns — distribution by category and daily series in Telemetry; live time series and distribution by part/core/memory in Resources — and the tables share the following row with internal scrolling. Tools uses three index columns (tools, MCPs and skills) and a runs table. Profiles, Models and Logs take the remaining area with internal scrolling.
+Telemetry and Resources use four bands: filters/controls, gauges, charts and tables. The charts split the row into two columns (distribution by category and daily series in Telemetry; live time series and distribution by part/core/memory in Resources), and the tables share the following row with internal scrolling. Tools uses three index columns (tools, MCPs and skills) and a runs table. Profiles, Models and Logs take the remaining area with internal scrolling.
 
 ## Elevation & Depth
 

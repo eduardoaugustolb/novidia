@@ -21,7 +21,7 @@ Um companheiro de programação e workspace local-first para modelos de IA: prox
 
 ## O que é
 
-O Ivvo transforma uma sessão autorizada do [NVIDIA Playground](https://build.nvidia.com/) — ou as suas chaves da API NVIDIA — em um único endpoint local em `http://127.0.0.1:8788`, compatível com as APIs da OpenAI e da Anthropic.
+O Ivvo transforma uma sessão autorizada do [NVIDIA Playground](https://build.nvidia.com/) (ou as suas chaves da API NVIDIA) em um único endpoint local em `http://127.0.0.1:8788`, compatível com as APIs da OpenAI e da Anthropic.
 
 Ao redor desse endpoint, ele reúne o que falta para trabalhar com esses modelos no dia a dia: roteamento adaptativo, um harness completo de agente de código e três clientes sincronizados. Histórico, aprovações, pastas de projeto e terminais ficam na sua máquina; somente as requisições de inferência saem dela.
 
@@ -29,7 +29,7 @@ Ao redor desse endpoint, ele reúne o que falta para trabalhar com esses modelos
 
 | Recurso | Detalhes |
 | --- | --- |
-| **Duas APIs, uma porta** | `POST /v1/chat/completions`, `POST /v1/messages`, `GET /v1/models` e o catálogo `/api.json`, além do dashboard web — tudo em loopback. |
+| **Duas APIs, uma porta** | `POST /v1/chat/completions`, `POST /v1/messages`, `GET /v1/models` e o catálogo `/api.json`, além do dashboard web, tudo em loopback. |
 | **Roteamento do Garçom Inteligente** | Envie `"model": "orchestrator"` e cada turno é classificado como Planning, Coding ou Extreme, ranqueado por latência EWMA, protegido por circuit breaker e repetido em outro modelo antes de o cliente ver uma falha. |
 | **Harness de agente em Rust** | Sessões, ferramentas de workspace, aprovações em linguagem natural, servidores MCP, skills, terminais PTY, compactação de contexto e agendamentos em `ivvo-host` / `ivvo-runtime`. |
 | **Três clientes sincronizados** | Desktop nativo em gpUI, TUI em tela cheia e dashboard web compartilham sessões, pastas de projeto, modos de aprovação e terminais via SSE e WebSocket. |

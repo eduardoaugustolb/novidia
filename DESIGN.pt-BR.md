@@ -107,7 +107,7 @@ components:
 
 **Creative North Star: "Operar"**
 
-A leitura começa pelo uso e pelo estado do rodízio. A navegação divide o painel em abas — Atividade, Telemetria, Recursos, Ferramentas, Perfis, Modelos e Logs — para investigar uma conexão, o consumo de CPU/RAM ou agir sobre os perfis. Pinho profundo (`#0b1918`), linhas finas (`rgba(163, 234, 211, .15)`) e Menta (`#a3ead3`) tornam visíveis os controles e a seleção sem competir com os dados.
+A leitura começa pelo uso e pelo estado do rodízio. A navegação divide o painel em abas (Atividade, Telemetria, Recursos, Ferramentas, Perfis, Modelos e Logs) para investigar uma conexão, o consumo de CPU/RAM ou agir sobre os perfis. Pinho profundo (`#0b1918`), linhas finas (`rgba(163, 234, 211, .15)`) e Menta (`#a3ead3`) tornam visíveis os controles e a seleção sem competir com os dados.
 
 **Key Characteristics**
 
@@ -140,7 +140,7 @@ A criação de perfis e a sincronização de chaves de API ficam em Perfis. O re
 
 Configurações deixa origem e prioridade visíveis. Parâmetros avançados e configuração em uso ficam em seções expansíveis, fechadas por padrão. O retorno do salvamento fica junto ao botão.
 
-Telemetria e Recursos usam quatro faixas: filtros/controles, indicadores, gráficos e tabelas. Os gráficos dividem a linha em duas colunas — distribuição por categoria e série diária em Telemetria; série temporal ao vivo e distribuição por parte/núcleo/memória em Recursos — e as tabelas dividem a linha seguinte com rolagem interna. Ferramentas usa três colunas de índice (tools, MCPs e skills) e uma tabela de execuções. Perfis, Modelos e Logs ocupam a área restante com rolagem interna.
+Telemetria e Recursos usam quatro faixas: filtros/controles, indicadores, gráficos e tabelas. Os gráficos dividem a linha em duas colunas (distribuição por categoria e série diária em Telemetria; série temporal ao vivo e distribuição por parte/núcleo/memória em Recursos), e as tabelas dividem a linha seguinte com rolagem interna. Ferramentas usa três colunas de índice (tools, MCPs e skills) e uma tabela de execuções. Perfis, Modelos e Logs ocupam a área restante com rolagem interna.
 
 ## Elevation & Depth
 

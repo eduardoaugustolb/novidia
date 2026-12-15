@@ -19,7 +19,7 @@ A local-first coding companion and workspace for AI models: an OpenAI- and Anthr
 
 ## What it is
 
-Ivvo turns an authorized [NVIDIA Playground](https://build.nvidia.com/) session — or your NVIDIA API keys — into a single local endpoint at `http://127.0.0.1:8788` that speaks both the OpenAI and Anthropic APIs.
+Ivvo turns an authorized [NVIDIA Playground](https://build.nvidia.com/) session (or your NVIDIA API keys) into a single local endpoint at `http://127.0.0.1:8788` that speaks both the OpenAI and Anthropic APIs.
 
 Around that endpoint it adds the pieces needed to work with those models every day: adaptive routing, a full coding-agent harness, and three clients that stay in sync. History, approvals, project folders and terminals remain on your machine; only inference requests leave it.
 
@@ -27,7 +27,7 @@ Around that endpoint it adds the pieces needed to work with those models every d
 
 | Capability | Details |
 | --- | --- |
-| **Two APIs, one port** | `POST /v1/chat/completions`, `POST /v1/messages`, `GET /v1/models` and the `/api.json` catalog, plus a web dashboard — all on loopback. |
+| **Two APIs, one port** | `POST /v1/chat/completions`, `POST /v1/messages`, `GET /v1/models` and the `/api.json` catalog, plus a web dashboard, all on loopback. |
 | **Smart Waiter routing** | Send `"model": "orchestrator"` and each turn is classified as Planning, Coding or Extreme, ranked by EWMA latency, protected by a circuit breaker and retried on another model before the client sees a failure. |
 | **Rust agent harness** | Sessions, workspace tools, natural-language approvals, MCP servers, skills, PTY terminals, context compaction and schedules in `ivvo-host` / `ivvo-runtime`. |
 | **Three synchronized clients** | Native gpUI desktop, a full-screen TUI and the web dashboard share sessions, project folders, approval modes and terminals over SSE and WebSocket. |
