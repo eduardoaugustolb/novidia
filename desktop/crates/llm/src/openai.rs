@@ -184,12 +184,22 @@ fn openai_message(message: &Message) -> Value {
             .tool_calls
             .iter()
             .map(|call| {
+                // Keep rejected tool calls and their results replayable. The
+                // agent still sees the original arguments when executing a call.
+                let arguments = call.arguments_json();
+                let arguments = if serde_json::from_str::<Value>(&arguments)
+                    .is_ok_and(|value| value.is_object())
+                {
+                    arguments
+                } else {
+                    "{}".to_owned()
+                };
                 serde_json::json!({
                     "id": call.id,
                     "type": "function",
                     "function": {
                         "name": call.name,
-                        "arguments": call.arguments_json(),
+                        "arguments": arguments,
                     }
                 })
             })
@@ -523,4 +533,29 @@ pub(crate) fn openai_events(
         }
     })
     .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replays_malformed_tool_arguments_as_json_objects() {
+        let malformed = "{\"command\":";
+        let valid = "{ \"query\": \"docs\" }";
+        let message = Message::assistant("").with_tool_calls(vec![
+            ToolCall::new("bad", "command", Value::String(malformed.to_owned())),
+            ToolCall::new("good", "lookup", Value::String(valid.to_owned())),
+        ]);
+
+        let wire = openai_message(&message);
+        assert_eq!(wire["tool_calls"][0]["id"], "bad");
+        assert_eq!(wire["tool_calls"][0]["function"]["arguments"], "{}");
+        assert_eq!(wire["tool_calls"][1]["function"]["arguments"], valid);
+        assert_eq!(message.tool_calls[0].arguments, malformed);
+        assert_eq!(
+            openai_message(&Message::tool("bad", "Invalid arguments"))["tool_call_id"],
+            "bad"
+        );
+    }
 }

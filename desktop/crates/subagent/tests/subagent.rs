@@ -6,10 +6,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use novidia_agent::{
+use ivvo_agent::{
     ChatProvider, ChatRequest, ProviderError, ProviderEvent, Tool, ToolContext, ToolOutput,
 };
-use novidia_subagent::{
+use ivvo_subagent::{
     InProcessProvider, SubagentError, SubagentManager, SubagentOptions, SubagentStatus,
 };
 
@@ -249,8 +249,8 @@ async fn mensagem_de_continuacao_chega_ao_filho() {
 #[tokio::test(start_paused = true)]
 async fn tool_delegate_devolve_a_saida_do_filho() {
     let manager = manager_with(Script::Reply("saída via tool".to_owned()), 1);
-    let tool = novidia_subagent::DelegateTool::new(manager.clone(), "sessao-pai");
-    let context = ToolContext::new("call-1", novidia_agent::CancellationToken::new());
+    let tool = ivvo_subagent::DelegateTool::new(manager.clone(), "sessao-pai");
+    let context = ToolContext::new("call-1", ivvo_agent::CancellationToken::new());
 
     let output: ToolOutput = tool
         .execute(
@@ -264,7 +264,7 @@ async fn tool_delegate_devolve_a_saida_do_filho() {
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.as_str()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -284,8 +284,8 @@ async fn tool_list_mostra_o_filho_criado() {
         .await
         .expect("delegação concluída");
 
-    let tool = novidia_subagent::SubagentListTool::new(manager.clone(), "sessao-pai");
-    let context = ToolContext::new("call-2", novidia_agent::CancellationToken::new());
+    let tool = ivvo_subagent::SubagentListTool::new(manager.clone(), "sessao-pai");
+    let context = ToolContext::new("call-2", ivvo_agent::CancellationToken::new());
     let output = tool
         .execute(serde_json::json!({}), context)
         .await
@@ -295,7 +295,7 @@ async fn tool_list_mostra_o_filho_criado() {
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.as_str()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -309,7 +309,7 @@ fn output_text(output: &ToolOutput) -> String {
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.clone()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.clone()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -326,8 +326,8 @@ fn child_id_of(text: &str) -> String {
 #[tokio::test(start_paused = true)]
 async fn delegate_background_spawns_parallel_children_collected_by_wait() {
     let manager = manager_with(Script::Reply("saída via tool".to_owned()), 1);
-    let delegate = novidia_subagent::DelegateTool::new(manager.clone(), "sessao-pai");
-    let context = || ToolContext::new("call-bg", novidia_agent::CancellationToken::new());
+    let delegate = ivvo_subagent::DelegateTool::new(manager.clone(), "sessao-pai");
+    let context = || ToolContext::new("call-bg", ivvo_agent::CancellationToken::new());
 
     let first = delegate
         .execute(
@@ -348,7 +348,7 @@ async fn delegate_background_spawns_parallel_children_collected_by_wait() {
     let second_id = child_id_of(&output_text(&second));
     assert_ne!(first_id, second_id);
 
-    let wait_tool = novidia_subagent::SubagentWaitTool::new(manager.clone(), "sessao-pai");
+    let wait_tool = ivvo_subagent::SubagentWaitTool::new(manager.clone(), "sessao-pai");
     for child_id in [&first_id, &second_id] {
         let output = wait_tool
             .execute(
@@ -372,8 +372,8 @@ async fn delegate_background_spawns_parallel_children_collected_by_wait() {
 #[tokio::test(start_paused = true)]
 async fn subagent_wait_timeout_returns_running_state_without_error() {
     let manager = manager_with(Script::Hang, 1);
-    let delegate = novidia_subagent::DelegateTool::new(manager.clone(), "sessao-pai");
-    let context = || ToolContext::new("call-hang", novidia_agent::CancellationToken::new());
+    let delegate = ivvo_subagent::DelegateTool::new(manager.clone(), "sessao-pai");
+    let context = || ToolContext::new("call-hang", ivvo_agent::CancellationToken::new());
 
     let spawned = delegate
         .execute(
@@ -384,7 +384,7 @@ async fn subagent_wait_timeout_returns_running_state_without_error() {
         .expect("spawn em background");
     let child_id = child_id_of(&output_text(&spawned));
 
-    let wait_tool = novidia_subagent::SubagentWaitTool::new(manager.clone(), "sessao-pai");
+    let wait_tool = ivvo_subagent::SubagentWaitTool::new(manager.clone(), "sessao-pai");
     let output = wait_tool
         .execute(
             serde_json::json!({ "child_id": child_id, "timeout_ms": 1_000 }),
@@ -398,7 +398,7 @@ async fn subagent_wait_timeout_returns_running_state_without_error() {
         "estado devolvido: {text}"
     );
 
-    let interrupt = novidia_subagent::SubagentInterruptTool::new(manager.clone(), "sessao-pai");
+    let interrupt = ivvo_subagent::SubagentInterruptTool::new(manager.clone(), "sessao-pai");
     interrupt
         .execute(serde_json::json!({ "child_id": child_id }), context())
         .await

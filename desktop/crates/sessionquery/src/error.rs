@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-use novidia_session::SessionError;
+use ivvo_session::SessionError;
 
 /// Erros da consulta de sessões e do registro das tools.
 #[derive(Debug, Error)]

@@ -1447,7 +1447,13 @@ async fn dropping_launch_releases_browser_and_use_count() {
 async fn next_turn_can_claim_page_during_reset() {
     use crate::playground::cdp::{CdpBrowser, LaunchSpec, temp_user_data_dir};
     use std::time::Duration;
-    let dir = temp_user_data_dir("novidia-reset-");
+    // Sem binário do Chromium o `quality` deve pular, não panicar: o teste
+    // cobre o reset de páginas e exige browser real apenas quando presente.
+    if crate::identity::resolve_chromium_binary(&crate::identity::process_env()).is_none() {
+        eprintln!("skipping next_turn_can_claim_page_during_reset: Chromium binary not found");
+        return;
+    }
+    let dir = temp_user_data_dir("ivvo-reset-");
     let browser = CdpBrowser::launch(LaunchSpec {
         executable_path: None,
         args: vec!["--no-sandbox".into(), "--disable-gpu".into()],

@@ -1,8 +1,8 @@
 //! Testes de registro, despacho e validação de schema.
 
 use async_trait::async_trait;
-use novidia_remote::protocol::{RemoteMethod, RemoteSchema};
-use novidia_remote::registry::{RemoteRegistry, RemoteService};
+use ivvo_remote::protocol::{RemoteMethod, RemoteSchema};
+use ivvo_remote::registry::{RemoteRegistry, RemoteService};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -35,16 +35,16 @@ impl RemoteService for EchoService {
         &self,
         method: &str,
         params: Value,
-    ) -> Result<Value, novidia_remote::RemoteError> {
+    ) -> Result<Value, ivvo_remote::RemoteError> {
         match method {
             "ping" => Ok(json!({ "pong": true })),
             "greet" => {
                 let name = params.get("name").and_then(Value::as_str).ok_or_else(|| {
-                    novidia_remote::RemoteError::new("demo/unknown", "missing name")
+                    ivvo_remote::RemoteError::new("demo/unknown", "missing name")
                 })?;
                 Ok(json!({ "hello": name }))
             }
-            other => Err(novidia_remote::RemoteError::new(
+            other => Err(ivvo_remote::RemoteError::new(
                 "demo/unknown-method",
                 format!("unknown method {other}"),
             )),
@@ -61,7 +61,7 @@ async fn dispatches_a_registered_namespace() {
     assert_eq!(registry.namespaces(), vec!["demo".to_string()]);
 
     let response = registry
-        .dispatch(novidia_remote::RemoteRequest::new(
+        .dispatch(ivvo_remote::RemoteRequest::new(
             "req-1",
             "demo",
             "ping",
@@ -79,7 +79,7 @@ async fn dispatches_a_registered_namespace() {
 async fn reports_an_unknown_namespace() {
     let registry = RemoteRegistry::new();
     let response = registry
-        .dispatch(novidia_remote::RemoteRequest::new(
+        .dispatch(ivvo_remote::RemoteRequest::new(
             "req-2",
             "missing",
             "ping",
@@ -101,7 +101,7 @@ async fn reports_an_unknown_method() {
         .expect("namespace registers");
 
     let response = registry
-        .dispatch(novidia_remote::RemoteRequest::new(
+        .dispatch(ivvo_remote::RemoteRequest::new(
             "req-3",
             "demo",
             "nope",
@@ -128,8 +128,8 @@ async fn reports_a_service_failure() {
             &self,
             _method: &str,
             _params: Value,
-        ) -> Result<Value, novidia_remote::RemoteError> {
-            Err(novidia_remote::RemoteError::retryable(
+        ) -> Result<Value, ivvo_remote::RemoteError> {
+            Err(ivvo_remote::RemoteError::retryable(
                 "demo/boom",
                 "the service exploded",
             ))
@@ -142,7 +142,7 @@ async fn reports_a_service_failure() {
         .expect("namespace registers");
 
     let response = registry
-        .dispatch(novidia_remote::RemoteRequest::new(
+        .dispatch(ivvo_remote::RemoteRequest::new(
             "req-4",
             "demo",
             "boom",
@@ -176,7 +176,7 @@ async fn validates_params_against_the_method_schema() {
         .expect("namespace registers");
 
     let response = registry
-        .dispatch(novidia_remote::RemoteRequest::new(
+        .dispatch(ivvo_remote::RemoteRequest::new(
             "req-5",
             "demo",
             "greet",
@@ -198,7 +198,7 @@ async fn accepts_params_that_match_the_schema() {
         .expect("namespace registers");
 
     let response = registry
-        .dispatch(novidia_remote::RemoteRequest::new(
+        .dispatch(ivvo_remote::RemoteRequest::new(
             "req-6",
             "demo",
             "greet",

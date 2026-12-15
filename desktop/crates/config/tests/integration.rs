@@ -2,14 +2,14 @@
 
 use std::path::Path;
 
-use novidia_config::ConfigError;
-use novidia_config::account::{
+use ivvo_config::ConfigError;
+use ivvo_config::account::{
     Account, AccountAction, AccountActionResult, AccountPool, AccountStatus, AccountTransport,
     ApiKeyEntry, DashboardAccountsClient, LeaseOutcome, Mascot, MascotColor, MascotShape,
 };
-use novidia_config::credentials::{CredentialKey, CredentialStore};
-use novidia_config::identity::{Identity, IdentityStore, Tone, get_or_create_anonymous_user_id};
-use novidia_config::settings::{
+use ivvo_config::credentials::{CredentialKey, CredentialStore};
+use ivvo_config::identity::{Identity, IdentityStore, Tone, get_or_create_anonymous_user_id};
+use ivvo_config::settings::{
     SandboxMode, SettingsCommand, SettingsCommandResult, SettingsField, SettingsPaths,
     SettingsScope, SettingsStore, SettingsValue, default_settings, schema,
 };
@@ -464,14 +464,14 @@ async fn identity_round_trips_and_validates() {
     let store = IdentityStore::new(&path);
 
     let default = store.load().await.expect("the default identity loads");
-    assert_eq!(default.name, "Nori");
+    assert_eq!(default.name, "Ivvo");
 
     let identity = Identity::new(
         "Ada",
         "Engenheira de plataforma",
         Tone::Technical,
         "Responda com objetividade.",
-        novidia_config::identity::Avatar::from_monogram("AD").expect("the avatar is valid"),
+        ivvo_config::identity::Avatar::from_monogram("AD").expect("the avatar is valid"),
     )
     .expect("the identity is valid");
     store
@@ -488,7 +488,7 @@ async fn identity_round_trips_and_validates() {
         "role",
         Tone::Neutral,
         "",
-        novidia_config::identity::Avatar::from_monogram("A").expect("the avatar is valid"),
+        ivvo_config::identity::Avatar::from_monogram("A").expect("the avatar is valid"),
     )
     .expect_err("an empty name is refused");
     assert!(matches!(failure, ConfigError::Validation { .. }));

@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-use novidia_agent::ToolRegistryError;
+use ivvo_agent::ToolRegistryError;
 
 /// Erro levantado pelas operações do crate.
 #[derive(Debug, Error)]

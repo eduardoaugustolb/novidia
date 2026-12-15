@@ -614,7 +614,7 @@ async fn handle_models(proxy: &Arc<ProxyCore>, pathname: &str, public_origin: &s
         &json!({
             id: {
                 "id": id,
-                "name": "NVIDIA Playground",
+                "name": "Ivvo",
                 "api": format!("{public_origin}/v1"),
                 "type": "openai",
                 "models": Value::Object(models_map)

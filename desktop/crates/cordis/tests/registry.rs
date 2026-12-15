@@ -1,6 +1,6 @@
 //! Registration, unloading and deterministic disposal of plugins.
 
-use novidia_cordis::{CordisError, Event, Plugin, Registry, SetupContext};
+use ivvo_cordis::{CordisError, Event, Plugin, Registry, SetupContext};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,7 +42,7 @@ impl Plugin for Worker {
         self.name
     }
 
-    fn setup(&self, ctx: &mut SetupContext) -> novidia_cordis::Result<()> {
+    fn setup(&self, ctx: &mut SetupContext) -> ivvo_cordis::Result<()> {
         ctx.provide(Greeter(self.name.to_owned()));
 
         let observed = Arc::clone(&self.observed);
@@ -70,7 +70,7 @@ impl Plugin for Failing {
         "failing"
     }
 
-    fn setup(&self, ctx: &mut SetupContext) -> novidia_cordis::Result<()> {
+    fn setup(&self, ctx: &mut SetupContext) -> ivvo_cordis::Result<()> {
         let log = Arc::clone(&self.log);
         ctx.effect(move || log_push(&log, "effect:failing"));
         Err(CordisError::custom(std::io::Error::other("boom")))
@@ -156,7 +156,7 @@ fn effects_are_disposed_in_reverse_order() {
             "two-effects"
         }
 
-        fn setup(&self, ctx: &mut SetupContext) -> novidia_cordis::Result<()> {
+        fn setup(&self, ctx: &mut SetupContext) -> ivvo_cordis::Result<()> {
             let log = Arc::clone(&self.log);
             ctx.effect(move || log_push(&log, "first"));
             let log = Arc::clone(&self.log);

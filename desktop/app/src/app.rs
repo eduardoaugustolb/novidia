@@ -394,7 +394,7 @@ pub struct Playground {
     pub shortcuts_search: String,
     /// Handle de foco da busca no diálogo de atalhos.
     pub shortcuts_search_focus: FocusHandle,
-    /// Registro persistente de projetos (`~/.novidia/projects.json`).
+    /// Registro persistente de projetos (`~/.ivvo/projects.json`).
     pub projects: ProjectRegistry,
     /// Indica se o diálogo de seleção de projetos está aberto.
     pub projects_open: bool,
@@ -1070,7 +1070,7 @@ impl Playground {
             .collect()
     }
 
-    /// Sincroniza projetos locais (`~/.novidia/projects.json`) com `/api/projects`.
+    /// Sincroniza projetos locais (`~/.ivvo/projects.json`) com `/api/projects`.
     pub fn sync_projects_with_backend(&mut self, cx: &mut Context<Self>) {
         if self.backend.unified_origin().is_none() {
             self.refresh_project_branches(cx);
@@ -1754,7 +1754,7 @@ impl Playground {
         .detach();
     }
 
-    fn apply_session_diffs_response(&mut self, resp: novidia_host::SessionDiffsResponse) {
+    fn apply_session_diffs_response(&mut self, resp: ivvo_host::SessionDiffsResponse) {
         if resp.diffs.is_empty() {
             return;
         }
@@ -2660,14 +2660,14 @@ impl Playground {
         .detach();
     }
 
-    /// Diretório alvo para instalação de skills do Novidia.
+    /// Diretório alvo para instalação de skills do Ivvo.
     pub fn skill_install_root(&self) -> std::path::PathBuf {
         if self.skill_scope_project {
-            self.projects.active_workspace().join(".novidia").join("skills")
+            ivvo_paths::dot_dir(self.projects.active_workspace()).join("skills")
         } else if let Some(home) = std::env::var_os("HOME") {
-            std::path::PathBuf::from(home).join(".novidia").join("skills")
+            ivvo_paths::dot_dir(std::path::PathBuf::from(home)).join("skills")
         } else {
-            self.projects.active_workspace().join(".novidia").join("skills")
+            ivvo_paths::dot_dir(self.projects.active_workspace()).join("skills")
         }
     }
 
@@ -3906,8 +3906,8 @@ impl Playground {
                                 m.blocks.iter().any(|b| {
                                     matches!(
                                         b,
-                                        novidia_host::MessageBlock::ToolCall { .. }
-                                            | novidia_host::MessageBlock::ToolResult { .. }
+                                        ivvo_host::MessageBlock::ToolCall { .. }
+                                            | ivvo_host::MessageBlock::ToolResult { .. }
                                     )
                                 })
                             });

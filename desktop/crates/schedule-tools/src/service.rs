@@ -1,5 +1,5 @@
 //! Contrato de serviço de agendamento e implementação sobre o `Scheduler`
-//! do `novidia-team`.
+//! do `ivvo-team`.
 //!
 //! As tools nunca tocam o `Scheduler` diretamente: elas falam com o trait
 //! [`ScheduleService`], de modo que o runtime de produção e os testes possam
@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use novidia_team::TeamError;
-use novidia_team::schedule::{Schedule, ScheduleHistoryEntry, ScheduleId, ScheduleRule, Scheduler};
+use ivvo_team::TeamError;
+use ivvo_team::schedule::{Schedule, ScheduleHistoryEntry, ScheduleId, ScheduleRule, Scheduler};
 
 use crate::error::ScheduleServiceError;
 use crate::model::{RuleView, SchedulePage, ScheduleRunView, ScheduleStatus, ScheduleView};
@@ -86,7 +86,7 @@ pub enum EditOutcome {
 /// Serviço de agendamento usado pelas tools.
 ///
 /// A implementação de produçãoProvided by [`TeamScheduleService`] fala com o
-/// `Scheduler` do `novidia-team`; implementações de teste podem manter o
+/// `Scheduler` do `ivvo-team`; implementações de teste podem manter o
 /// estado em memória.
 #[async_trait]
 pub trait ScheduleService: Send + Sync {
@@ -120,14 +120,14 @@ pub trait ScheduleService: Send + Sync {
     ) -> Result<Vec<ScheduleRunView>, ScheduleServiceError>;
 }
 
-/// Serviço de agendamento sobre o `Scheduler` do `novidia-team`.
+/// Serviço de agendamento sobre o `Scheduler` do `ivvo-team`.
 ///
 /// O `Scheduler` expõe apenas `add`, `get`, `cancel` e `tick`; por isso a
 /// edição reescreve a tarefa (cancelamento seguido de nova inserção) e o
 /// histórico vem do próprio agendador.
 pub struct TeamScheduleService {
     scheduler: Arc<Scheduler>,
-    job: Option<novidia_team::schedule::ScheduleJob>,
+    job: Option<ivvo_team::schedule::ScheduleJob>,
     clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
 }
 
@@ -145,7 +145,7 @@ impl TeamScheduleService {
     /// Cria o serviço sobre um agendador, com o executor usado por
     /// `schedule_run_now` e pelo laço do agendador.
     #[must_use]
-    pub fn with_job(scheduler: Arc<Scheduler>, job: novidia_team::schedule::ScheduleJob) -> Self {
+    pub fn with_job(scheduler: Arc<Scheduler>, job: ivvo_team::schedule::ScheduleJob) -> Self {
         Self {
             scheduler,
             job: Some(job),
@@ -217,7 +217,7 @@ fn run_view(entry: &ScheduleHistoryEntry) -> ScheduleRunView {
     }
 }
 
-/// Converte uma falha do `novidia-team` na falha pública do serviço.
+/// Converte uma falha do `ivvo-team` na falha pública do serviço.
 fn map_team_error(error: TeamError, id: &str) -> ScheduleServiceError {
     match error {
         TeamError::UnknownSchedule(_) => ScheduleServiceError::NotFound(id.to_owned()),

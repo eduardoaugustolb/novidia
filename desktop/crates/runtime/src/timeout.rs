@@ -1,16 +1,16 @@
 //! Política de timeout das chamadas de tool.
 //!
 //! Equivalente ao plugin `guard/timeout-policy` do harness original: cada
-//! tool roda com um orçamento de tempo e, quando o prazo vence, o resultado
-//! substituto marca o erro com o código estável `TOOL_TIMEOUT`, sem
-//! abandonar a promessa da tool.
+//! tool roda com um orçamento de tempo e, quando o prazo vence, a tarefa é
+//! abortada e aguardada (reaped) antes de devolver o erro estável
+//! `TOOL_TIMEOUT` — nada fica órfão nem silenciosamente abandonado.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use novidia_agent::ToolRegistry;
-use novidia_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
+use ivvo_agent::ToolRegistry;
+use ivvo_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
 use serde_json::Value;
 
 /// Código estável do timeout de tool.
@@ -56,9 +56,16 @@ impl Tool for TimeoutTool {
         context: ToolContext,
     ) -> Result<ToolOutput, ToolError> {
         let millis = self.timeout.as_millis() as u64;
-        match tokio::time::timeout(self.timeout, self.tool.execute(arguments, context)).await {
-            Ok(result) => result,
-            Err(_) => Err(timeout_error(millis)),
+        let tool = Arc::clone(&self.tool);
+        let mut handle = tokio::spawn(async move { tool.execute(arguments, context).await });
+        match tokio::time::timeout(self.timeout, &mut handle).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(join_error)) => Err(ToolError::new(format!("tool task failed: {join_error}"))),
+            Err(_) => {
+                handle.abort();
+                let _ = (&mut handle).await;
+                Err(timeout_error(millis))
+            }
         }
     }
 }
@@ -102,4 +109,73 @@ pub fn apply_timeout_except(
         registered += 1;
     }
     Ok(registered)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+    use ivvo_agent::CancellationToken;
+
+    struct DropGuard(Arc<AtomicBool>);
+
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    struct PendingTool {
+        dropped: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl Tool for PendingTool {
+        fn name(&self) -> &str {
+            "pending"
+        }
+
+        fn description(&self) -> &str {
+            "nunca termina"
+        }
+
+        fn parameters_schema(&self) -> Value {
+            serde_json::json!({ "type": "object" })
+        }
+
+        async fn execute(
+            &self,
+            _arguments: Value,
+            _context: ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
+            let _guard = DropGuard(Arc::clone(&self.dropped));
+            std::future::pending::<()>().await;
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn timeout_aborta_e_colhe_a_tarefa() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let tool = TimeoutTool::new(
+            Arc::new(PendingTool {
+                dropped: Arc::clone(&dropped),
+            }),
+            Duration::from_millis(25),
+        );
+        let context = ToolContext::new("call-1", CancellationToken::new());
+        let error = tool
+            .execute(serde_json::json!({}), context)
+            .await
+            .expect_err("deve estourar o prazo");
+        assert_eq!(
+            error.metadata.get("code"),
+            Some(&Value::String(TOOL_TIMEOUT.to_owned()))
+        );
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "a tarefa abortada deve ser encerrada antes do retorno"
+        );
+    }
 }

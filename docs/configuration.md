@@ -49,12 +49,16 @@ This page lists every environment variable checked in the code, multi-account ma
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `NOVIDIA_HOME` | `~/.novidia` (or `$XDG_STATE_HOME/novidia` in the Rust CLI) | Directory for `backend.json`, `host.json`, `projects.json`, sessions, and spills |
-| `NOVIDIA_BACKEND_URL` / `PLAYGROUND_ORIGIN` | `http://127.0.0.1:8788` | Unified backend URL used by the TUI CLI |
-| `NOVIDIA_HOST_URL` | — | Explicit URL of a running `novidia-host` |
-| `NOVIDIA_HOST_TOKEN` | — | Authentication token for the Rust host |
-| `NOVIDIA_HOST_BIN` | Auto-detected in `desktop/target/` or `PATH` | Explicit path to the `novidia-app` or `novidia` binary |
-| `NOVIDIA_MODEL` | `moonshotai/kimi-k3.1-pro` | Default model passed through by the [`run-app.sh`](../run-app.sh) script |
+| `IVVO_HOME` | `~/.ivvo` (or `$XDG_STATE_HOME/ivvo` in the Rust CLI) | Directory for `backend.json`, `host.json`, `projects.json`, sessions, and spills |
+| `IVVO_BACKEND_URL` / `PLAYGROUND_ORIGIN` | `http://127.0.0.1:8788` | Unified backend URL used by the TUI CLI |
+| `IVVO_HOST_URL` | — | Explicit URL of a running `ivvo-host` |
+| `IVVO_HOST_TOKEN` | — | Authentication token for the Rust host |
+| `IVVO_HOST_BIN` | Auto-detected in `desktop/target/` or `PATH` | Explicit path to the `ivvo-app` or `ivvo` binary |
+| `IVVO_MODEL` | `moonshotai/kimi-k3.1-pro` | Default model passed through by the [`run-app.sh`](../run-app.sh) script |
+| `IVVO_COAUTHOR_NAME` | `Ivvo` | Display name used in the automatic `Co-authored-by` commit trailer (git hook and harness middleware) |
+| `IVVO_COAUTHOR_EMAIL` | `ivvo@eduardoaugusto.work` | Email used in the `Co-authored-by` commit trailer |
+| `IVVO_COAUTHOR_MODE` | `append` | `append` (keeps other co-authors and updates Ivvo in place) or `replace` (replaces existing `Co-authored-by` lines) |
+| `IVVO_NO_COAUTHOR` | unset | Set to `1` (or `IVVO_COAUTHOR=0`) to disable automatic Ivvo co-author attribution |
 | `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, ... | — | Official NVIDIA API keys loaded with `--nvidia-api` |
 
 > Limits and preferences changed in the dashboard **Configurações** (Settings) tab are stored in `.playground/dashboard.sqlite` and take precedence over defaults and environment variables on subsequent starts. The public port and `PLAYGROUND_KEYS_FILE` are set at startup.
@@ -73,7 +77,7 @@ Raising `PLAYGROUND_MODEL_CONCURRENCY` can increase the frequency of `429` and `
 
 ## Per-user and per-project harness configuration
 
-The CLI and the Desktop read configuration through the same Rust host. In a standard installation, `~/.agents` and `~/.novidia` are global. `<workspace>/.agents` and `<workspace>/.novidia` apply to the sessions of that workspace. A custom `NOVIDIA_HOME` uses that directory and the neighboring `.agents` folder to isolate the test or the installation.
+The CLI and the Desktop read configuration through the same Rust host. In a standard installation, `~/.agents` and `~/.ivvo` are global. `<workspace>/.agents` and `<workspace>/.ivvo` apply to the sessions of that workspace. A custom `IVVO_HOME` uses that directory and the neighboring `.agents` folder to isolate the test or the installation.
 
 | Entry | Behavior |
 | --- | --- |
@@ -82,7 +86,7 @@ The CLI and the Desktop read configuration through the same Rust host. In a stan
 | `hooks.json` | Loads global `preTool`, `postTool`, and `onStop` hooks, then the project ones. |
 | `AGENTS.md` | Adds the directory instructions to the agent context. |
 
-Within the same scope, `.novidia` takes precedence over `.agents` for duplicate skill and MCP server names. Reading `.dsh/skills` and `.mcp.json` at the project root remains available. Hooks and stdio MCP servers can run local commands. Use project configurations you trust.
+Within the same scope, `.ivvo` takes precedence over `.agents` for duplicate skill and MCP server names. Reading `.dsh/skills` and `.mcp.json` at the project root remains available. Hooks and stdio MCP servers can run local commands. Use project configurations you trust.
 
 ## Multi-account and profile lifecycle
 
@@ -119,7 +123,7 @@ The account email is read from the `__ngc_ui` cookie (with a fallback to the Pla
 
 ## Hot sync of API keys
 
-On `serve`, Novidia reads `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, etc. from the environment and also from the file pointed to by `PLAYGROUND_KEYS_FILE` (default `.playground/keys.env`, which takes precedence and can be edited without restarting the server). The dashboard controls which sources handle new requests and preserves the selection across restarts. Set `NOVIDIA_BACKEND_NVIDIA_API=0` to disable automatic key loading. Use `--nvidia-api` to request it explicitly.
+On `serve`, Ivvo reads `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, etc. from the environment and also from the file pointed to by `PLAYGROUND_KEYS_FILE` (default `.playground/keys.env`, which takes precedence and can be edited without restarting the server). The dashboard controls which sources handle new requests and preserves the selection across restarts. Set `IVVO_BACKEND_NVIDIA_API=0` to disable automatic key loading. Use `--nvidia-api` to request it explicitly.
 
 ```sh
 mkdir -p -m 700 .playground

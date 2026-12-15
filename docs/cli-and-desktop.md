@@ -2,21 +2,21 @@
 
 <sub><b>English</b> · <a href="cli-and-desktop.pt-BR.md">Português (BR)</a></sub>
 
-Novidia offers three local interfaces connected to the same backend at `http://127.0.0.1:8788`: the **interactive CLI TUI** in Rust (`bun run cli`, `tui/`), the **native Desktop App in Rust/gpUI** (`novidia-app`) and the **Rust `novidia` launcher** with ACP support for IDEs.
+Ivvo offers three local interfaces connected to the same backend at `http://127.0.0.1:8788`: the **interactive CLI TUI** in Rust (`bun run cli`, `tui/`), the **native Desktop App in Rust/gpUI** (`ivvo-app`) and the **Rust `ivvo` launcher** with ACP support for IDEs.
 
-## Interactive CLI TUI (`novidia` / `bun run cli`)
+## Interactive CLI TUI (`ivvo` / `bun run cli`)
 
-Inspired by the terminal experience of `MoonshotAI/kimi-code`, the CLI (`tui/src/`) offers a multi-line editor, paste-burst detection, structured tool call/result cards, per-turn diffs and real-time synchronization with the backend. If installed via [`install-cli.sh`](../install-cli.sh), use the global `novidia` command directly (or `novidia-backend` to manage/authenticate the shared backend).
+Inspired by the terminal experience of `MoonshotAI/kimi-code`, the CLI (`tui/src/`) offers a multi-line editor, paste-burst detection, structured tool call/result cards, per-turn diffs and real-time synchronization with the backend. If installed via [`install-cli.sh`](../install-cli.sh), use the global `ivvo` command directly (or `ivvo-backend` to manage/authenticate the shared backend).
 
-The interactive interface opens full screen, with scrollable history above the editor. The CLI and the Desktop are clients of the [Novidia shared harness](architecture.md#shared-rust-harness-novidia-host--novidia-runtime), which controls sessions, assembles the context and runs the agent loop.
+The interactive interface opens full screen, with scrollable history above the editor. The CLI and the Desktop are clients of the [Ivvo shared harness](architecture.md#shared-rust-harness-ivvo-host--ivvo-runtime), which controls sessions, assembles the context and runs the agent loop.
 
-The start screen centers the braille pocketknife engraving, the brand, the tagline *A pocketknife for local AI.* and the greeting *What should we build today?*, with the directory, branch, model and mode below. The engraving is revealed line by line on opening; set `NO_MOTION=1` to open it already complete. The brand is text (it does not depend on the terminal's image protocol), so it follows the alignment of the rest of the TUI.
+The start screen centers the braille `i` monogram, the **Ivvo** brand, the tagline *Your coding partner.* and the greeting *What should we build today?*, with the directory, branch, model and mode below. The monogram is revealed line by line on opening; set `NO_MOTION=1` to open it already complete. The brand is text (it does not depend on the terminal's image protocol), so it follows the alignment of the rest of the TUI.
 
-The composer has a rounded bronze frame, a placeholder and a shortcut line. Sent messages appear in blocks with a dark bronze background, inner margins and the `You` label in a warm tone. The brand in the status bar has a periodic glow, which also respects `NO_MOTION=1`.
+The interface uses the Deep Pine & Mint palette (`#0b1918` canvas, `#102320` surface, `#a3ead3` mint accent, `#f3faf7` frost text). The composer has a rounded frame, a placeholder and a shortcut line, and the brand in the status bar has a periodic glow, which also respects `NO_MOTION=1`.
 
 `Ctrl+V` pastes text or adds PNG images to the draft, with a total limit of 1 MiB per send. On Linux, the TUI uses `wl-paste` on Wayland or `xclip` on X11. The image only leaves the TUI when the message is sent, when it travels as base64 to the configured backend. The host writes the files to `attachments/` in the workspace and makes the path and metadata available to the agent.
 
-`/new` opens a fresh conversation. A conversation with a default title takes up to 150 characters from the first user prompt. The `/sessions` picker shows each title with its session ID. `/sessions <id>` switches directly to that conversation. On exit, the CLI prints `novidia --session <id>` to reopen the active chat with its saved history.
+`/new` opens a fresh conversation. A conversation with a default title takes up to 150 characters from the first user prompt. The `/sessions` picker shows each title with its session ID. `/sessions <id>` switches directly to that conversation. On exit, the CLI prints `ivvo --session <id>` to reopen the active chat with its saved history.
 
 The `/sessions` command lists conversations by their latest user or assistant message, newest first. At the start of the input, ↑ recalls prompts sent in the active chat.
 
@@ -34,7 +34,7 @@ Delegation runs in parallel. `delegate` with `background=true` spawns a subagent
 
 An active goal can extend a productive turn up to four cycles of 32 rounds. The planner reads current goal state each round. Use `set_goal` with `criterion_evidence` (criterion IDs mapped to verification summaries) before completing a goal. A subagent has 48 rounds by default. Synchronous `delegate` returns the existing child ID if it is still running after 60 seconds. Use `delegate(background=true)` for long tasks and `subagent_wait` to collect the result, with each wait capped at 60 seconds.
 
-The CLI saves the interactive model, Plan mode and goal for the session's workspace — not just the launch directory — whenever they change, so resuming with `--session` from another directory and even a killed terminal keep them. Preferences live locally in `$NOVIDIA_HOME/cli/workspaces/` (`~/.novidia/cli/workspaces/` by default). `--model` overrides the saved model. Approval mode is a shared backend setting persisted in the host settings (`approvalMode` in `~/.novidia/settings.json`), so Normal/Accept Edits/YOLO also survives host restarts.
+The CLI saves the interactive model, Plan mode and goal for the session's workspace — not just the launch directory — whenever they change, so resuming with `--session` from another directory and even a killed terminal keep them. Preferences live locally in `$IVVO_HOME/cli/workspaces/` (`~/.ivvo/cli/workspaces/` by default). `--model` overrides the saved model. Approval mode is a shared backend setting persisted in the host settings (`approvalMode` in `~/.ivvo/settings.json`), so Normal/Accept Edits/YOLO also survives host restarts.
 
 ### Command-line options
 
@@ -65,7 +65,7 @@ bun run cli --prompt "Explain backend/src/backend_hub/mod.rs" --model orchestrat
 | `Ctrl+C` | Cancels the active turn (press again, or while idle, to quit) |
 | `Ctrl+L` | Redraws the screen |
 | `Ctrl+V` | Pastes text or adds a PNG image to the draft |
-| `Esc` | Removes the last image from the draft, or closes the model picker when open |
+| `Esc` | Contextual, in this order: closes the open autocomplete or picker, removes the last image from the draft, jumps to the end of a scrolled transcript, and only then cancels the active turn |
 | `Shift+Enter` / `Alt+Enter` / `Ctrl+J` | Inserts a line break in the prompt |
 | `Tab` | Autocompletes `/slash` commands, files with `@` and skills with `$` |
 
@@ -105,24 +105,40 @@ The harness repeats an empty response once. If it remains empty, the turn ends w
 
 ## Native Desktop App (`desktop/app`, gpUI)
 
-Built in Rust with **gpUI** (no Electron, no embedded browser), using the [Novidia palette](../brand/README.md): charcoal (`#171717`), graphite surfaces (`#202020`) and a light-gray accent (`#C6C6C6`). The light variant uses the same neutral scale with inverted contrast:
+Built in Rust with **gpUI** (no Electron, no embedded browser), using the [Ivvo palette](../brand/README.md): Deep Pine (`#0B1918` canvas, `#102320` surface, `#A3EAD3` mint accent) by default, and a Frost & Deep Pine light theme (`#F3FAF7` canvas, `#EAF5F0` surface, `#093E39` pine accent):
 
 - **Images in the composer:** `Ctrl+V` places PNG, JPEG, GIF or WebP images in the queue above the field, with a total limit of 1.4 MB. Click the thumbnail to open the preview, press `Esc` to close it or use **×** to remove the image. The queue stays in memory until sending. Images are sent as base64 to the host, which writes the files to `attachments/` in the workspace and gives the agent the path and metadata.
 - **Conversations in progress:** the sidebar shows three dots next to the name. Click **⋯** or right-click the conversation to open the actions.
-- **Project folder sidebar:** manages multiple workspace directories saved in `~/.novidia/projects.json` and synchronized in real time via `/api/projects`. Lets you switch quickly between projects and keep sessions grouped by folder.
+- **Project folder sidebar:** manages multiple workspace directories saved in `~/.ivvo/projects.json` and synchronized in real time via `/api/projects`. Lets you switch quickly between projects and keep sessions grouped by folder.
 - **Natural-language approvals:** each pending call shows a readable title, a natural-language description (`format_tool_natural_summary`), the affected target, the risk level (`read`, `edit`, `command`, `destructive`) and diff statistics, with **Aprovar**, **Permitir na sessão** and **Negar** options.
 - **Synchronized approval modes:** an interactive pill in the composer to switch between **Normal** (asks on mutations/commands), **Accept Edits** (approves file edits automatically, keeping confirmation for shell/removal) and **YOLO** (automatic execution), synchronized via `/api/approval-mode` with the CLI.
-- **Integrated PTY terminal:** real PTY instances (`novidia-terminal`, up to 8 per host) with resize support, continuous input and output streaming.
+- **Integrated PTY terminal:** real PTY instances (`ivvo-terminal`, up to 8 per host) with resize support, continuous input and output streaming.
 - **GitHub-style activity heatmap:** a `53×7` week grid in the **Atividade** (Activity) tab, with a toggle between **Gerações** (Generations) and **Tokens**, interactive day selection and a 5-level intensity scale.
 - **Workspace tools and context:** DockKit with a real file browser, a **Trajetória** (Trajectory) view, a window usage meter (`ContextMeter`), instant `/` and `@` popups, a native Markdown renderer and collapsible `<think>` blocks, plus the NVIDIA proxy monitoring tabs.
-- **Profiles and keys at boot:** when starting the shared backend, the app uses `--all-accounts --nvidia-api`, loading all profiles from `.playground/accounts` and the keys from `.playground/keys.env`. Set `NOVIDIA_BACKEND_ALL_ACCOUNTS=0` to allow `PLAYGROUND_ACCOUNTS` to select profiles. If the list is unset, all local profiles are loaded. Set `NOVIDIA_BACKEND_NVIDIA_API=0` to disable API keys at boot.
+- **Profiles and keys at boot:** when starting the shared backend, the app uses `--all-accounts --nvidia-api`, loading all profiles from `.playground/accounts` and the keys from `.playground/keys.env`. Set `IVVO_BACKEND_ALL_ACCOUNTS=0` to allow `PLAYGROUND_ACCOUNTS` to select profiles. If the list is unset, all local profiles are loaded. Set `IVVO_BACKEND_NVIDIA_API=0` to disable API keys at boot.
 
-## `novidia` Binary and IDE Integration (ACP)
+## `ivvo` Binary and IDE Integration (ACP)
 
-The Rust `novidia` binary (`desktop/crates/cli`) exposes direct subcommands and the **Agent Client Protocol (ACP)** via JSON-RPC over `stdin`/`stdout` for compatible editors and IDEs:
+The Rust `ivvo` binary (`desktop/crates/cli`) exposes direct subcommands and the **Agent Client Protocol (ACP)** via JSON-RPC over `stdin`/`stdout` for compatible editors and IDEs:
 
 ```sh
-novidia acp [--profile <name>] [--model <id>] [--base-url <url>]
+ivvo acp [--profile <name>] [--model <id>] [--base-url <url>]
 ```
 
-Methods supported in the ACP loop (`desktop/crates/cli/src/main.rs` + `desktop/crates/sdk/src/acp/`): `initialize`, `authenticate`, `session/new`, `session/list`, `session/resume`, `session/prompt`, `session/cancel`, `session/close` and `session/update` notifications.
+### T3 Code
+
+On the server where T3 Code runs its agents, set up the Ivvo backend at `http://127.0.0.1:8788` using the [setup guide](../README.md). From the root of this checkout, run:
+
+```sh
+bun run t3:setup
+```
+
+This builds the launcher and registers **Ivvo** in T3 Code v0.1.13 or later with local ACP support. It writes the absolute executable path and the `acp` argument to `$T3CODE_HOME/userdata/settings.json` (default `~/.t3/userdata/settings.json`). If the server uses another `--base-dir`, set `T3CODE_HOME` to that path when running setup. Then select **Ivvo** and a model when starting a thread.
+
+By default, the launcher reuses a running harness host or starts one in the ACP process. To select another profile, add `--profile` and the profile name on separate argument rows. `--base-url` sets the NVIDIA proxy address and `--model` selects the initial model. The thread or worktree directory becomes the harness workspace. The harness stores local history in `$IVVO_HOME/<profile>/sessions.db` and sends prompts and selected context to the configured backend.
+
+ACP v1 exposes model discovery and selection, session listing, resumption and message and tool history replay, streaming replies, tool calls, approvals, form questions, and cancellation. A model selection made during a session applies to the active connection. Configure MCP in the harness itself. The transport accepts text and embedded text context. Images, audio, client MCP forwarding and structured questions remain outside this integration.
+
+Run `bun run t3:test` to exercise the ACP bridge with a local mock backend.
+
+[T3 Code ACP provider setup](https://github.com/pingdotgg/t3code/blob/v0.1.13/docs/user/providers-acp.md)

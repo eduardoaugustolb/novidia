@@ -1,4 +1,4 @@
-//! Reconstrucao em Rust da TUI do Novidia (original em tui/, baseada na pi-tui).
+//! Reconstrucao em Rust da TUI do Ivvo (original em tui/, baseada na pi-tui).
 
 pub mod app;
 pub mod backend_client;

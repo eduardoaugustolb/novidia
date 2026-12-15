@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
-use novidia_team::{
+use ivvo_team::{
     Schedule, ScheduleId, ScheduleJob, ScheduleRule, ScheduleRunStatus, Scheduler,
     cron_next_occurrence,
 };
@@ -20,7 +20,7 @@ fn job(counter: Arc<AtomicU32>) -> ScheduleJob {
 
 fn failing_job() -> ScheduleJob {
     Arc::new(|_schedule| {
-        Box::pin(async { Err(novidia_team::TeamError::Execution("falhou".into())) })
+        Box::pin(async { Err(ivvo_team::TeamError::Execution("falhou".into())) })
     })
 }
 
@@ -76,7 +76,7 @@ fn cron_computes_the_next_occurrence() {
 #[test]
 fn invalid_cron_is_rejected() {
     let error = cron_next_occurrence("0 * *", Utc::now()).expect_err("cron inválido");
-    assert!(matches!(error, novidia_team::TeamError::InvalidCron(_)));
+    assert!(matches!(error, ivvo_team::TeamError::InvalidCron(_)));
 }
 
 #[tokio::test]
@@ -169,7 +169,7 @@ async fn cancelled_schedule_is_removed() {
     assert!(scheduler.schedules().is_empty());
 
     let error = scheduler.cancel(&id).expect_err("já cancelado");
-    assert!(matches!(error, novidia_team::TeamError::UnknownSchedule(_)));
+    assert!(matches!(error, ivvo_team::TeamError::UnknownSchedule(_)));
 }
 
 #[tokio::test]

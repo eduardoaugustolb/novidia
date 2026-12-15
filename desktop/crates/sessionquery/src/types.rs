@@ -1,7 +1,7 @@
 //! Tipos públicos da consulta de sessões.
 
 use chrono::{DateTime, Utc};
-use novidia_session::{MessageBlock, MessageRole, SessionState};
+use ivvo_session::{MessageBlock, MessageRole, SessionState};
 use serde::{Deserialize, Serialize};
 
 /// Resumo leve de uma sessão, sem abrir o log da conversa.

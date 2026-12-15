@@ -1,8 +1,8 @@
-use novidia_backend::dashboard_state::open_dashboard_state;
-use novidia_backend::models::{ModelId, VisionModelId};
-use novidia_backend::proxy::errors::UpstreamError;
-use novidia_backend::proxy::signal::AbortSignal;
-use novidia_backend::proxy::vision::*;
+use ivvo_backend::dashboard_state::open_dashboard_state;
+use ivvo_backend::models::{ModelId, VisionModelId};
+use ivvo_backend::proxy::errors::UpstreamError;
+use ivvo_backend::proxy::signal::AbortSignal;
+use ivvo_backend::proxy::vision::*;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, Mutex};

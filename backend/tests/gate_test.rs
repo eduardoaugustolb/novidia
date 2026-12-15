@@ -1,6 +1,6 @@
-use novidia_backend::models::{AnyModel, ModelId};
-use novidia_backend::proxy::gate::*;
-use novidia_backend::proxy::signal::AbortSignal;
+use ivvo_backend::models::{AnyModel, ModelId};
+use ivvo_backend::proxy::gate::*;
+use ivvo_backend::proxy::signal::AbortSignal;
 use std::collections::HashSet;
 use std::sync::Arc;
 

@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use novidia_agent::ToolRegistry;
-use novidia_cordis::{
+use ivvo_agent::ToolRegistry;
+use ivvo_cordis::{
     CordisError, Plugin, PluginEntry, PluginResolver, Result as CordisResult, SetupContext,
 };
-use novidia_llm::LlmAdapter;
-use novidia_session::SessionStore;
-use novidia_skill::SkillCatalog;
-use novidia_tools::{Tool as WorkspaceTool, ToolContext, ToolRegistry as WorkspaceToolRegistry};
+use ivvo_llm::LlmAdapter;
+use ivvo_session::SessionStore;
+use ivvo_skill::SkillCatalog;
+use ivvo_tools::{Tool as WorkspaceTool, ToolContext, ToolRegistry as WorkspaceToolRegistry};
 
 pub struct LlmPlugin {
     adapter: Arc<dyn LlmAdapter>,
@@ -151,7 +151,7 @@ impl AgentToolBridge {
 }
 
 #[async_trait::async_trait]
-impl novidia_agent::Tool for AgentToolBridge {
+impl ivvo_agent::Tool for AgentToolBridge {
     fn name(&self) -> &str {
         self.tool.name()
     }
@@ -171,13 +171,13 @@ impl novidia_agent::Tool for AgentToolBridge {
     async fn execute(
         &self,
         arguments: serde_json::Value,
-        _context: novidia_agent::ToolContext,
-    ) -> Result<novidia_agent::ToolOutput, novidia_agent::ToolError> {
+        _context: ivvo_agent::ToolContext,
+    ) -> Result<ivvo_agent::ToolOutput, ivvo_agent::ToolError> {
         self.tool
             .call(arguments, &self.context)
             .await
-            .map(|output| novidia_agent::ToolOutput::text(output.content))
-            .map_err(|error| novidia_agent::ToolError::new(error.to_string()))
+            .map(|output| ivvo_agent::ToolOutput::text(output.content))
+            .map_err(|error| ivvo_agent::ToolError::new(error.to_string()))
     }
 }
 

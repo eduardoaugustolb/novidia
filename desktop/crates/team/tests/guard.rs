@@ -1,4 +1,4 @@
-use novidia_team::{Guard, GuardDecision, GuardPolicy, PolicyEffect, ToolInvocation};
+use ivvo_team::{Guard, GuardDecision, GuardPolicy, PolicyEffect, ToolInvocation};
 
 #[test]
 fn guard_blocks_denied_tool() {
@@ -120,7 +120,7 @@ fn guard_error_carries_reason() {
         .check(&ToolInvocation::new("bash"))
         .expect_err("operação deve ser bloqueada");
     assert!(error.to_string().contains("shell bloqueado"));
-    assert!(matches!(error, novidia_team::TeamError::PolicyDenied(_)));
+    assert!(matches!(error, ivvo_team::TeamError::PolicyDenied(_)));
 }
 
 #[test]

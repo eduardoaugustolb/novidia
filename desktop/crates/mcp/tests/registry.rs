@@ -1,6 +1,6 @@
 //! The registry aggregates the tools of several servers.
 
-use novidia_mcp::{McpRegistry, ServerConfig, StdioConfig};
+use ivvo_mcp::{McpRegistry, ServerConfig, StdioConfig};
 
 fn fake_server() -> ServerConfig {
     ServerConfig::Stdio(StdioConfig {

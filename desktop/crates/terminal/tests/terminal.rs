@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use novidia_terminal::{BackendPreference, SessionStatus, TerminalConfig, TerminalSession};
+use ivvo_terminal::{BackendPreference, SessionStatus, TerminalConfig, TerminalSession};
 
 fn shell_available() -> bool {
     std::path::Path::new("/bin/sh").exists()
@@ -107,9 +107,9 @@ async fn pty_forwards_the_working_directory_and_environment() {
 
     let config = TerminalConfig::new("/bin/sh")
         .arg("-c")
-        .arg("echo $NOVIDIA_MARKER; pwd")
+        .arg("echo $IVVO_MARKER; pwd")
         .cwd("/tmp")
-        .env("NOVIDIA_MARKER", "present")
+        .env("IVVO_MARKER", "present")
         .backend(BackendPreference::Pty);
     let session = TerminalSession::spawn(config)
         .await
@@ -317,7 +317,7 @@ async fn scrollback_keeps_lines_that_scrolled_away() {
 
 #[test]
 fn parser_handles_del_charset_editing_alt_screen_and_revision() {
-    use novidia_terminal::TerminalParser;
+    use ivvo_terminal::TerminalParser;
 
     let mut parser = TerminalParser::new(4, 20, 100, 1024 * 1024);
     let r0 = parser.revision();

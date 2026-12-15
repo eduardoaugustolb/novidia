@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use novidia_agent::{CancellationToken, Tool, ToolContext, ToolRegistry};
-use novidia_team::TeamError;
-use novidia_team::subagent::{SubagentOutput, SubagentRequest, SubagentRunner};
-use novidia_workflow_tools::{
+use ivvo_agent::{CancellationToken, Tool, ToolContext, ToolRegistry};
+use ivvo_team::TeamError;
+use ivvo_team::subagent::{SubagentOutput, SubagentRequest, SubagentRunner};
+use ivvo_workflow_tools::{
     BackgroundStatus, SubagentWorkflowExecutor, TeamWorkflowExecutor, WorkflowError,
     WorkflowExecutor, WorkflowOutcome, WorkflowRequest, WorkflowTool, WorkflowToolConfig,
 };
@@ -100,12 +100,12 @@ fn context() -> ToolContext {
     ToolContext::new("call-1", CancellationToken::new())
 }
 
-fn text_of(output: &novidia_agent::ToolOutput) -> String {
+fn text_of(output: &ivvo_agent::ToolOutput) -> String {
     output
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.clone()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.clone()),
             _ => None,
         })
         .collect::<Vec<_>>()

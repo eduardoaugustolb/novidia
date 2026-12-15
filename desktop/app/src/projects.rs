@@ -1,6 +1,6 @@
 //! Registro persistente de projetos (workdirs) para o app desktop portátil.
 //!
-//! Os projetos são gravados em `~/.novidia/projects.json` (independente do
+//! Os projetos são gravados em `~/.ivvo/projects.json` (independente do
 //! diretório de lançamento do AppImage), preservando o último projeto ativo,
 //! o histórico recente e permitindo trocar o `workdir` em tempo de execução.
 
@@ -21,7 +21,7 @@ pub struct ProjectEntry {
     pub last_opened_at: i64,
 }
 
-/// Estado persistido dos projetos em `~/.novidia/projects.json`.
+/// Estado persistido dos projetos em `~/.ivvo/projects.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRegistry {
@@ -31,10 +31,10 @@ pub struct ProjectRegistry {
 }
 
 impl ProjectRegistry {
-    /// Caminho padrão do arquivo de projetos (`~/.novidia/projects.json`).
+    /// Caminho padrão do arquivo de projetos (`~/.ivvo/projects.json`).
     pub fn default_path() -> PathBuf {
         let base = home_dir().unwrap_or_else(|| PathBuf::from("."));
-        base.join(".novidia").join("projects.json")
+        ivvo_paths::dot_dir(&base).join("projects.json")
     }
 
     /// Carrega o registro a partir do caminho padrão; em caso de ausência ou erro,
@@ -84,12 +84,12 @@ impl ProjectRegistry {
     }
 
     /// Resolve o `workdir` inicial do app portátil:
-    /// 1. `NOVIDIA_WORKSPACE` se definido e válido;
+    /// 1. `IVVO_WORKSPACE` se definido e válido;
     /// 2. Projeto ativo salvo em `projects.json` (se o diretório ainda existir);
     /// 3. `current_dir()` se for um diretório utilizável (não `/tmp/.mount_*` do AppImage);
     /// 4. `HOME` do usuário.
     pub fn active_workspace(&self) -> PathBuf {
-        if let Ok(env_ws) = std::env::var("NOVIDIA_WORKSPACE") {
+        if let Ok(env_ws) = ivvo_paths::var("IVVO_WORKSPACE") {
             let candidate = PathBuf::from(env_ws.trim());
             if candidate.is_dir() {
                 return std::fs::canonicalize(&candidate).unwrap_or(candidate);
@@ -344,7 +344,7 @@ mod tests {
 
     fn test_temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "novidia-projects-test-{name}-{}",
+            "ivvo-projects-test-{name}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

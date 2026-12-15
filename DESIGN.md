@@ -1,28 +1,28 @@
 ---
-name: NOVIDIA
+name: Ivvo
 description: "Local panel for proxy usage, connections and operations."
 colors:
-  accent: "#f2e4cb"
-  accent-ink: "#141311"
-  canvas: "#11100f"
-  rail: "#0e0d0c"
-  panel: "#151412"
-  control: "#1c1a17"
-  line: "rgba(242, 228, 203, .15)"
-  ink: "#f5efe6"
-  muted: "#c9c0b1"
-  ready: "#acd4b6"
+  accent: "#a3ead3"
+  accent-ink: "#093e39"
+  canvas: "#0b1918"
+  rail: "#081513"
+  panel: "#102320"
+  control: "#19312e"
+  line: "rgba(163, 234, 211, .15)"
+  ink: "#f3faf7"
+  muted: "#b3ccc3"
+  ready: "#8bd8a7"
   error: "#ffc0b2"
   danger-surface: "#382524"
-  heat-0: "#352f28"
-  heat-1: "#625546"
-  heat-2: "#8f7d68"
-  heat-3: "#bdab92"
-  heat-4: "#f2e4cb"
-  chart-1: "#f2e4cb"
-  chart-2: "#bdab92"
-  chart-3: "#8f7d68"
-  chart-4: "#625546"
+  heat-0: "#214039"
+  heat-1: "#34635a"
+  heat-2: "#488e80"
+  heat-3: "#71c3ab"
+  heat-4: "#a3ead3"
+  chart-1: "#a3ead3"
+  chart-2: "#71c3ab"
+  chart-3: "#488e80"
+  chart-4: "#34635a"
   mascot-mint: "#9be0c0"
   mascot-blue: "#9ec1ff"
   mascot-peach: "#f5b698"
@@ -99,7 +99,7 @@ components:
     padding: "23px"
 ---
 
-# Design System: NOVIDIA
+# Design System: Ivvo
 
 <sub><b>English</b> · <a href="DESIGN.pt-BR.md">Português (BR)</a></sub>
 
@@ -107,24 +107,24 @@ components:
 
 **Creative North Star: "Operate"**
 
-Reading begins with usage and with the state of the rotation. Navigation splits the panel into tabs — Activity, Telemetry, Resources, Tools, Profiles, Models and Logs — to investigate a connection, CPU/RAM consumption, or act on profiles. Warm Obsidian, thin lines and Warm Cream make controls and selection visible without competing with the data.
+Reading begins with usage and with the state of the rotation. Navigation splits the panel into tabs — Activity, Telemetry, Resources, Tools, Profiles, Models and Logs — to investigate a connection, CPU/RAM consumption, or act on profiles. Deep Pine (`#0b1918`), fine hairlines (`rgba(163, 234, 211, .15)`) and Mint (`#a3ead3`) make controls and selection visible without competing with the data.
 
 **Key Characteristics**
 
-- Warm Obsidian surfaces with Warm Cream for actions, focus and selection.
+- Deep Pine surfaces (`#0b1918` / `#102320` / `#19312e`) with Mint (`#a3ead3`) for actions, focus and selection.
 - Fixed sidebar on wide screens and a sticky top bar on mobile.
 - Tabs that fill the full height of the content area: the page never scrolls.
 - Connection filter shared between Activity and Rotation; per-model filter in the telemetry tabs.
-- Hand-built SVG charts, on the warm neutral ramp of the calendar scale.
+- Hand-built SVG charts, on the four-step pine-to-mint ramp of the calendar scale.
 - Brief motion to confirm an action.
 
 ## Colors
 
-The identity follows the [NOVIDIA brand guide](brand/README.md). Use the compact monogram in navigation and the ASCII engraving on wide surfaces.
+The identity follows the [Ivvo brand guide](brand/README.md). Use the tilted `i` monogram (`brand/icon.svg`) in compact marks and the full SVG wordmark (`brand/ivvo-dark.svg` / `brand/ivvo-light.svg`) on wide surfaces.
 
-Warm Cream highlights the primary action, focus and selected tab. The calendar has five ordered steps from dark taupe to cream.
+Mint (`#a3ead3`) with Deep Pine ink (`#093e39`) highlights the primary action, focus and selected tab. The calendar has five ordered steps from deep pine (`#214039`) to mint (`#a3ead3`).
 
-The dashboard follows the desktop’s Warm Obsidian palette. Soft white highlights the main content, and warm gray marks labels and details. Identify an available connection, errors and destructive actions by label and icon. Distinguish mascot previews by tone and silhouette.
+The dashboard follows the desktop’s Deep Pine palette. Frost white (`#f3faf7`) highlights the main content, and muted sage (`#b3ccc3`) marks labels and details. Identify an available connection, errors and destructive actions by label and icon. Distinguish mascot previews by tone and silhouette.
 
 ## Typography
 
@@ -144,7 +144,7 @@ Telemetry and Resources use four bands: filters/controls, gauges, charts and tab
 
 ## Elevation & Depth
 
-One-pixel borders and tone shifts define surfaces at rest. The navigation uses an opaque Warm Obsidian surface. Open selectors use the shadow `0 11px 28px #0008`. Dialogs isolate the form with the `#000a` layer behind it.
+One-pixel borders and tone shifts define surfaces at rest. The navigation uses an opaque Deep Pine rail (`#081513`). Open selectors use the shadow `0 11px 28px #0008`. Dialogs isolate the form with the `#000a` layer behind it.
 
 ## Shapes
 
@@ -152,10 +152,10 @@ The calendar's square cells use a `3px` radius. Selectable rows and navigation a
 
 ## Components
 
-- **Navigation.** Tabs with the current state marked by cream text, a tinted background and a two-pixel indicator. The sidebar shows icons next to the labels. Arrow keys, Home and End move through the tabs; each tab has a matching panel.
-- **Charts.** Hand-built SVG in four forms: multi-line time series with an area for live CPU and RAM, segmented bar for proportion by category/component, stacked columns for the daily series and horizontal bars for usage indexes. The warm neutral ramp organizes the series. Also use dashes, markers or labels to tell them apart. No chart uses an external library.
+- **Navigation.** Tabs with the current state marked by mint text (`#a3ead3`), a tinted background (`rgba(163, 234, 211, .09)`) and a two-pixel mint indicator. The sidebar shows icons next to the labels. Arrow keys, Home and End move through the tabs; each tab has a matching panel.
+- **Charts.** Hand-built SVG in four forms: multi-line time series with an area for live CPU and RAM, segmented bar for proportion by category/component, stacked columns for the daily series and horizontal bars for usage indexes. The pine-to-mint ramp (`#a3ead3` → `#34635a`) organizes the series. Also use dashes, markers or labels to tell them apart. No chart uses an external library.
 - **Tables.** Fixed header, tabular figures and a share column with a thin bar. Long rows scroll inside the panel, never the page.
-- **Buttons and fields.** The primary action has a Warm Cream fill. Alternatives use a charcoal background, with a transparent background for profile actions. Dialog fields have their own outline and highlight the focused group. Mascot options show previews with visible selection and focus.
+- **Buttons and fields.** The primary action has a Mint fill (`#a3ead3`) with Deep Pine ink (`#093e39`). Alternatives use a dark pine control fill (`#19312e`), with a transparent background for profile actions. Dialog fields have their own outline and highlight the focused group. Mascot options show previews with visible selection and focus.
 - **Selectors.** The connection has a preview in the button and in the options. The smaller selector changes the calendar metric. Lists use visible selection and keyboard controls.
 - **Calendar.** Days have five intensities and an accessible name with date and total. Arrow keys move across the grid and the footer shows the day's detail. The legend keeps the scale order in each metric.
 - **Rotation.** Counters show active requests, connections with a free slot and items in the queue. Up to five connections appear as buttons with identity, origin and textual state. Pressing the selected connection again returns to All connections. Focus follows the row during refresh. The full list lives in Profiles.

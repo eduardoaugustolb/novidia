@@ -1,4 +1,4 @@
-//! Integração do host com o protocolo remoto (`novidia-remote`).
+//! Integração do host com o protocolo remoto (`ivvo-remote`).
 //!
 //! O host expõe duas rotas do gateway remoto:
 //!
@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::Stream;
-use novidia_remote::{RemoteError, RemoteEvent, RemoteRegistry, RemoteRequest, RemoteResponse};
+use ivvo_remote::{RemoteError, RemoteEvent, RemoteRegistry, RemoteRequest, RemoteResponse};
 
 use crate::error::HostError;
 
@@ -28,7 +28,7 @@ pub type RemoteEventStream = Pin<Box<dyn Stream<Item = RemoteEvent> + Send + 'st
 /// A implementação default do host é o registro vazio
 /// ([`EmptyRemoteServiceRegistry`]), que responde `namespace/not-found` para
 /// qualquer chamada. O runtime pluga o registro real (por exemplo, um
-/// [`RemoteRegistry`] do crate `novidia-remote`) sem alterar a construção de
+/// [`RemoteRegistry`] do crate `ivvo-remote`) sem alterar a construção de
 /// [`HostDependencies`](crate::HostDependencies).
 #[async_trait]
 pub trait RemoteServiceRegistry: Send + Sync + 'static {

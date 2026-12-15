@@ -10,8 +10,8 @@ use axum::response::sse::{Event, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::stream::Stream;
-use novidia_remote::client::{ReconnectPolicy, RemoteClient};
-use novidia_remote::protocol::{RemoteEvent, RemoteRequest, RemoteResponse};
+use ivvo_remote::client::{ReconnectPolicy, RemoteClient};
+use ivvo_remote::protocol::{RemoteEvent, RemoteRequest, RemoteResponse};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -30,18 +30,18 @@ async fn call_handler(
 ) -> Json<RemoteResponse> {
     let _ = &state;
     let credential = headers
-        .get("x-novidia-host-token")
+        .get("x-ivvo-host-token")
         .and_then(|value| value.to_str().ok());
     if credential != Some("secret-token") {
         return Json(RemoteResponse::error(
             request.id,
-            novidia_remote::RemoteError::new("auth/missing", "the credential header is missing"),
+            ivvo_remote::RemoteError::new("auth/missing", "the credential header is missing"),
         ));
     }
     if request.method == "boom" {
         return Json(RemoteResponse::error(
             request.id,
-            novidia_remote::RemoteError::new("demo/boom", "the method exploded"),
+            ivvo_remote::RemoteError::new("demo/boom", "the method exploded"),
         ));
     }
     Json(RemoteResponse::ok(
@@ -185,7 +185,7 @@ async fn subscribes_and_reconnects_to_the_event_stream() {
 async fn remote_access_opens_and_lists_sessions() {
     let (base_url, _state) = start_server().await;
     let access =
-        novidia_remote::RemoteAccess::connect(base_url, "secret-token").expect("access builds");
+        ivvo_remote::RemoteAccess::connect(base_url, "secret-token").expect("access builds");
 
     let opened = access
         .open_session(json!({ "title": "Uma sessao" }))
@@ -206,7 +206,7 @@ async fn remote_access_opens_and_lists_sessions() {
 async fn sends_the_credential_header() {
     let (base_url, _state) = start_server().await;
     let client = RemoteClient::new(base_url, "secret-token").expect("client builds");
-    let request = novidia_remote::RemoteRequest::new("id-1", "demo", "echo", json!({}));
+    let request = ivvo_remote::RemoteRequest::new("id-1", "demo", "echo", json!({}));
     let response = client.send(request).await.expect("call succeeds");
     assert_eq!(response.id, "id-1");
     let result: Value = response.result.expect("result payload");

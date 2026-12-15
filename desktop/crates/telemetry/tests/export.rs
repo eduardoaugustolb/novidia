@@ -2,12 +2,12 @@
 
 mod common;
 
-use novidia_telemetry::{
+use ivvo_telemetry::{
     Aggregator, DeliveryStatus, ExportFormat, Exporter, ExporterConfig, PrivacyMode, SkipReason,
     TelemetryEvent,
 };
 
-fn report() -> novidia_telemetry::AggregateReport {
+fn report() -> ivvo_telemetry::AggregateReport {
     let events = vec![
         TelemetryEvent::new("s1", "kimi", "nvidia")
             .with_tokens(10, 5)

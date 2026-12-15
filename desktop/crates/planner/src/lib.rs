@@ -1,4 +1,4 @@
-//! Planning domain of the Novidia harness: todo lists, ordered plans and
+//! Planning domain of the Ivvo harness: todo lists, ordered plans and
 //! long-term goals, plus the tool surface the agent uses to manipulate them.
 //!
 //! The crate owns three independent documents:

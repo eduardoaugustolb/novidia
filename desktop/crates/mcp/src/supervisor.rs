@@ -285,7 +285,7 @@ impl Supervisor {
                     *self.state.write().await = ConnectionState::Connected { tool_count };
                     connected_since = Some(Instant::now());
                     tracing::info!(
-                        target: "novidia_mcp::supervisor",
+                        target: "ivvo_mcp::supervisor",
                         server = %self.server_name,
                         tool_count,
                         "mcp-client({}): connected",
@@ -319,7 +319,7 @@ impl Supervisor {
                         break;
                     }
                     tracing::warn!(
-                        target: "novidia_mcp::supervisor",
+                        target: "ivvo_mcp::supervisor",
                         server = %self.server_name,
                         "mcp-client({}): connection lost",
                         self.server_name
@@ -327,7 +327,7 @@ impl Supervisor {
                 }
                 Err(error) => {
                     tracing::warn!(
-                        target: "novidia_mcp::supervisor",
+                        target: "ivvo_mcp::supervisor",
                         server = %self.server_name,
                         error = %error,
                         "mcp-client({}): connection attempt failed: {}",
@@ -352,7 +352,7 @@ impl Supervisor {
                     ),
                 };
                 tracing::error!(
-                    target: "novidia_mcp::supervisor",
+                    target: "ivvo_mcp::supervisor",
                     server = %self.server_name,
                     "mcp-client({}): connection lost and reconnect is disabled",
                     self.server_name
@@ -370,7 +370,7 @@ impl Supervisor {
                     )),
                 };
                 tracing::error!(
-                    target: "novidia_mcp::supervisor",
+                    target: "ivvo_mcp::supervisor",
                     server = %self.server_name,
                     "mcp-client({}): giving up after {} consecutive failed reconnect attempts",
                     self.server_name,
@@ -386,7 +386,7 @@ impl Supervisor {
                 delay_ms: delay.as_millis() as u64,
             };
             tracing::warn!(
-                target: "novidia_mcp::supervisor",
+                target: "ivvo_mcp::supervisor",
                 server = %self.server_name,
                 delay_ms = delay.as_millis() as u64,
                 attempt = failed_attempts,

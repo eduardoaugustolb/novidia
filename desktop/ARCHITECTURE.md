@@ -1,4 +1,4 @@
-# NOVIDIA Harness — arquitetura do clone em Rust
+# Ivvo Harness — arquitetura do clone em Rust
 
 Clone integral do [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
 (clone de referência em `/tmp/dsh-research`), reescrito em Rust com UI nativa gpUI.
@@ -19,7 +19,7 @@ Registro = efeito reversível (`ctx.effect()`), desfeito no unload.
 | `crates/agent` | `packages/core` (agent, agent-loop, tools) | Registry de tools, agent loop (chamadas de LLM, execução de tools, approvals), compaction. |
 | `crates/host` | `packages/host` + `apps/desktop-host` | Servidor local (HTTP + SSE) que expõe sessões, eventos e ações; credencial em memória. |
 | `crates/runtime` | composição dos plugins do harness | Integra cordis, llm, session, agent, tools e skill; monta o host real e o arquivo de endpoint. |
-| `crates/cli` | `apps/cli` | Binário `novidia`: perfis, serve, headless, plugins, market, doctor. |
+| `crates/cli` | `apps/cli` | Binário `ivvo`: perfis, serve, headless, plugins, market, doctor. |
 | `crates/jobs` | `packages/jobs`, `packages/api/job-controller` | Jobs em background: registro, output retido com cursor, kill, completion notice. |
 | `crates/subagent` | `packages/subagent`, `packages/tool-subagent` | Delegação: provider de filhos, profundidade, catálogo e tools de delegação. |
 | `crates/mcp` | `packages/mcp` | Cliente MCP completo: JSON-RPC 2.0, handshake, transports stdio/HTTP/SSE, supervisor com reconexão e registro agregado de tools. |
@@ -33,10 +33,10 @@ Registro = efeito reversível (`ctx.effect()`), desfeito no unload.
 | `crates/interaction-tools` | `packages/interaction/commands`, `packages/interaction/user-questions` | Comandos de slash (`/goal`, `/plan`, `/compact`, …) e tool `ask_user` com perguntas estruturadas. |
 | `crates/sessionquery` | `packages/session-query` | Tools `list_workspace` e `list_session`: consulta das sessões e do histórico pela própria tool. |
 | `crates/guard-tools` | `packages/guard/tool-repeat-reminder` | Lembrete de tool repetida (limites por contagem, com forma detalhada progressiva). |
-| `crates/workflow-tools` | `packages/workflow` (tool) | Tool `workflow`: script de fases/etapas executado sobre o grafo de etapas do `novidia-team`. |
+| `crates/workflow-tools` | `packages/workflow` (tool) | Tool `workflow`: script de fases/etapas executado sobre o grafo de etapas do `ivvo-team`. |
 | `crates/context-tools` | `packages/context` | Montagem do contexto do modelo (hora do sistema, `AGENTS.md`/`CLAUDE.md`, blocos de instrução). |
 | `crates/compaction` | `packages/compaction` | Poda de resultados de tool e compactação de histórico (`/compact`, resumo por LLM ou fallback determinístico). |
-| `crates/schedule-tools` | `packages/schedule` (tool) | Tools `schedule_create/list/view/edit/cancel/run_now/history` sobre o `Scheduler` do `novidia-team`. |
+| `crates/schedule-tools` | `packages/schedule` (tool) | Tools `schedule_create/list/view/edit/cancel/run_now/history` sobre o `Scheduler` do `ivvo-team`. |
 | `app` | `apps/desktop` + SPA | Shell nativo gpUI (sem Electron): chat/sessões, terminal, aprovações, dashboard do proxy NVIDIA. |
 
 ## Mapa de cobertura dos pacotes do original
@@ -161,6 +161,12 @@ nessa rodada, o turno termina com `ToolLoop`.
   `POST /sessions/:id/messages`, `POST /sessions/:id/cancel`, `GET /models`,
   `POST /tools/:name/approve`, `POST /approvals/:id`, `GET /health` (público),
   `GET /host/identity` e `POST /host/shutdown` (protegidos).
+- O launcher ACP usa o `messageId` em `agent.started` ou no erro de
+  lançamento para identificar o turno entre os eventos em replay.
+  `agent.ready` sinaliza que o runtime já aceita o cancelamento.
+  `approval.requested` com `requestReady: true` indica que a decisão já
+  pode ser enviada à rota de aprovação. `question.requested` informa
+  `timeoutSeconds` quando a pergunta expira.
 - Proteção local no router: bloqueia cabeçalho `Host` não-loopback (anti-DNS
   rebinding) e qualquer cabeçalho `Origin` cross-origin com `403 Forbidden`,
   aplicando `x-content-type-options: nosniff` e `cache-control: no-store`.
@@ -168,7 +174,7 @@ nessa rodada, o turno termina com `ToolLoop`.
   - Workspace confinado a `HostConfig::workspace_root`:
     `GET /workspace/files?path=&depth=`, `GET /workspace/file?path=`
     (1 MiB, binários → 413) e `GET /workspace/search?q=&path=&limit=`.
-  - Terminais (PTY via `novidia-terminal`, no máximo 8 por host):
+  - Terminais (PTY via `ivvo-terminal`, no máximo 8 por host):
     `POST /terminals`, `GET /terminals`, `GET /terminals/:id/output?since=`,
     `POST /terminals/:id/input`, `POST /terminals/:id/kill`,
     `POST /terminals/:id/resize`.
@@ -198,7 +204,7 @@ nessa rodada, o turno termina com `ToolLoop`.
   - Agenda e entregáveis (leitura, para a UI nativa):
     `GET /schedules` → `{"schedules":[{id,title,prompt,status,rule,scheduledAt,createdAt,sessionId}],"total":N}`,
     `GET /deliverables` → `{"deliverables":[{path,description}]}`.
-- Headers de credencial: `x-novidia-host-token`, `x-dsh-auth-token` (legado) ou
+- Headers de credencial: `x-ivvo-host-token`, `x-dsh-auth-token` (legado) ou
   `Authorization: Bearer`.
 
 ### runtime (crate de integração)
@@ -208,14 +214,14 @@ nessa rodada, o turno termina com `ToolLoop`.
   adapter LLM do proxy NVIDIA, agent loop, tools e catálogo de skills) e expõe
   `base_url()`, `credential()`, `port()`, `serve()`, `jobs()` e
   `write_endpoint(path)`.
-- O endpoint é gravado de forma atômica em `$NOVIDIA_HOME/host.json` (com
+- O endpoint é gravado de forma atômica em `$IVVO_HOME/host.json` (com
   permissões `0700`/`0600` em Unix) no formato
   `{ "url": ..., "token": ..., "pid": ..., "instanceId": ..., "protocolVersion": 1, "startedAt": ... }`,
   consumido pelo app nativo gpUI; `remove_endpoint_if_owned` remove o arquivo
   apenas quando `instanceId` corresponde à instância dona.
 - Cada sessão monta seu próprio registro de tools (`toolbridge::build_session_tools`):
-  as tools de workspace de `novidia-tools` são adaptadas ao contrato de
-  `novidia-agent` e as aprovações das tools destravam o mesmo
+  as tools de workspace de `ivvo-tools` são adaptadas ao contrato de
+  `ivvo-agent` e as aprovações das tools destravam o mesmo
   `ApprovalResolver` da sessão (evento `approval.requested`).
 - Por sessão também são registradas as tools de jobs (`job_start`, `job_inspect`,
   `job_kill`), as tools de delegação (`delegate`, `subagent_list`,
@@ -261,19 +267,19 @@ nessa rodada, o turno termina com `ToolLoop`.
   workflow (`workflow`), de agendamento (`schedule_*`) e o lembrete de tool
   repetida são registradas em cada sessão por
   `crates/runtime/src/session_extras.rs`.
-- `crates/runtime/src/compaction.rs` liga o crate `novidia-compaction`: os
+- `crates/runtime/src/compaction.rs` liga o crate `ivvo-compaction`: os
   resultados de tool grandes são podados antes de cada requisição ao modelo
   (evento `context.pruned`), o slash command `/compact` resume o histórico
   antigo (evento `context.compacted`) e a compactação automática roda quando o
   orçamento de contexto é excedido.
-- `crates/runtime/src/schedule.rs` mantém o `Scheduler` do `novidia-team`
+- `crates/runtime/src/schedule.rs` mantém o `Scheduler` do `ivvo-team`
   compartilhado entre as sessões: as tasks agendadas registram o vínculo com a
   sessão que as criou e, ao vencer, são entregues como nova mensagem de
   usuário nessa sessão, iniciando um novo turno do agente.
 
 ### cli
 
-- Binário `novidia`, parsing em `novidia_boot::Cmdline`:
+- Binário `ivvo`, parsing em `ivvo_boot::Cmdline`:
   `serve`, `ask`, `profiles`, `plugins <install|enable|disable|remove|list>`,
   `market <list|search|install>`, `doctor`.
 - Flags globais: `--profile`, `--patch` (repetível), `--port`, `--model`,
@@ -284,7 +290,7 @@ nessa rodada, o turno termina com `ToolLoop`.
 ### app
 
 - gpUI 0.2.2 (crate `gpui`), sem Electron. Fala com o host via HTTP/SSE com pool Keep-Alive compartilhado (`HostClient` e `api::Client`).
-- Binário único multi-modo (`novidia-app --internal-host`): quando não há um host saudável em `$NOVIDIA_HOME/host.json`, `BackendManager` adquire `$NOVIDIA_HOME/host.lock`, inicia o próprio executável como subprocesso isolado passando o bootstrap via `stdin` e mantém o pipe aberto como watchdog anti-órfão (além de `POST /host/shutdown` no encerramento). Se já houver um host saudável (ex.: `novidia serve`), conecta em modo anexado sem derrubá-lo ao fechar a janela.
+- Binário único multi-modo (`ivvo-app --internal-host`): quando não há um host saudável em `$IVVO_HOME/host.json`, `BackendManager` adquire `$IVVO_HOME/host.lock`, inicia o próprio executável como subprocesso isolado passando o bootstrap via `stdin` e mantém o pipe aberto como watchdog anti-órfão (além de `POST /host/shutdown` no encerramento). Se já houver um host saudável (ex.: `ivvo serve`), conecta em modo anexado sem derrubá-lo ao fechar a janela.
 - O dashboard do proxy NVIDIA vira uma seção do shell (já implementada).
 - Seções: Sessões, Terminal, Atividade, Telemetria, Recursos, Ferramentas,
   Perfis, Modelos, Logs, Configurações, Orquestrador, Benchmarks, Harness,

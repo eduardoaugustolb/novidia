@@ -2,9 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use novidia_sdk::api::Session;
-use novidia_sdk::client::{CreateSessionRequest, HarnessClient};
-use novidia_sdk::sse::decode_session_event;
+use ivvo_sdk::api::Session;
+use ivvo_sdk::client::{CreateSessionRequest, HarnessClient};
+use ivvo_sdk::sse::decode_session_event;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -68,7 +68,7 @@ async fn handle_connection(
                 .and_then(|value| value.trim().parse().ok())
                 .unwrap_or(0);
         }
-        if lower.starts_with("x-novidia-host-token:") {
+        if lower.starts_with("x-ivvo-host-token:") {
             authorized = lower.contains(CREDENTIAL);
         }
     }
@@ -252,7 +252,7 @@ async fn credencial_invalida_resulta_em_erro_de_status() {
     let client = HarnessClient::new(&host.base_url, "token-errado").expect("cliente");
     let error = client.list_sessions().await.expect_err("deve falhar");
     match error {
-        novidia_sdk::SdkError::Status { status, .. } => assert_eq!(status, 401),
+        ivvo_sdk::SdkError::Status { status, .. } => assert_eq!(status, 401),
         other => panic!("erro inesperado: {other}"),
     }
 }
@@ -270,7 +270,7 @@ async fn lista_modelos_e_aprova_tool() {
     let outcome = client
         .approve_tool(
             "shell",
-            &novidia_sdk::client::ToolApproval::allow(
+            &ivvo_sdk::client::ToolApproval::allow(
                 Some("sess-1".to_string()),
                 Some("ap-1".to_string()),
             ),

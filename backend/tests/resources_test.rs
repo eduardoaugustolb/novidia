@@ -1,4 +1,4 @@
-use novidia_backend::resources::*;
+use ivvo_backend::resources::*;
 use std::sync::Arc;
 
 #[test]

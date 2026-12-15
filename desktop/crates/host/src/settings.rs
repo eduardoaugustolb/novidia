@@ -2,7 +2,7 @@
 //!
 //! As settings são mantidas em um documento JSON genérico em
 //! `<home>/settings.json`. O host valida cada alteração contra o esquema
-//! declarado em [`novidia_config::settings`] (modelo, provider, temperatura,
+//! declarado em [`ivvo_config::settings`] (modelo, provider, temperatura,
 //! tools, MCP servers, sandbox, telemetria) antes de gravá-la, e responde
 //! sempre com o estado resolvido (defaults sobrepostos às alterações).
 
@@ -123,7 +123,7 @@ impl SettingsStore {
     }
 }
 
-/// Defaults do host, espelhando `novidia_config::settings::default_settings`.
+/// Defaults do host, espelhando `ivvo_config::settings::default_settings`.
 fn defaults() -> Value {
     serde_json::json!({
         "provider": "deepseek",

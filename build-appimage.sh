@@ -5,8 +5,8 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DESKTOP_DIR="$REPO_DIR/desktop"
 OUT_DIR="$REPO_DIR/dist"
 WORK_DIR="$DESKTOP_DIR/target/appimage"
-APPDIR="$WORK_DIR/novidia-app.AppDir"
-APPIMAGE_NAME="novidia-app-x86_64.AppImage"
+APPDIR="$WORK_DIR/ivvo-app.AppDir"
+APPIMAGE_NAME="ivvo-app-x86_64.AppImage"
 APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
 NO_BUILD=0
 
@@ -14,8 +14,8 @@ usage() {
   cat <<'EOF'
 Uso: ./build-appimage.sh [opções]
 
-Compila o aplicativo desktop novidia-app em modo release e empacota um AppImage
-(Linux x86_64) em dist/novidia-app-x86_64.AppImage.
+Compila o aplicativo desktop ivvo-app em modo release e empacota um AppImage
+(Linux x86_64) em dist/ivvo-app-x86_64.AppImage.
 
 Opções:
   --no-build         Pula o `cargo build --release` quando o binário já existe
@@ -47,10 +47,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-RELEASE_BIN="$DESKTOP_DIR/target/release/novidia-app"
+RELEASE_BIN="$DESKTOP_DIR/target/release/ivvo-app"
 if [[ $NO_BUILD -eq 0 ]] || [[ ! -x "$RELEASE_BIN" ]]; then
-  echo "Compilando novidia-app (release)..."
-  cargo build --manifest-path "$DESKTOP_DIR/Cargo.toml" --release -p novidia-app --bin novidia-app
+  echo "Compilando ivvo-app (release)..."
+  cargo build --manifest-path "$DESKTOP_DIR/Cargo.toml" --release -p ivvo-app --bin ivvo-app
 fi
 
 rm -rf "$APPDIR"
@@ -60,43 +60,43 @@ mkdir -p \
   "$APPDIR/usr/share/icons/hicolor/512x512/apps" \
   "$OUT_DIR"
 
-cp "$RELEASE_BIN" "$APPDIR/usr/bin/novidia-app"
+cp "$RELEASE_BIN" "$APPDIR/usr/bin/ivvo-app"
 if command -v strip >/dev/null 2>&1; then
-  strip "$APPDIR/usr/bin/novidia-app"
+  strip "$APPDIR/usr/bin/ivvo-app"
 fi
-chmod +x "$APPDIR/usr/bin/novidia-app"
+chmod +x "$APPDIR/usr/bin/ivvo-app"
 
 cat <<'EOF' > "$APPDIR/AppRun"
 #!/bin/sh
 set -eu
 HERE="$(dirname "$(readlink -f "$0")")"
-exec "$HERE/usr/bin/novidia-app" "$@"
+exec "$HERE/usr/bin/ivvo-app" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
 
-cat <<'EOF' > "$APPDIR/novidia.desktop"
+cat <<'EOF' > "$APPDIR/ivvo.desktop"
 [Desktop Entry]
 Type=Application
-Name=Novidia
-Comment=Aplicativo desktop nativo do Novidia
-Exec=novidia-app
-Icon=novidia
-StartupWMClass=novidia
+Name=Ivvo
+Comment=Aplicativo desktop nativo do Ivvo
+Exec=ivvo-app
+Icon=ivvo
+StartupWMClass=ivvo
 Categories=Development;Utility;
 Terminal=false
 EOF
-if [[ -n "${NOVIDIA_VERSION:-}" ]]; then
-  printf 'X-AppImage-Version=%s\n' "$NOVIDIA_VERSION" >> "$APPDIR/novidia.desktop"
+if [[ -n "${IVVO_VERSION:-}" ]]; then
+  printf 'X-AppImage-Version=%s\n' "$IVVO_VERSION" >> "$APPDIR/ivvo.desktop"
 fi
-cp "$APPDIR/novidia.desktop" "$APPDIR/usr/share/applications/novidia.desktop"
+cp "$APPDIR/ivvo.desktop" "$APPDIR/usr/share/applications/ivvo.desktop"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
-  desktop-file-validate "$APPDIR/novidia.desktop"
+  desktop-file-validate "$APPDIR/ivvo.desktop"
 fi
 
-cp "$REPO_DIR/brand/icon-512.png" "$APPDIR/novidia.png"
+cp "$REPO_DIR/brand/icon-512.png" "$APPDIR/ivvo.png"
 cp "$REPO_DIR/brand/icon-512.png" "$APPDIR/.DirIcon"
-cp "$REPO_DIR/brand/icon-512.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/novidia.png"
+cp "$REPO_DIR/brand/icon-512.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/ivvo.png"
 
 APPIMAGETOOL_CMD=""
 if command -v appimagetool >/dev/null 2>&1; then

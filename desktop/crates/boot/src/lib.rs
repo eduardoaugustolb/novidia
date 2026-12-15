@@ -1,4 +1,4 @@
-//! Boot-time services of the NOVIDIA Harness: bundles, presets/profiles,
+//! Boot-time services of the Ivvo Harness: bundles, presets/profiles,
 //! command line parsing, plugin management and the local plugin market.
 //!
 //! The crate owns the *decisions* taken while the harness boots: which

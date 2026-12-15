@@ -1,5 +1,5 @@
-use novidia_backend::playground::account::*;
-use novidia_backend::playground::network::*;
+use ivvo_backend::playground::account::*;
+use ivvo_backend::playground::network::*;
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -40,7 +40,7 @@ fn extrai_email_do_cookie_e_do_localstorage() {
 
 #[test]
 fn persiste_identidade_e_deriva_do_storage_state() {
-    let dir = std::env::temp_dir().join(format!("novidia-identity-rs-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ivvo-identity-rs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let now = "2026-01-01T00:00:00.000Z";

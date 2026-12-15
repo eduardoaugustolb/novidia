@@ -1,4 +1,4 @@
-# Convenções do workspace NOVIDIA Harness (Rust)
+# Convenções do workspace Ivvo Harness (Rust)
 
 - O workspace vive em `desktop/`. Cada crate é dono de um diretório e **não
   altera arquivos de outro crate** (evita conflito entre agentes paralelos).

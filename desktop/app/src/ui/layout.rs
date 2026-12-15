@@ -350,9 +350,9 @@ impl LayoutState {
         }
     }
 
-    /// Caminho do arquivo de persistência (`$NOVIDIA_HOME/layout.json`).
+    /// Caminho do arquivo de persistência (`$IVVO_HOME/layout.json`).
     fn persist_path() -> Option<std::path::PathBuf> {
-        if let Some(home) = std::env::var_os("NOVIDIA_HOME") {
+        if let Some(home) = ivvo_paths::var_os("IVVO_HOME") {
             return Some(std::path::PathBuf::from(home).join("layout.json"));
         }
         let base = std::env::var_os("XDG_STATE_HOME")
@@ -361,7 +361,7 @@ impl LayoutState {
                 std::env::var_os("HOME")
                     .map(|home| std::path::PathBuf::from(home).join(".local/state"))
             })?;
-        Some(base.join("novidia").join("layout.json"))
+        Some(ivvo_paths::state_dir(&base).join("layout.json"))
     }
 
     /// Restaura o layout salvo em disco, se houver e for válido.

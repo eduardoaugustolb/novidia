@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use novidia_team::{
+use ivvo_team::{
     CompactionHook, ContextBuilder, ContextItem, ContextItemKind, HeuristicTokenCounter, Skill,
     TokenCounter,
 };
@@ -127,5 +127,5 @@ fn zero_budget_is_rejected() {
         .with_system_prompt("sistema")
         .build()
         .expect_err("orçamento zero deve falhar");
-    assert!(matches!(error, novidia_team::TeamError::InvalidContext(_)));
+    assert!(matches!(error, ivvo_team::TeamError::InvalidContext(_)));
 }

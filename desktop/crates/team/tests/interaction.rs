@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_team::{
+use ivvo_team::{
     AgentExecutor, AgentId, AgentOutput, AgentRequest, ApprovalOutcome, Approver, CallbackApprover,
     InteractionDecision, InteractionMode, InteractionPolicy, ToolInvocation,
 };
@@ -12,8 +12,8 @@ struct AllowApprover;
 impl Approver for AllowApprover {
     async fn request(
         &self,
-        _request: novidia_team::ApprovalRequest,
-    ) -> Result<ApprovalOutcome, novidia_team::TeamError> {
+        _request: ivvo_team::ApprovalRequest,
+    ) -> Result<ApprovalOutcome, ivvo_team::TeamError> {
         Ok(ApprovalOutcome::Allowed)
     }
 }
@@ -24,8 +24,8 @@ struct DenyApprover;
 impl Approver for DenyApprover {
     async fn request(
         &self,
-        _request: novidia_team::ApprovalRequest,
-    ) -> Result<ApprovalOutcome, novidia_team::TeamError> {
+        _request: ivvo_team::ApprovalRequest,
+    ) -> Result<ApprovalOutcome, ivvo_team::TeamError> {
         Ok(ApprovalOutcome::Denied)
     }
 }
@@ -34,7 +34,7 @@ struct DelegatingExecutor;
 
 #[async_trait]
 impl AgentExecutor for DelegatingExecutor {
-    async fn execute(&self, request: AgentRequest) -> Result<AgentOutput, novidia_team::TeamError> {
+    async fn execute(&self, request: AgentRequest) -> Result<AgentOutput, ivvo_team::TeamError> {
         Ok(AgentOutput {
             text: format!("delegado para {}", request.agent_id),
             structured: None,
@@ -94,7 +94,7 @@ async fn ask_mode_uses_the_approver_callback() {
         .authorize(&ToolInvocation::new("write"), Some(&DenyApprover), None)
         .await
         .expect_err("aprovação negada");
-    assert!(matches!(error, novidia_team::TeamError::ApprovalDenied));
+    assert!(matches!(error, ivvo_team::TeamError::ApprovalDenied));
 }
 
 #[tokio::test]
@@ -106,7 +106,7 @@ async fn ask_mode_fails_closed_without_approver() {
         .expect_err("sem aprovador");
     assert!(matches!(
         error,
-        novidia_team::TeamError::ApprovalUnavailable
+        ivvo_team::TeamError::ApprovalUnavailable
     ));
 }
 

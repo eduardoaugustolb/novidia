@@ -1,4 +1,4 @@
-use novidia_backend::telemetry::*;
+use ivvo_backend::telemetry::*;
 use serde_json::json;
 
 #[test]

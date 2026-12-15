@@ -669,16 +669,16 @@ const tabs = [...document.querySelectorAll(".tab")];
 const panels = new Map(tabs.map(tab => [tab.dataset.panel, $(tab.getAttribute("aria-controls"))]));
 
 const tabNotes = {
-  visao: "Uso, conexões e rodízio do Novidia Backend.",
+  visao: "Uso, conexões e rodízio do Ivvo Backend.",
   telemetria: "Tokens, categorias e tempos de execução por modelo.",
-  recursos: "Uso detalhado de CPU e RAM do Novidia Backend, Chromium e máquina.",
+  recursos: "Uso detalhado de CPU e RAM do Ivvo Backend, Chromium e máquina.",
   ferramentas: "Índices de uso de tools, MCPs e skills.",
   perfis: "Perfis locais, sessões e validação.",
   modelos: "Catálogo, janela de contexto e uso por modelo.",
   orquestrador: "Roteamento automático por acertividade, Garçom inteligente, benchmark e failover.",
   vision: "Sistema de visão de baixa latência, detecção via NVIDIA details e rodízio em tempo real.",
   benchmarks: "Tempos por fase de geração: fila, preparo, submit, Send → POST, upstream e streaming.",
-  logs: "Operações recentes do Novidia Backend.",
+  logs: "Operações recentes do Ivvo Backend.",
   config: "Navegador em uso, prioridade, fila e limites de geração.",
 };
 
@@ -1349,7 +1349,7 @@ function applyRestartState(restart) {
 
   if (restart.generation > knownGeneration && restart.dashboard_version === knownDashboardVersion) {
     knownGeneration = restart.generation;
-    inform("Novidia Backend reiniciado (geração #" + number.format(restart.generation) + ") sem interromper os agentes.");
+    inform("Ivvo Backend reiniciado (geração #" + number.format(restart.generation) + ") sem interromper os agentes.");
   }
   if (restart.dashboard_version && restart.dashboard_version !== knownDashboardVersion) {
     const restartedGen = restart.generation > knownGeneration ? restart.generation : null;
@@ -1735,7 +1735,7 @@ try {
     sessionStorage.removeItem("playground_reloaded");
     inform(reloaded === "dashboard"
       ? "Dashboard atualizado sem interromper os agentes."
-      : "Novidia Backend reiniciado (geração #" + reloaded + ") sem interromper os agentes.");
+      : "Ivvo Backend reiniciado (geração #" + reloaded + ") sem interromper os agentes.");
   }
 } catch {}
 
@@ -2713,7 +2713,7 @@ async function sendOrchestratorAction(payload, signal) {
   if (!response.ok) {
     const msg = result.error?.message || "Falha ao atualizar o orquestrador.";
     if (response.status === 400 && msg === "Informe uma conta válida.") {
-      throw Error("O núcleo do Novidia Backend está desatualizado. Use Reiniciar → Reiniciar proxy + dashboard.");
+      throw Error("O núcleo do Ivvo Backend está desatualizado. Use Reiniciar → Reiniciar proxy + dashboard.");
     }
     throw Error(msg);
   }

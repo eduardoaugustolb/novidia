@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use novidia_agent::CancellationToken;
+use ivvo_agent::CancellationToken;
 use serde_json::Value;
 
 use crate::error::WorkflowError;

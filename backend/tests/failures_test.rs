@@ -1,4 +1,4 @@
-use novidia_backend::proxy::errors::*;
+use ivvo_backend::proxy::errors::*;
 
 #[test]
 fn defaults_batem_com_ts() {

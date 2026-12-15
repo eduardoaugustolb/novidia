@@ -1,10 +1,10 @@
 [package]
-name = "novidia-remote"
+name = "ivvo-remote"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Subsistema de protocolo remoto tipado do NOVIDIA Harness"
+description = "Subsistema de protocolo remoto tipado do Ivvo Harness"
 
 [dependencies]
 async-trait = { workspace = true }

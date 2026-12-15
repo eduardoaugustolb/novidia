@@ -108,7 +108,7 @@ jobs:
 
       - name: Build and package AppImage
         env:
-          NOVIDIA_VERSION: ${{ needs.version.outputs.version }}
+          IVVO_VERSION: ${{ needs.version.outputs.version }}
         run: ./build-appimage.sh --out-dir dist
 
       - name: Build dashboard and Rust module binaries (release)
@@ -126,34 +126,34 @@ jobs:
           mkdir -p dist
           BACKEND_STAGE="$(mktemp -d)"
           mkdir -p "$BACKEND_STAGE/bin" "$BACKEND_STAGE/dashboard"
-          cp backend/target/release/novidia-backend "$BACKEND_STAGE/bin/novidia-backend"
-          chmod +x "$BACKEND_STAGE/bin/novidia-backend"
+          cp backend/target/release/ivvo-backend "$BACKEND_STAGE/bin/ivvo-backend"
+          chmod +x "$BACKEND_STAGE/bin/ivvo-backend"
           cp -R dashboard/dist "$BACKEND_STAGE/dashboard/dist"
           cp -R brand "$BACKEND_STAGE/brand"
           printf '{"version":"%s","tag":"%s"}\n' "$VERSION" "$TAG" > "$BACKEND_STAGE/version.json"
-          BACKEND_ARCHIVE="novidia-backend-${TAG}-x86_64.tar.gz"
+          BACKEND_ARCHIVE="ivvo-backend-${TAG}-x86_64.tar.gz"
           tar -czf "dist/${BACKEND_ARCHIVE}" -C "$BACKEND_STAGE" .
           rm -rf "$BACKEND_STAGE"
 
           CLI_STAGE="$(mktemp -d)"
           mkdir -p "$CLI_STAGE/bin"
-          cp tui/target/release/novidia-tui "$CLI_STAGE/bin/novidia"
-          chmod +x "$CLI_STAGE/bin/novidia"
+          cp tui/target/release/ivvo-tui "$CLI_STAGE/bin/ivvo"
+          chmod +x "$CLI_STAGE/bin/ivvo"
           printf '{"version":"%s","tag":"%s"}\n' "$VERSION" "$TAG" > "$CLI_STAGE/version.json"
-          CLI_ARCHIVE="novidia-cli-${TAG}-x86_64.tar.gz"
+          CLI_ARCHIVE="ivvo-cli-${TAG}-x86_64.tar.gz"
           tar -czf "dist/${CLI_ARCHIVE}" -C "$CLI_STAGE" .
           rm -rf "$CLI_STAGE"
 
           (cd dist && sha256sum "${BACKEND_ARCHIVE}" > "${BACKEND_ARCHIVE}.sha256")
           (cd dist && sha256sum "${CLI_ARCHIVE}" > "${CLI_ARCHIVE}.sha256")
-          if [[ ! -f dist/novidia-app-x86_64.AppImage.sha256 ]]; then
-            (cd dist && sha256sum novidia-app-x86_64.AppImage > novidia-app-x86_64.AppImage.sha256)
+          if [[ ! -f dist/ivvo-app-x86_64.AppImage.sha256 ]]; then
+            (cd dist && sha256sum ivvo-app-x86_64.AppImage > ivvo-app-x86_64.AppImage.sha256)
           fi
 
       - name: Upload release assets
         uses: actions/upload-artifact@v4
         with:
-          name: novidia-release-assets
+          name: ivvo-release-assets
           path: dist/*
           if-no-files-found: error
 
@@ -170,7 +170,7 @@ jobs:
       - name: Download release assets
         uses: actions/download-artifact@v4
         with:
-          name: novidia-release-assets
+          name: ivvo-release-assets
           path: dist
 
       - name: Validate tag and create GitHub Release
@@ -186,6 +186,6 @@ jobs:
           gh release create "$TAG" \
             dist/* \
             --target "$GITHUB_SHA" \
-            --title "Novidia $TAG" \
+            --title "Ivvo $TAG" \
             --generate-notes \
             --latest

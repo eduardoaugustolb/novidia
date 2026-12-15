@@ -1,7 +1,7 @@
 use std::fs;
 
-use novidia_boot::bundle::Bundle;
-use novidia_boot::plugin::{PluginManager, RecordingSink};
+use ivvo_boot::bundle::Bundle;
+use ivvo_boot::plugin::{PluginManager, RecordingSink};
 use tempfile::TempDir;
 
 fn bundle(root: &TempDir) -> Bundle {

@@ -1,8 +1,8 @@
 //! Testes do registro de aprovações pendentes do runtime.
 
-use novidia_agent::types::{ApprovalDecision, ApprovalRequest};
-use novidia_host::ApprovalProvider;
-use novidia_runtime::approvals::{Approvals, PendingApprovalRegistry};
+use ivvo_agent::types::{ApprovalDecision, ApprovalRequest};
+use ivvo_host::ApprovalProvider;
+use ivvo_runtime::approvals::{Approvals, PendingApprovalRegistry};
 use serde_json::json;
 
 fn request(id: &str, tool: &str) -> ApprovalRequest {
@@ -33,7 +33,7 @@ async fn a_aprova_pendente_expoe_a_tool_os_argumentos_e_o_horario() {
     let outcome = approvals
         .approve(
             "delete_file",
-            novidia_host::ApproveToolRequest {
+            ivvo_host::ApproveToolRequest {
                 approval_id: Some("approval-1".to_owned()),
                 session_id: None,
                 approved: true,
@@ -75,8 +75,8 @@ async fn as_aprova_co_da_sessao_sao_removidas_no_fim_do_turno() {
 
 #[tokio::test]
 async fn sessao_expoe_aprovacao_pendente_e_limpa_se_cancelada() {
-    use novidia_agent::approval::ApprovalResolver;
-    use novidia_runtime::approvals::SessionApprovalResolver;
+    use ivvo_agent::approval::ApprovalResolver;
+    use ivvo_runtime::approvals::SessionApprovalResolver;
 
     let registry = PendingApprovalRegistry::default();
     let resolver = SessionApprovalResolver::new("sessao-1", registry.clone(), None);
@@ -104,16 +104,16 @@ async fn sessao_expoe_aprovacao_pendente_e_limpa_se_cancelada() {
 #[tokio::test]
 async fn modo_de_aprovacao_persiste_no_settings_e_sobrevive_ao_restart() {
     let home = tempfile::tempdir().expect("home temporário");
-    let store = std::sync::Arc::new(novidia_host::SettingsStore::new(home.path()));
+    let store = std::sync::Arc::new(ivvo_host::SettingsStore::new(home.path()));
     let approvals = Approvals::new(PendingApprovalRegistry::default()).with_settings_store(store);
 
-    let mode = ApprovalProvider::set_approval_mode(&approvals, novidia_host::ApprovalMode::Yolo)
+    let mode = ApprovalProvider::set_approval_mode(&approvals, ivvo_host::ApprovalMode::Yolo)
         .await
         .expect("modo aplicado");
-    assert_eq!(mode, novidia_host::ApprovalMode::Yolo);
+    assert_eq!(mode, ivvo_host::ApprovalMode::Yolo);
 
     // Um store novo sobre o mesmo home (reinício do host) enxerga o modo.
-    let reopened = novidia_host::SettingsStore::new(home.path());
+    let reopened = ivvo_host::SettingsStore::new(home.path());
     let state = reopened.state().await.expect("settings carregados");
     assert_eq!(state["approvalMode"], "yolo");
 

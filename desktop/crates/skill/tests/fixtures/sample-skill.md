@@ -2,7 +2,7 @@
 name: sample-skill
 description: Demonstrates the skill frontmatter and progressive loading.
 version: "1.2.0"
-author: NOVIDIA
+author: Ivvo
 license: MIT
 tags:
   - demo

@@ -111,7 +111,7 @@ fn default_max_retries() -> u32 {
 }
 
 fn default_user_agent() -> String {
-    "novidia-telemetry/0.1".to_owned()
+    "ivvo-telemetry/0.1".to_owned()
 }
 
 impl Default for ExporterConfig {

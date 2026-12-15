@@ -197,11 +197,23 @@ impl AgentLoop {
         let mut looping_rounds = 0usize;
 
         let mut recovering = false;
+        let mut forced_text_rounds = 0usize;
+        // O registry não muda durante um run: ordenar/clonar os schemas a
+        // cada rodada era trabalho repetido e tornava o conjunto visível ao
+        // modelo instável entre iterações.
+        let tool_schemas = {
+            let mut schemas = self.tools.schemas();
+            schemas.sort_by(|left, right| left.name.cmp(&right.name));
+            schemas
+        };
         while iteration < max_iterations {
             iteration += 1;
             let live_goal = self.active_goal.as_ref().and_then(|read| read());
-            let goal = live_goal.as_deref().or(self.config.goal.as_deref())
-                .map(str::trim).filter(|goal| !goal.is_empty());
+            let goal = live_goal
+                .as_deref()
+                .or(self.config.goal.as_deref())
+                .map(str::trim)
+                .filter(|goal| !goal.is_empty());
             if self.cancellation.is_cancelled() {
                 self.emit_finished(FinishReason::Cancelled).await?;
                 return Ok(RunOutcome {
@@ -217,7 +229,10 @@ impl AgentLoop {
                     .await?;
             }
 
-            let mut history = self.session.history().await?;
+            // Sinks compartilham o `Arc` internamente; aqui materializamos a
+            // cópia mutável da rodada (prefixos efêmeros entram no request).
+            let mut history: Vec<ChatMessage> =
+                self.session.history().await?.iter().cloned().collect();
             let history_len = history.len();
             if truncations > 0 {
                 if !partial_answer.is_empty() {
@@ -258,8 +273,7 @@ impl AgentLoop {
                     "Objetivo atual da sessão: {goal}. Trabalhe para concluí-lo ao longo da sessão.\nUse progress com target=goal apenas para consultar a meta. Atualize o plano e os critérios com evidências. Ao terminar ou encontrar um bloqueio que exige intervenção, registre o estado da meta antes de responder. Considere os resultados mais recentes das ferramentas ao avaliar os critérios, continue pelas etapas viáveis quando uma abordagem falhar e só considere o objetivo cumprido com evidência verificável."
                 )));
             }
-            let mut tools = self.tools.schemas();
-            tools.sort_by(|left, right| left.name.cmp(&right.name));
+            let tools = tool_schemas.clone();
             let has_tools = !tools.is_empty();
             let request = ChatRequest {
                 model: self.config.model.clone(),
@@ -297,14 +311,36 @@ impl AgentLoop {
             let assistant = ChatMessage::new(Role::Assistant, content);
             self.session.append(assistant.clone()).await?;
 
-            if tool_calls.is_empty() && !self.config.plan_mode && (!open_todos.is_empty() || (has_tools && announces_action(&text)))
+            if !tool_calls.is_empty() {
+                forced_text_rounds = 0;
+            }
+            if tool_calls.is_empty()
+                && !self.config.plan_mode
+                && (!open_todos.is_empty() || (has_tools && announces_action(&text)))
             {
+                // Respostas só-texto forçadas não passam pelos contadores de
+                // stall/blocked; sem este limite elas queimariam o orçamento
+                // inteiro de rodadas repetindo o mesmo anúncio.
+                forced_text_rounds += 1;
+                if forced_text_rounds > 2 {
+                    return self
+                        .finish_with_conclusion(
+                            FinishReason::ToolLoop,
+                            "Turno interrompido pelo harness após respostas repetidas sem nenhuma ferramenta. A tarefa ficou incompleta.",
+                            iteration,
+                        )
+                        .await;
+                }
                 needs_action = true;
                 continue;
             }
             needs_action = false;
-            if tool_calls.is_empty() && live_goal.is_some() && has_tools
-                && !self.config.plan_mode && !requested_goal_update && iteration < max_iterations
+            if tool_calls.is_empty()
+                && live_goal.is_some()
+                && has_tools
+                && !self.config.plan_mode
+                && !requested_goal_update
+                && iteration < max_iterations
             {
                 requested_goal_update = true;
                 needs_action = true;
@@ -340,13 +376,20 @@ impl AgentLoop {
                     .and_then(|tool| self.parse_arguments(&call, &tool.parameters_schema()).ok())
                     .unwrap_or_else(|| call.arguments.clone());
                 arguments.sort_all_objects();
-                let key = match (call.name.as_str(), arguments.get("command").and_then(Value::as_str)) {
+                let key = match (
+                    call.name.as_str(),
+                    arguments.get("command").and_then(Value::as_str),
+                ) {
                     ("bash" | "run_command", Some(command)) => (
                         "run_command",
                         serde_json::json!([
                             command.trim(),
-                            arguments.get("workdir").and_then(Value::as_str).unwrap_or(".")
-                        ]).to_string(),
+                            arguments
+                                .get("workdir")
+                                .and_then(Value::as_str)
+                                .unwrap_or(".")
+                        ])
+                        .to_string(),
                     ),
                     _ => (call.name.as_str(), arguments.to_string()),
                 };
@@ -382,17 +425,30 @@ impl AgentLoop {
                 if matches!(call.name.as_str(), "create_todo" | "update_todo") {
                     track_todo_result(&result, &mut open_todos);
                 }
-                if key.0 == "run_command" || matches!(key.0,
-                    "write_file" | "edit_file" | "move_file" | "delete_file" | "create_directory")
+                if key.0 == "run_command"
+                    || matches!(
+                        key.0,
+                        "write_file"
+                            | "edit_file"
+                            | "move_file"
+                            | "delete_file"
+                            | "create_directory"
+                    )
                 {
                     // A successful mutation can invalidate previous reads and checks.
-                    tool_attempts.retain(|entry, _| entry == &signature || !is_observation_tool(&entry.0));
+                    tool_attempts
+                        .retain(|entry, _| entry == &signature || !is_observation_tool(&entry.0));
                     // Only file mutations reset loop detection: after an
                     // edit, re-checking similar reads is legitimate. A
                     // successful shell command may just be another probe.
-                    if matches!(key.0,
-                        "write_file" | "edit_file" | "move_file" | "delete_file" | "create_directory")
-                    {
+                    if matches!(
+                        key.0,
+                        "write_file"
+                            | "edit_file"
+                            | "move_file"
+                            | "delete_file"
+                            | "create_directory"
+                    ) {
                         if let Some(current) = &executed_tokens {
                             executed_calls.clear();
                             executed_calls.push(current.clone());
@@ -460,50 +516,55 @@ impl AgentLoop {
             match self.consume_stream(request.clone()).await {
                 Ok(None) => return Ok(None),
                 Ok(Some((text, tool_calls))) => {
-                    if text.trim().is_empty()
-                        && tool_calls.is_empty()
-                    {
+                    if text.trim().is_empty() && tool_calls.is_empty() {
                         if empty_attempts >= self.config.retry.max_empty_retries {
-                            return Err(ProviderError::Stream("O provedor encerrou a resposta sem texto ou ferramentas.".into()).into());
+                            return Err(ProviderError::Stream(
+                                "O provedor encerrou a resposta sem texto ou ferramentas.".into(),
+                            )
+                            .into());
                         }
                         empty_attempts += 1;
-                        if !self.sleep_with_cancel(self.config.retry.initial_backoff).await {
+                        if !self
+                            .sleep_with_cancel(self.config.retry.initial_backoff)
+                            .await
+                        {
                             return Ok(None);
                         }
                         continue;
                     }
                     return Ok(Some((text, tool_calls)));
                 }
-                Err(AgentError::Provider(error)) => {
-                    match classify_provider_error(&error) {
-                        ProviderFailureClass::Transient
-                            if transient_attempts < self.config.retry.max_provider_retries =>
-                        {
-                            let delay = compute_backoff(
-                                &self.config.retry,
-                                transient_attempts,
-                                &error.to_string(),
-                            );
-                            transient_attempts += 1;
-                            if !self.sleep_with_cancel(delay).await {
-                                return Ok(None);
-                            }
+                Err(AgentError::Provider(error)) => match classify_provider_error(&error) {
+                    ProviderFailureClass::Transient
+                        if transient_attempts < self.config.retry.max_provider_retries =>
+                    {
+                        let delay = compute_backoff(
+                            &self.config.retry,
+                            transient_attempts,
+                            &error.to_string(),
+                        );
+                        transient_attempts += 1;
+                        if !self.sleep_with_cancel(delay).await {
+                            return Ok(None);
                         }
-                        ProviderFailureClass::ContextOverflow
-                            if overflow_attempts
-                                < self.config.retry.max_context_overflow_retries =>
-                        {
-                            overflow_attempts += 1;
-                            let recovered = self
-                                .recover_context_overflow(&mut request.messages, overflow_attempts, history_len)
-                                .await?;
-                            if !recovered {
-                                return Err(AgentError::Provider(error));
-                            }
-                        }
-                        _ => return Err(AgentError::Provider(error)),
                     }
-                }
+                    ProviderFailureClass::ContextOverflow
+                        if overflow_attempts < self.config.retry.max_context_overflow_retries =>
+                    {
+                        overflow_attempts += 1;
+                        let recovered = self
+                            .recover_context_overflow(
+                                &mut request.messages,
+                                overflow_attempts,
+                                history_len,
+                            )
+                            .await?;
+                        if !recovered {
+                            return Err(AgentError::Provider(error));
+                        }
+                    }
+                    _ => return Err(AgentError::Provider(error)),
+                },
                 Err(other) => return Err(other),
             }
         }
@@ -518,11 +579,16 @@ impl AgentLoop {
         if attempt == 1
             && let Some(compactor) = &self.compactor
             && let Ok(outcome) = compactor
-                .compact(self.session.as_ref(), messages[..history_len].to_vec(), Some(&self.provider))
+                .compact(
+                    self.session.as_ref(),
+                    messages[..history_len].to_vec(),
+                    Some(&self.provider),
+                )
                 .await
             && outcome.compacted
         {
-            let mut compacted = self.session.history().await?;
+            let mut compacted: Vec<ChatMessage> =
+                self.session.history().await?.iter().cloned().collect();
             compacted.extend(messages.drain(history_len..));
             *messages = compacted;
             return Ok(true);
@@ -539,7 +605,9 @@ impl AgentLoop {
         // Preserve o pedido, as instruções e a última troca completa com as ferramentas.
         let user = messages.iter().rposition(|m| m.role == Role::User);
         let assistant = messages.iter().rposition(|m| m.role == Role::Assistant);
-        let tail = assistant.filter(|&i| user.is_none_or(|u| i > u)).unwrap_or(messages.len());
+        let tail = assistant
+            .filter(|&i| user.is_none_or(|u| i > u))
+            .unwrap_or(messages.len());
         let before = messages.len();
         let mut index = 0;
         messages.retain(|message| {
@@ -580,7 +648,11 @@ impl AgentLoop {
                 event = stream.next() => event,
             };
 
-            let event = next.unwrap_or_else(|| Err(ProviderError::Stream("unexpected EOF antes do evento terminal".into())));
+            let event = next.unwrap_or_else(|| {
+                Err(ProviderError::Stream(
+                    "unexpected EOF antes do evento terminal".into(),
+                ))
+            });
 
             match event {
                 Ok(ProviderEvent::TextDelta { text: delta }) => {
@@ -593,7 +665,10 @@ impl AgentLoop {
                 Ok(ProviderEvent::Usage { .. }) => {}
                 Ok(ProviderEvent::Done) => break,
                 Err(ProviderError::OutputLimit(reason)) => {
-                    return Err(AgentError::OutputLimit { reason, partial: text });
+                    return Err(AgentError::OutputLimit {
+                        reason,
+                        partial: text,
+                    });
                 }
                 Err(error) if !text.is_empty() || !tool_calls.is_empty() => {
                     return Err(AgentError::PartialStream(error.to_string()));
@@ -605,7 +680,11 @@ impl AgentLoop {
         Ok(Some((text, tool_calls)))
     }
 
-    async fn execute_tool_call(&self, call: &ToolCall, blocked: bool) -> Result<ToolCallResult, AgentError> {
+    async fn execute_tool_call(
+        &self,
+        call: &ToolCall,
+        blocked: bool,
+    ) -> Result<ToolCallResult, AgentError> {
         self.session
             .emit(SessionEvent::ToolCall { call: call.clone() })
             .await?;
@@ -661,7 +740,20 @@ impl AgentLoop {
         };
 
         let schema = tool.parameters_schema();
-        let arguments = self.parse_arguments(call, &schema)?;
+        // Argumento inválido não encerra o run: vira falha visível para o
+        // modelo corrigir na próxima rodada.
+        let arguments = match self.parse_arguments(call, &schema) {
+            Ok(arguments) => arguments,
+            Err(error) => {
+                return Ok(ToolCallResult::failure(
+                    call.id.clone(),
+                    vec![ContentBlock::text(format!(
+                        "argumentos inválidos para \"{}\": {error}. Reenvie a chamada com argumentos conforme o schema da ferramenta.",
+                        call.name
+                    ))],
+                ));
+            }
+        };
 
         if tool.requires_approval() {
             let decision = self.request_approval(call, tool.name()).await?;
@@ -685,7 +777,9 @@ impl AgentLoop {
                 let mut result = ToolCallResult::success(call.id.clone(), output.content);
                 if matches!(call.name.as_str(), "bash" | "run_command") {
                     result.is_error = output.metadata.get("data").is_some_and(|data| {
-                        data.get("exitCode").and_then(Value::as_i64).is_some_and(|code| code != 0)
+                        data.get("exitCode")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|code| code != 0)
                             || data.get("signal").is_some_and(|signal| !signal.is_null())
                             || data.get("timedOut").and_then(Value::as_bool) == Some(true)
                     });
@@ -825,7 +919,14 @@ impl AgentLoop {
         if self.cancellation.is_cancelled() {
             return None;
         }
-        let mut history = self.session.history().await.ok()?;
+        let mut history: Vec<ChatMessage> = self
+            .session
+            .history()
+            .await
+            .ok()?
+            .iter()
+            .cloned()
+            .collect();
         let history_len = history.len();
         history.push(ChatMessage::system(CONCLUSION_PROMPT));
         let request = ChatRequest {
@@ -848,11 +949,19 @@ enum ProviderFailureClass {
 }
 
 fn track_todo_result(result: &ToolCallResult, open: &mut HashSet<String>) {
-    let Ok(payload) = serde_json::from_str::<Value>(&result.text()) else { return };
-    let Some(id) = payload.pointer("/todo/id").and_then(Value::as_str) else { return };
+    let Ok(payload) = serde_json::from_str::<Value>(&result.text()) else {
+        return;
+    };
+    let Some(id) = payload.pointer("/todo/id").and_then(Value::as_str) else {
+        return;
+    };
     match payload.pointer("/todo/status").and_then(Value::as_str) {
-        Some("pending" | "in_progress") => { open.insert(id.to_owned()); }
-        Some("done" | "cancelled" | "blocked") => { open.remove(id); }
+        Some("pending" | "in_progress") => {
+            open.insert(id.to_owned());
+        }
+        Some("done" | "cancelled" | "blocked") => {
+            open.remove(id);
+        }
         _ => {}
     }
 }
@@ -901,14 +1010,36 @@ fn jaccard(left: &HashSet<String>, right: &HashSet<String>) -> f64 {
 
 fn announces_action(text: &str) -> bool {
     let line = text.trim().to_lowercase();
-    !line.contains('\n') && line.split_whitespace().count() <= 32
-        && ["vou executar ", "vou rodar ", "vou verificar ", "vou corrigir ", "vou testar ",
-            "i'll run ", "i will run ", "i'll check ", "i'll fix ", "i'll test "]
-            .iter().any(|prefix| line.starts_with(prefix))
+    !line.contains('\n')
+        && line.split_whitespace().count() <= 32
+        && [
+            "vou executar ",
+            "vou rodar ",
+            "vou verificar ",
+            "vou corrigir ",
+            "vou testar ",
+            "i'll run ",
+            "i will run ",
+            "i'll check ",
+            "i'll fix ",
+            "i'll test ",
+        ]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
 }
 
 fn is_observation_tool(name: &str) -> bool {
-    matches!(name, "run_command" | "bash" | "read_file" | "list_directory" | "search_files" | "search" | "glob" | "skill")
+    matches!(
+        name,
+        "run_command"
+            | "bash"
+            | "read_file"
+            | "list_directory"
+            | "search_files"
+            | "search"
+            | "glob"
+            | "skill"
+    )
 }
 
 fn classify_provider_error(error: &ProviderError) -> ProviderFailureClass {

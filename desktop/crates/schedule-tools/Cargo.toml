@@ -1,14 +1,14 @@
 [package]
-name = "novidia-schedule-tools"
+name = "ivvo-schedule-tools"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
-description = "Tools de agendamento (criar, listar, ver, editar, cancelar, executar e consultar histórico) sobre o Scheduler do novidia-team."
+description = "Tools de agendamento (criar, listar, ver, editar, cancelar, executar e consultar histórico) sobre o Scheduler do ivvo-team."
 
 [dependencies]
-novidia-agent = { path = "../agent" }
-novidia-team = { path = "../team" }
+ivvo-agent = { path = "../agent" }
+ivvo-team = { path = "../team" }
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde", "clock"] }
 serde = { version = "1", features = ["derive"] }

@@ -1,8 +1,8 @@
-//! Runtime de consulta: registra as tools no registry do `novidia-agent`.
+//! Runtime de consulta: registra as tools no registry do `ivvo-agent`.
 
 use std::sync::{Arc, Mutex};
 
-use novidia_agent::{Registration, ToolRegistry, ToolRegistryError};
+use ivvo_agent::{Registration, ToolRegistry, ToolRegistryError};
 
 use crate::error::SessionQueryError;
 use crate::provider::SessionQueryProvider;
@@ -11,7 +11,7 @@ use crate::tools::{ListSessionTool, ListWorkspaceTool};
 /// Registrar as tools de consulta no registry do runtime.
 ///
 /// Mantém as tools `list_workspace` e `list_session` prontas para o
-/// `novidia-runtime` registrar no `ToolRegistry` compartilhado.
+/// `ivvo-runtime` registrar no `ToolRegistry` compartilhado.
 #[derive(Clone)]
 pub struct SessionQueryRuntime {
     provider: Arc<dyn SessionQueryProvider>,

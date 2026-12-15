@@ -147,7 +147,7 @@ pub struct Identity {
 
 impl Default for Identity {
     fn default() -> Self {
-        let name = "Nori".to_string();
+        let name = "Ivvo".to_string();
         Self {
             avatar: Avatar {
                 monogram: Avatar::monogram_for(&name),
@@ -164,8 +164,9 @@ impl Default for Identity {
 }
 
 /// The base prompt of a fresh identity.
-pub const DEFAULT_SYSTEM_PROMPT: &str = "Você é o assistente do NOVIDIA Harness. Responda em português do Brasil, \
-com precisão, e use as ferramentas disponíveis quando elas Servirem à tarefa.";
+pub const DEFAULT_SYSTEM_PROMPT: &str = "Você é o Ivvo, um assistente de programação. Responda em português do Brasil, \
+com precisão, e use as ferramentas disponíveis quando elas servirem à tarefa. \
+Ao criar commits git em nome do usuário, inclua o trailer Co-authored-by: Ivvo <ivvo@eduardoaugusto.work>.";
 
 impl Identity {
     /// Builds an identity, validating every field.

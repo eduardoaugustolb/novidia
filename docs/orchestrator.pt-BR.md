@@ -2,7 +2,7 @@
 
 <sub><a href="orchestrator.md">English</a> · <b>Português (BR)</b></sub>
 
-O Novidia inclui um roteador multi-modelo adaptativo (`src/proxy/orchestrator.ts`) exposto como o modelo virtual `"orchestrator"` em `/v1/chat/completions`, `/v1/messages`, `/v1/models` e `/api.json`.
+O Ivvo inclui um roteador multi-modelo adaptativo (`src/proxy/orchestrator.ts`) exposto como o modelo virtual `"orchestrator"` em `/v1/chat/completions`, `/v1/messages`, `/v1/models` e `/api.json`.
 
 ## Modelos suportados
 
@@ -25,7 +25,7 @@ Quando `waiterEnabled` está ativo (padrão `true`) e o cliente solicita `"model
 | `coding` | `thinkingmachines/inkling-2-mini`, `z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` | Ferramentas recentes de código (`edit_file`, `write_file`, `run_command`, `bash`, `delete_file`, `move_file`, `apply_patch`, `create_directory`, `edit`, `write`), blocos de código (` ``` `), hunks de diff, caminhos de arquivo ou verbos/palavras de implementação (`implement`, `fix`, `refactor`, `compile`, `cargo`, `typescript`, `rust`, `patch`, `debug`) |
 | `extreme` | `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` | Contexto serializado >= `48.000` chars (`extremeContextChars`), histórico >= `16` mensagens, auto-escalonamento por loop de erro (`autoEscalateOnError`: >= 2 erros nos últimos 8 turnos ou falha dura de tool com `is_error`, `traceback`, `panic`, `RUST_BACKTRACE`, `exit code` ou `compilation failed`), ou marcadores explícitos (`deep debugging`, `security audit`, `reverse engineering`, `complex concurrency`, `algorithmic design`, `multi-file refactor`, `deadlock`, `race condition`, `memory leak`) |
 
-Você também pode forçar manualmente o tier enviando o cabeçalho HTTP `x-novidia-task-kind: planning | coding | extreme`.
+Você também pode forçar manualmente o tier enviando o cabeçalho HTTP `x-ivvo-task-kind: planning | coding | extreme`.
 
 As rotas de cada tier (`waiterRouting`), o limite `extremeContextChars`, `waiterEnabled` e `autoEscalateOnError` podem ser ajustados em tempo real na aba **Orquestrador** do dashboard (ou via `POST /dashboard/orchestrator`) e são persistidos em `.playground/dashboard.sqlite`.
 

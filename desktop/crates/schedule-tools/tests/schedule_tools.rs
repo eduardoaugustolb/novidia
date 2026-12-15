@@ -1,6 +1,6 @@
 //! Testes de integração das tools de agendamento.
 //!
-//! Os testes usam o serviço real sobre o `Scheduler` do `novidia-team`, com
+//! Os testes usam o serviço real sobre o `Scheduler` do `ivvo-team`, com
 //! um relógio fixo para tornar as ocorrências determinísticas, e uma
 //! implementação em memória do trait `ScheduleService` para exercitar a
 //! fronteira entre tool e serviço.
@@ -9,13 +9,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
-use novidia_agent::{CancellationToken, ToolContext, ToolError, ToolOutput, ToolRegistry};
-use novidia_schedule_tools::{
+use ivvo_agent::{CancellationToken, ToolContext, ToolError, ToolOutput, ToolRegistry};
+use ivvo_schedule_tools::{
     CreateScheduleRequest, EditOutcome, EditScheduleRequest, ListScheduleQuery, ScheduleService,
     ScheduleServiceError, ScheduleStatus, ScheduleTools, TeamScheduleService,
 };
-use novidia_team::TeamError;
-use novidia_team::schedule::{ScheduleRule, ScheduleRunStatus, Scheduler};
+use ivvo_team::TeamError;
+use ivvo_team::schedule::{ScheduleRule, ScheduleRunStatus, Scheduler};
 use serde_json::{Value, json};
 
 /// Instante fixo usado pelos testes.
@@ -43,7 +43,7 @@ async fn call(registry: &ToolRegistry, name: &str, arguments: Value) -> Result<V
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.as_str()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -415,7 +415,7 @@ async fn executa_tarefa_agora_e_registra_o_historico() {
     let (scheduler, _service) = service_with_clock();
     let executed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = Arc::clone(&executed);
-    let job: novidia_team::schedule::ScheduleJob = Arc::new(move |_schedule| {
+    let job: ivvo_team::schedule::ScheduleJob = Arc::new(move |_schedule| {
         let counter = Arc::clone(&counter);
         Box::pin(async move {
             counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -498,7 +498,7 @@ impl ScheduleService for RecordingService {
     async fn create(
         &self,
         request: CreateScheduleRequest,
-    ) -> Result<novidia_schedule_tools::ScheduleView, ScheduleServiceError> {
+    ) -> Result<ivvo_schedule_tools::ScheduleView, ScheduleServiceError> {
         self.created
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -511,12 +511,12 @@ impl ScheduleService for RecordingService {
     async fn list(
         &self,
         query: ListScheduleQuery,
-    ) -> Result<novidia_schedule_tools::SchedulePage, ScheduleServiceError> {
+    ) -> Result<ivvo_schedule_tools::SchedulePage, ScheduleServiceError> {
         *self
             .list_query
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(query);
-        Ok(novidia_schedule_tools::SchedulePage {
+        Ok(ivvo_schedule_tools::SchedulePage {
             items: Vec::new(),
             shown: 0,
             total: 0,
@@ -528,7 +528,7 @@ impl ScheduleService for RecordingService {
     async fn view(
         &self,
         _id: &str,
-    ) -> Result<Option<novidia_schedule_tools::ScheduleView>, ScheduleServiceError> {
+    ) -> Result<Option<ivvo_schedule_tools::ScheduleView>, ScheduleServiceError> {
         Ok(None)
     }
 
@@ -543,12 +543,12 @@ impl ScheduleService for RecordingService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(request);
         Ok(EditOutcome::Updated(Box::new(
-            novidia_schedule_tools::ScheduleView {
+            ivvo_schedule_tools::ScheduleView {
                 id: "schedule-1".to_owned(),
                 title,
                 prompt,
-                rule: novidia_schedule_tools::RuleView {
-                    kind: novidia_schedule_tools::RuleKind::Every,
+                rule: ivvo_schedule_tools::RuleView {
+                    kind: ivvo_schedule_tools::RuleKind::Every,
                     at: None,
                     after_seconds: None,
                     every_seconds: Some(60),
@@ -569,7 +569,7 @@ impl ScheduleService for RecordingService {
     async fn run_now(
         &self,
         _id: &str,
-    ) -> Result<Option<novidia_schedule_tools::ScheduleRunView>, ScheduleServiceError> {
+    ) -> Result<Option<ivvo_schedule_tools::ScheduleRunView>, ScheduleServiceError> {
         Err(ScheduleServiceError::Unsupported("sem executor".to_owned()))
     }
 
@@ -577,7 +577,7 @@ impl ScheduleService for RecordingService {
         &self,
         _id: Option<&str>,
         _limit: usize,
-    ) -> Result<Vec<novidia_schedule_tools::ScheduleRunView>, ScheduleServiceError> {
+    ) -> Result<Vec<ivvo_schedule_tools::ScheduleRunView>, ScheduleServiceError> {
         Ok(Vec::new())
     }
 }
@@ -728,9 +728,9 @@ async fn recusa_remocao_com_campos_de_alteracao_e_atualizacao_vazia() {
 }
 
 /// Garante que o tipo de execução do agendador continua sendo o do
-/// `novidia-team`, sem duplicar o vocabulário no crate.
+/// `ivvo-team`, sem duplicar o vocabulário no crate.
 #[test]
-fn o_status_de_execucao_vem_do_novidia_team() {
+fn o_status_de_execucao_vem_do_ivvo_team() {
     let status = ScheduleRunStatus::Completed;
     assert_eq!(status, ScheduleRunStatus::Completed);
     let _ = TeamError::Cancelled;

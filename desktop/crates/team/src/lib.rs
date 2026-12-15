@@ -1,5 +1,5 @@
-//! `novidia-team` — orquestração de equipes, subagentes, workflows,
-//! agendamentos, guardas, contexto e modos de interação do NOVIDIA Harness.
+//! `ivvo-team` — orquestração de equipes, subagentes, workflows,
+//! agendamentos, guardas, contexto e modos de interação do Ivvo Harness.
 //!
 //! O crate é a porta de entrada reescrita (em Rust) dos pacotes `team`,
 //! `subagent`, `workflow`, `schedule`, `guard`, `context` e `interaction` do

@@ -1,4 +1,4 @@
-# NOVIDIA Harness em Rust (gpUI)
+# Ivvo Harness em Rust (gpUI)
 
 <sub><a href="README.md">English</a> · <b>Português (BR)</b></sub>
 
@@ -19,59 +19,59 @@ cobertura dos pacotes do original estão em [`ARCHITECTURE.md`](ARCHITECTURE.md)
 ```bash
 cd desktop
 cargo build --workspace
-cargo build -p novidia-app        # app nativo (gpUI)
-cargo build -p novidia-cli --bin novidia   # binário do harness
+cargo build -p ivvo-app        # app nativo (gpUI)
+cargo build -p ivvo-cli --bin ivvo   # binário do harness
 ```
 
-Para gerar um AppImage portátil localmente em `dist/novidia-app-x86_64.AppImage`:
+Para gerar um AppImage portátil localmente em `dist/ivvo-app-x86_64.AppImage`:
 
 ```bash
 ./build-appimage.sh
 ```
 
-Para instalar o AppImage publicado no GitHub Releases (com ícone e atalho `.desktop` em `~/.local/share/applications/novidia.desktop`):
+Para instalar o AppImage publicado no GitHub Releases (com ícone e atalho `.desktop` em `~/.local/share/applications/ivvo.desktop`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-desktop.sh | bash
+curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/ivvo/main/install-desktop.sh | bash
 ```
 
-Ou a partir do repositório local (`./install-desktop.sh --from-file dist/novidia-app-x86_64.AppImage`). Use `--uninstall` para remover.
+Ou a partir do repositório local (`./install-desktop.sh --from-file dist/ivvo-app-x86_64.AppImage`). Use `--uninstall` para remover.
 
 ## Rodar
 
-O executável `novidia-app` é um binário único multi-modo pronto para distribuição portátil (AppImage, `.tar.xz`, `.exe`): ao abrir a janela, ele detecta se já existe um host local saudável no perfil (`$NOVIDIA_HOME/host.json`) e, se não houver, inicia automaticamente um processo filho isolado via `--internal-host`, encerrando-o com segurança ao fechar a janela (com watchdog anti-órfão).
+O executável `ivvo-app` é um binário único multi-modo pronto para distribuição portátil (AppImage, `.tar.xz`, `.exe`): ao abrir a janela, ele detecta se já existe um host local saudável no perfil (`$IVVO_HOME/host.json`) e, se não houver, inicia automaticamente um processo filho isolado via `--internal-host`, encerrando-o com segurança ao fechar a janela (com watchdog anti-órfão).
 
 Na raiz do repositório, o atalho [`run-app.sh`](../run-app.sh) compila, sobe o proxy NVIDIA (se ainda não estiver ativo) e abre a janela:
 
 ```bash
 ./run-app.sh             # inicia proxy + app (host gerenciado automaticamente)
-./run-app.sh --ui-only   # abre apenas novidia-app (que sobe/anexa o host local sozinho)
+./run-app.sh --ui-only   # abre apenas ivvo-app (que sobe/anexa o host local sozinho)
 ```
 
 Para abrir apenas a interface compilada diretamente (como ocorre em AppImage, `.tar.xz` ou `.exe`):
 
 ```bash
-WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/$(id -u) ./target/debug/novidia-app
+WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/$(id -u) ./target/debug/ivvo-app
 ```
 
-Para subir o host local manualmente em separado (`novidia serve`, ao qual a janela se anexa sem derrubá-lo ao fechar):
+Para subir o host local manualmente em separado (`ivvo serve`, ao qual a janela se anexa sem derrubá-lo ao fechar):
 
 ```bash
-# sobe o host local (HTTP + SSE) e grava o endpoint em $NOVIDIA_HOME/host.json
-NOVIDIA_HOME=/tmp/novidia-home \
-  ./target/debug/novidia serve --port 8798 \
+# sobe o host local (HTTP + SSE) e grava o endpoint em $IVVO_HOME/host.json
+IVVO_HOME=/tmp/ivvo-home \
+  ./target/debug/ivvo serve --port 8798 \
   --model moonshotai/kimi-k3.1-pro --base-url http://127.0.0.1:8788
 ```
 
-O binário `novidia` também atende comandos de terminal e integração IDE via ACP:
+O binário `ivvo` também atende comandos de terminal e integração IDE via ACP:
 
 ```bash
-novidia ask "explique este repositório" --model moonshotai/kimi-k3.1-pro
-novidia acp
-novidia profiles
-novidia plugins list
-novidia market list
-novidia doctor
+ivvo ask "explique este repositório" --model moonshotai/kimi-k3.1-pro
+ivvo acp
+ivvo profiles
+ivvo plugins list
+ivvo market list
+ivvo doctor
 ```
 
 ## Testes

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_GITHUB_REPO: &str = "eduardoaugustolb/novidia";
+pub const DEFAULT_GITHUB_REPO: &str = "eduardoaugustolb/ivvo";
 pub const UPDATE_CACHE_TTL_MS: i64 = 6 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,9 +123,9 @@ pub fn home_dir(env: &std::collections::HashMap<String, String>) -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-pub fn resolve_novidia_home(override_: Option<&str>, env: &std::collections::HashMap<String, String>) -> PathBuf {
+pub fn resolve_ivvo_home(override_: Option<&str>, env: &std::collections::HashMap<String, String>) -> PathBuf {
     let custom = override_.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
-        .or_else(|| env.get("NOVIDIA_HOME").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+        .or_else(|| env.get("IVVO_HOME").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
     match custom {
         Some(c) => {
             let p = PathBuf::from(&c);
@@ -135,15 +135,15 @@ pub fn resolve_novidia_home(override_: Option<&str>, env: &std::collections::Has
                 std::env::current_dir().unwrap_or_default().join(p)
             }
         }
-        None => home_dir(env).join(".novidia"),
+        None => ivvo_paths::dot_dir(home_dir(env)),
     }
 }
 
-/// Raiz do backend: no layout instalado é `NOVIDIA_BACKEND_DIR`; no repo,
+/// Raiz do backend: no layout instalado é `IVVO_BACKEND_DIR`; no repo,
 /// subimos a partir do CWD até achar `backend/Cargo.toml` (dev) ou
-/// `bin/novidia-backend` (layout instalado). Fallback: o CWD.
+/// `bin/ivvo-backend` (layout instalado). Fallback: o CWD.
 pub fn repo_root_from_cwd() -> PathBuf {
-    if let Ok(v) = std::env::var("NOVIDIA_BACKEND_DIR") {
+    if let Ok(v) = ivvo_paths::var("IVVO_BACKEND_DIR") {
         let v = v.trim();
         if !v.is_empty() {
             let p = PathBuf::from(v);
@@ -155,7 +155,7 @@ pub fn repo_root_from_cwd() -> PathBuf {
     let mut dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     loop {
         if dir.join("backend").join("Cargo.toml").exists()
-            || dir.join("bin").join("novidia-backend").exists()
+            || dir.join("bin").join("ivvo-backend").exists()
         {
             return dir;
         }
@@ -168,7 +168,7 @@ pub fn repo_root_from_cwd() -> PathBuf {
 
 pub fn resolve_backend_dir(override_: Option<&str>, env: &std::collections::HashMap<String, String>) -> PathBuf {
     let custom = override_.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
-        .or_else(|| env.get("NOVIDIA_BACKEND_DIR").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+        .or_else(|| env.get("IVVO_BACKEND_DIR").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
     match custom {
         Some(c) => {
             let p = PathBuf::from(&c);
@@ -194,7 +194,7 @@ pub fn read_current_version(base_dir: &Path, env: &std::collections::HashMap<Str
             }
         }
     }
-    if let Some(v) = env.get("NOVIDIA_VERSION").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+    if let Some(v) = env.get("IVVO_VERSION").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         return v;
     }
     "0.1.0".to_string()
@@ -271,7 +271,7 @@ pub async fn fetch_latest_release<F: FetchLike>(
     let _ = options.timeout_ms;
     let mut headers: Vec<(String, String)> = vec![
         ("Accept".to_string(), "application/vnd.github+json".to_string()),
-        ("User-Agent".to_string(), "novidia-updater".to_string()),
+        ("User-Agent".to_string(), "ivvo-updater".to_string()),
     ];
     if let Some(t) = &token {
         headers.push(("Authorization".to_string(), format!("Bearer {t}")));
@@ -315,7 +315,7 @@ pub async fn fetch_latest_release<F: FetchLike>(
 pub struct CheckOptions<'a> {
     pub repo: Option<&'a str>,
     pub force: bool,
-    pub novidia_home: Option<&'a str>,
+    pub ivvo_home: Option<&'a str>,
     pub current_version: Option<&'a str>,
     pub token: Option<&'a str>,
     pub now_ms: Option<i64>,
@@ -336,8 +336,8 @@ pub async fn check_for_update<F: FetchLike>(
     options: &CheckOptions<'_>,
     env: &std::collections::HashMap<String, String>,
 ) -> UpdateStatus {
-    let novidia_home = resolve_novidia_home(options.novidia_home, env);
-    let cache_path = novidia_home.join("update-state.json");
+    let ivvo_home = resolve_ivvo_home(options.ivvo_home, env);
+    let cache_path = ivvo_home.join("update-state.json");
     let current = options
         .current_version
         .map(|s| s.trim().to_string())
@@ -394,7 +394,7 @@ pub async fn check_for_update<F: FetchLike>(
                     error: None,
                 },
             };
-            let _ = std::fs::create_dir_all(&novidia_home);
+            let _ = std::fs::create_dir_all(&ivvo_home);
             let text = serde_json::to_string_pretty(&status).unwrap_or_default();
             let _ = std::fs::write(&cache_path, format!("{text}\n"));
             status
@@ -416,11 +416,11 @@ pub async fn check_for_update<F: FetchLike>(
 
 /// Nome do asset de release do backend para uma tag (ex.: `v0.2.0`).
 pub fn backend_asset_name(tag: &str) -> String {
-    format!("novidia-backend-{}-x86_64.tar.gz", tag.trim())
+    format!("ivvo-backend-{}-x86_64.tar.gz", tag.trim())
 }
 
 fn looks_like_installed_backend(dir: &Path) -> bool {
-    dir.join("bin").join("novidia-backend").is_file()
+    dir.join("bin").join("ivvo-backend").is_file()
 }
 
 fn find_extracted_root(extract_dir: &Path) -> Option<PathBuf> {
@@ -472,7 +472,7 @@ pub struct ApplyOptions<'a> {
     pub tag: &'a str,
     pub repo: Option<&'a str>,
     pub backend_dir: Option<&'a str>,
-    pub novidia_home: Option<&'a str>,
+    pub ivvo_home: Option<&'a str>,
     pub current_version: Option<&'a str>,
     pub token: Option<&'a str>,
     pub now_ms: Option<i64>,
@@ -517,7 +517,7 @@ pub async fn apply_backend_update<F: FetchLike, S: SpawnLike>(
 
     let parent_dir = backend_dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
     let _ = std::fs::create_dir_all(&parent_dir);
-    let temp_work_dir = match make_temp_dir("novidia-update-") {
+    let temp_work_dir = match make_temp_dir("ivvo-update-") {
         Ok(d) => d,
         Err(e) => return fail(e.to_string()),
     };
@@ -527,7 +527,7 @@ pub async fn apply_backend_update<F: FetchLike, S: SpawnLike>(
     let result: Result<(), String> = (async {
         let asset = backend_asset_name(&tag);
         let tarball_url = format!("https://github.com/{repo}/releases/download/{tag}/{asset}");
-        let mut headers = vec![("User-Agent".to_string(), "novidia-updater".to_string())];
+        let mut headers = vec![("User-Agent".to_string(), "ivvo-updater".to_string())];
         if let Some(t) = &token {
             headers.push(("Authorization".to_string(), format!("Bearer {t}")));
         }
@@ -545,14 +545,14 @@ pub async fn apply_backend_update<F: FetchLike, S: SpawnLike>(
             return Err(format!("Falha ao extrair tarball: {}", if !tar_res.stderr.is_empty() { tar_res.stderr } else { tar_res.stdout }));
         }
         let extracted_root = find_extracted_root(&extract_dir)
-            .ok_or_else(|| "Tarball inválido: bin/novidia-backend ausente.".to_string())?;
+            .ok_or_else(|| "Tarball inválido: bin/ivvo-backend ausente.".to_string())?;
 
         copy_dir_all(&extracted_root, &staging_dir).map_err(|e| e.to_string())?;
 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let bin = staging_dir.join("bin").join("novidia-backend");
+            let bin = staging_dir.join("bin").join("ivvo-backend");
             let _ = std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755));
         }
 

@@ -1,12 +1,12 @@
-//! Ponte entre as mensagens persistidas (`novidia-session`) e o histórico de
-//! conversa do agente (`novidia-agent`).
+//! Ponte entre as mensagens persistidas (`ivvo-session`) e o histórico de
+//! conversa do agente (`ivvo-agent`).
 //!
-//! O runtime persiste a conversa em `novidia-session::Message`; a
-//! compactação opera sobre `novidia_agent::ChatMessage`. Este módulo traduz
+//! O runtime persiste a conversa em `ivvo-session::Message`; a
+//! compactação opera sobre `ivvo_agent::ChatMessage`. Este módulo traduz
 //! entre as duas representações sem duplicar o vocabulário de mensagens.
 
-use novidia_agent::{ChatMessage, ContentBlock, Role, ToolCall, ToolCallResult};
-use novidia_session::{Message, MessageBlock, MessageRole};
+use ivvo_agent::{ChatMessage, ContentBlock, Role, ToolCall, ToolCallResult};
+use ivvo_session::{Message, MessageBlock, MessageRole};
 
 /// Converte uma mensagem persistida em mensagem de conversa.
 #[must_use]

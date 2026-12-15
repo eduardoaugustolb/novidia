@@ -3,7 +3,7 @@
 //! # Contrato esperado do host Rust
 //!
 //! O host local expoe uma API HTTP em `base_url`, protegida por uma credencial
-//! presentationada nos headers `x-novidia-host-token` (preferencial),
+//! presentationada nos headers `x-ivvo-host-token` (preferencial),
 //! `x-dsh-auth-token` (legado) ou `Authorization: Bearer <credencial>`.
 //!
 //! | Metodo | Rota | Corpo | Resposta |
@@ -45,7 +45,7 @@ use crate::error::{Result, SdkError};
 use crate::sse::{EventStream, require_sse};
 
 /// Cabecalho preferencial de credencial do host.
-pub const CREDENTIAL_HEADER: &str = "x-novidia-host-token";
+pub const CREDENTIAL_HEADER: &str = "x-ivvo-host-token";
 /// Cabecalho legado aceito pelo host.
 pub const LEGACY_CREDENTIAL_HEADER: &str = "x-dsh-auth-token";
 

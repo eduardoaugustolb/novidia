@@ -1,4 +1,4 @@
-//! Model Context Protocol client for the Novidia desktop app.
+//! Model Context Protocol client for the Ivvo desktop app.
 //!
 //! The crate implements the client half of the [Model Context Protocol]:
 //! the JSON-RPC 2.0 message format, the `initialize` handshake, the tool,
@@ -9,9 +9,9 @@
 //!
 //! ```no_run
 //! use std::sync::Arc;
-//! use novidia_mcp::{McpClient, ServerConfig, StdioConfig};
+//! use ivvo_mcp::{McpClient, ServerConfig, StdioConfig};
 //!
-//! # async fn example() -> novidia_mcp::McpResult<()> {
+//! # async fn example() -> ivvo_mcp::McpResult<()> {
 //! let config = ServerConfig::Stdio(StdioConfig {
 //!     command: "my-mcp-server".to_string(),
 //!     ..StdioConfig::default()

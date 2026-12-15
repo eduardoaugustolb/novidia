@@ -1,5 +1,5 @@
 (function recorderInit() {
-  const key = "__novidiaLoginRecorder";
+  const key = "__ivvoLoginRecorder";
   const scope = window;
   if (scope[key])
     return;
@@ -60,7 +60,7 @@
   };
   const send = (step) => {
     try {
-      scope.__novidiaLoginStep?.(JSON.stringify(step));
+      scope.__ivvoLoginStep?.(JSON.stringify(step));
     } catch {}
   };
   let pending;

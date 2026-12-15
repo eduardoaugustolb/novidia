@@ -1,5 +1,5 @@
 //! Port de `tui/src/tui.ts` (caminho pi/alt-screen, o caminho vivo):
-//! `NovidiaTui` com layout em alt-screen, listener de input, eventos SSE em
+//! `IvvoTui` com layout em alt-screen, listener de input, eventos SSE em
 //! tempo real, aprovação, pickers de modelo/sessão e paste de clipboard.
 //!
 //! O caminho legado de terminal cru (drawPrompt) não é portado: no TS ele só
@@ -7,7 +7,7 @@
 //! aqui diretamente (ver legacy.rs para o MultilineInputState portado).
 
 use crate::backend_client::{
-    ApprovalDecision, ApprovalMode, FileDiffEntry, ModelCatalogItem, NovidiaBackendClient,
+    ApprovalDecision, ApprovalMode, FileDiffEntry, ModelCatalogItem, IvvoBackendClient,
     PendingApproval, SessionDetail, SessionSummary, SkillCommandInfo, SseConnectionStatus, SseOut,
 };
 use crate::clipboard::{
@@ -300,8 +300,8 @@ pub type BuiltComponents = (
     Rc<RefCell<Container>>,
 );
 
-pub struct NovidiaTuiOptions {
-    pub client: Arc<NovidiaBackendClient>,
+pub struct IvvoTuiOptions {
+    pub client: Arc<IvvoBackendClient>,
     pub session: SessionDetail,
     pub cwd: String,
     pub model: String,
@@ -316,7 +316,7 @@ pub struct NovidiaTuiOptions {
 
 struct AppInner {
     weak_self: std::rc::Weak<RefCell<AppInner>>,
-    client: Arc<NovidiaBackendClient>,
+    client: Arc<IvvoBackendClient>,
     cwd: String,
     session: SessionDetail,
     model: String,
@@ -390,11 +390,11 @@ struct AppInner {
 }
 
 #[derive(Clone)]
-pub struct NovidiaTui {
+pub struct IvvoTui {
     inner: Rc<RefCell<AppInner>>,
 }
 
-impl NovidiaTui {
+impl IvvoTui {
     pub fn clone_handle(&self) -> Self {
         Self {
             inner: self.inner.clone(),
@@ -460,8 +460,8 @@ fn which(cmd: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-impl NovidiaTui {
-    pub fn new(options: NovidiaTuiOptions) -> Self {
+impl IvvoTui {
+    pub fn new(options: IvvoTuiOptions) -> Self {
         let session = options.session.clone();
         let pending_approval = session.pending_approval.clone();
         let running = session.state == "running" || session.state == "waiting_approval";
@@ -546,7 +546,7 @@ impl NovidiaTui {
             reduced_motion,
             notice_at: None,
             notice_done: false,
-            shine_frame: 7,
+            shine_frame: "Ivvo".len(),
             shine_next_at: None,
             shine_column: None,
         };
@@ -627,7 +627,7 @@ impl NovidiaTui {
             kb.clone(),
             TuiAltScreenOptions {
                 scroll_to_end_indicator: Some(Rc::new(move || {
-                    palette::fg("warm", "↓ Latest · Alt+B / Esc", color_now)
+                    palette::fg("accent", "↓ Latest · Alt+B / Esc", color_now)
                 })),
                 ..Default::default()
             },
@@ -728,7 +728,7 @@ impl NovidiaTui {
         // Editor
         let accent_fn: crate::pi_tui::components::ThemeFn = {
             let c = color;
-            Rc::new(move |t: &str| palette::fg("warm", t, c))
+            Rc::new(move |t: &str| palette::fg("accent", t, c))
         };
         let placeholder_fn: crate::pi_tui::components::ThemeFn = {
             let c = color;
@@ -740,7 +740,7 @@ impl NovidiaTui {
         let theme = EditorTheme {
             border_color: accent_fn,
             select_list: SelectListTheme {
-                selected_prefix: Rc::new(move |t: &str| palette::fg("warm", t, color)),
+                selected_prefix: Rc::new(move |t: &str| palette::fg("accent", t, color)),
                 selected_text: Rc::new(move |t: &str| palette::bold(t, color)),
                 description: dim_fn(color),
                 scroll_info: dim_fn(color),
@@ -811,7 +811,7 @@ impl NovidiaTui {
                         .map(|inner| (inner.running, inner.color))
                 })
                 .unwrap_or((false, color));
-            palette::fg(if running { "accent" } else { "bronze" }, t, c)
+            palette::fg(if running { "accent" } else { "border" }, t, c)
         });
         let mut composer_box = BoxComponent::new(BoxOptions {
             border: BorderSides::all(),
@@ -1293,7 +1293,7 @@ impl AppInner {
             if due {
                 self.shine_frame = (self.shine_frame + 1) % 40;
                 self.shine_next_at = Some(now + Duration::from_millis(100));
-                if self.shine_frame <= 7 {
+                if self.shine_frame <= "Ivvo".len() {
                     self.shine_column = Some(self.shine_frame);
                     self.sync_status_header();
                     self.render_flags.request(false);
@@ -1383,11 +1383,6 @@ impl AppInner {
             }
             return InputListenerResult::Consume;
         }
-        if data == "\x1b" && !self.draft_images.is_empty() {
-            self.draft_images.pop();
-            self.sync_pi_status();
-            return InputListenerResult::Consume;
-        }
         let scroll_not_end = self
             .scroll
             .as_ref()
@@ -1396,20 +1391,36 @@ impl AppInner {
             .editor
             .as_ref()
             .is_some_and(|rc| rc.borrow().is_showing_autocomplete());
-        // Esc cancela a geração em andamento (o hint do composer promete
-        // isso; antes só o Ctrl+C tinha esse caminho). Não vale com o
-        // autocomplete aberto, onde Esc fecha o menu no editor.
-        if matches_key(data, "escape") && self.running && !editor_showing {
-            self.cancel_running_generation();
-            return InputListenerResult::Consume;
+        // Esc é contextual e cancelar a geração é o último recurso: só roda
+        // quando nenhum outro estado está esperando o Esc. A ordem abaixo é
+        // a prioridade:
+        //   1) autocomplete aberto → o editor fecha o menu (Pass adiante);
+        //   2) rascunho com imagens → remove a última;
+        //   3) transcript fora do fim → volta ao latest (o hint promete);
+        //   4) geração em andamento → cancela.
+        if matches_key(data, "escape") && !editor_showing {
+            if !self.draft_images.is_empty() {
+                self.draft_images.pop();
+                self.sync_pi_status();
+                return InputListenerResult::Consume;
+            }
+            if scroll_not_end {
+                if let Some(scroll) = &self.scroll {
+                    scroll.borrow_mut().scroll_to_end();
+                }
+                self.render_flags.request(false);
+                return InputListenerResult::Consume;
+            }
+            if self.running {
+                self.cancel_running_generation();
+                return InputListenerResult::Consume;
+            }
         }
         if !self.running && self.turn_resumable && matches_key(data, "ctrl+r") {
             self.resend_turn();
             return InputListenerResult::Consume;
         }
-        if scroll_not_end
-            && (matches_key(data, "alt+b") || (matches_key(data, "escape") && !editor_showing))
-        {
+        if scroll_not_end && matches_key(data, "alt+b") {
             if let Some(scroll) = &self.scroll {
                 scroll.borrow_mut().scroll_to_end();
             }
@@ -1618,7 +1629,7 @@ impl AppInner {
         let color = self.color;
         let header_text = format!(
             "{}{}",
-            palette::bold(&palette::fg("warm", "Sessions", color), color),
+            palette::bold(&palette::fg("accent", "Sessions", color), color),
             palette::fg("muted", "  ↑↓ navigate · Enter open · Esc back", color)
         );
         let header_rc = Rc::new(RefCell::new(Text::new(&header_text, 1, 0)));
@@ -1650,9 +1661,9 @@ impl AppInner {
         let rows = terminal_size().1;
         let max_visible = (rows as i32 - 6).clamp(1, 9) as usize;
         let theme = SelectListTheme {
-            selected_prefix: Rc::new(move |t: &str| palette::fg("warm", t, color)),
+            selected_prefix: Rc::new(move |t: &str| palette::fg("accent", t, color)),
             selected_text: Rc::new(move |t: &str| {
-                palette::bold(&palette::fg("warm", t, color), color)
+                palette::bold(&palette::fg("accent", t, color), color)
             }),
             description: Rc::new(move |t: &str| palette::fg("muted", t, color)),
             scroll_info: Rc::new(move |t: &str| palette::dim(t, color)),
@@ -1951,7 +1962,7 @@ impl AppInner {
 
     fn user_message_component(&self, text: &str) -> Rc<RefCell<Text>> {
         let color = self.color;
-        let label = palette::bold(&palette::fg("warm", "You", color), color);
+        let label = palette::bold(&palette::fg("accent", "You", color), color);
         let body = palette::fg("ink", &format!("❯ {}", text), color);
         let content = format!("{}\n{}", label, body);
         if color {
@@ -1959,7 +1970,7 @@ impl AppInner {
                 &content,
                 2,
                 1,
-                Rc::new(|line: &str| format!("\x1b[48;2;64;53;42m{}\x1b[49m", line)),
+                Rc::new(|line: &str| format!("\x1b[48;2;9;62;57m{}\x1b[49m", line)),
             )))
         } else {
             Rc::new(RefCell::new(Text::new(&content, 2, 1)))
@@ -2277,7 +2288,7 @@ impl AppInner {
                     return;
                 }
                 if !bytes.starts_with(&PNG_MAGIC) {
-                    let msg = palette::fg("warm", "Clipboard image must be PNG.", self.color);
+                    let msg = palette::fg("accent", "Clipboard image must be PNG.", self.color);
                     self.write_log_line(&msg);
                     self.clipboard_read_in_flight = false;
                     return;
@@ -2286,7 +2297,7 @@ impl AppInner {
                     self.draft_images.iter().map(|i| i.len()).sum::<usize>() + bytes.len();
                 if total > MAX_CLIPBOARD_IMAGE_BYTES {
                     let msg =
-                        palette::fg("warm", "Draft images exceed 1 MiB in total.", self.color);
+                        palette::fg("accent", "Draft images exceed 1 MiB in total.", self.color);
                     self.write_log_line(&msg);
                     self.clipboard_read_in_flight = false;
                     return;
@@ -2298,7 +2309,7 @@ impl AppInner {
             }
             Ok(_) => {}
             Err(e) => {
-                let msg = palette::fg("warm", &e, self.color);
+                let msg = palette::fg("accent", &e, self.color);
                 self.write_log_line(&msg);
                 self.clipboard_read_in_flight = false;
                 return;
@@ -2332,7 +2343,7 @@ impl AppInner {
             }
             Ok(_) => {}
             Err(e) => {
-                let msg = palette::fg("warm", &e, self.color);
+                let msg = palette::fg("accent", &e, self.color);
                 self.write_log_line(&msg);
             }
         }
@@ -2770,7 +2781,7 @@ impl AppInner {
         {
             if status.update_available {
                 if let Some(tag) = &status.tag {
-                    let msg = format!("Update available: {} (run /update or novidia update)", tag);
+                    let msg = format!("Update available: {} (run /update or ivvo update)", tag);
                     let colored = palette::dim(&msg, self.color);
                     // Desvio documentado: o TS usa console.log durante o
                     // alt-screen (posição dependente de timing e dessincronia
@@ -2893,8 +2904,8 @@ fn activity_tracks_parallel_calls_and_resets_on_exit() {
 
 #[test]
 fn escape_clears_loader_while_waiting_for_tool() {
-    let mut app = NovidiaTui::new(NovidiaTuiOptions {
-        client: Arc::new(NovidiaBackendClient::new("http://127.0.0.1:0")),
+    let mut app = IvvoTui::new(IvvoTuiOptions {
+        client: Arc::new(IvvoBackendClient::new("http://127.0.0.1:0")),
         session: serde_json::from_value(serde_json::json!({"id":"test","state":"running"}))
             .unwrap(),
         cwd: ".".into(),
@@ -2920,4 +2931,44 @@ fn escape_clears_loader_while_waiting_for_tool() {
     assert!(!inner.running);
     assert!(inner.loader.is_none());
     assert_eq!(inner.activity.label(), "Requesting...");
+}
+
+#[test]
+fn escape_scrolls_to_latest_before_cancelling_generation() {
+    let mut app = IvvoTui::new(IvvoTuiOptions {
+        client: Arc::new(IvvoBackendClient::new("http://127.0.0.1:0")),
+        session: serde_json::from_value(serde_json::json!({"id":"test","state":"running"}))
+            .unwrap(),
+        cwd: ".".into(),
+        model: "test".into(),
+        approval_mode: ApprovalMode::Normal,
+        models: vec![],
+        git_branch: None,
+        plan_mode: false,
+        goal: None,
+        on_preferences_changed: None,
+        read_clipboard: None,
+    });
+    let _components = app.build_components(&Rc::downgrade(&app.inner));
+    let mut inner = app.inner.borrow_mut();
+    let mut parser = crate::backend_client::SseFrameParser::new();
+    let events = parser.feed("event: tool.called\ndata: {\"id\":\"a\",\"name\":\"delegate\"}\n\n");
+    inner.handle_realtime_event(&events[0]);
+    assert!(inner.loader.is_some());
+
+    // Simula o transcript rolado para cima (o hint "↓ Latest · Alt+B / Esc"
+    // aparece justamente nesse estado).
+    let scroll = inner.scroll.clone().expect("scroll view");
+    scroll.borrow_mut().update_layout(200, 20);
+    scroll.borrow_mut().scroll_by(-40);
+    assert!(!scroll.borrow().is_at_end());
+
+    let flags = inner.render_flags.clone();
+    let quit = inner.quit_flag.clone();
+    inner.handle_pi_key("\x1b", &flags, &quit);
+
+    assert!(scroll.borrow().is_at_end(), "Esc deve voltar ao latest");
+    assert!(inner.running, "Esc não deve cancelar a geração nesse caso");
+    assert!(inner.loader.is_some(), "o loader da geração continua ativo");
+    assert!(!inner.turn_resumable);
 }

@@ -1,4 +1,4 @@
-//! Port de `tui/src/home.ts`: tela inicial (gravura braille), hints do
+//! Port de `tui/src/home.ts`: tela inicial (monograma em braille), hints do
 //! composer, header de status e picker de modelo (estes últimos de tui.ts).
 
 use crate::backend_client::{ApprovalMode, ModelCatalogItem, SseConnectionStatus};
@@ -10,26 +10,26 @@ use crate::pi_tui::tui::{Component, InputContext};
 use std::rc::Rc;
 use std::time::Instant;
 
-pub const KNIFE_FULL: &[&str] = &[
-    "⠰⣶⣤⣤⣀⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣴⣿⠏⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠘⢿⣶⣌⠻⢯⣷⣦⣄⠀⠀⠀⠀⠀⠀⠀⠀⢀⣼⠏⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠙⢿⣷⣤⣀⠉⠛⠿⢦⣀⠀⠀⠀⣠⢾⠟⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠈⠙⠻⢿⣶⣤⣼⣫⣷⣤⣾⣷⠓⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠙⢻⣿⣿⣿⣿⣯⣗⣶⣤⣄⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠐⢹⡿⠿⣫⣶⣾⣯⣿⣟⢿⣽⣓⠶⢤⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠁⠒⠩⡻⣿⣿⣿⣿⣿⣽⣟⣶⢦⣭⣷⣦⣤⣀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠈⠉⠛⠻⠿⣿⣿⣿⣿⣿⣿⣿⡽⣻⢿⣷⣆⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠀⠊⠉⠛⠻⠿⢯⣞⣵⣿⣉⣻⠧",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠐⠬⡻⠛⠛⠿⠁",
+pub const MONOGRAM_FULL: &[&str] = &[
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣤⣤⣄⡀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⣰⣿⣿⣿⣿⣿⡄⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠹⣿⣿⣿⣿⣿⠃⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠛⠋⠁⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⢠⣶⣶⣶⣶⣶⣶⣶⣶⣶⡶⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠾⠿⠿⠿⣿⣿⣿⣿⣿⣿⠁⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⣰⣿⣿⣿⣿⣿⠃⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⢠⣿⣿⣿⣿⣿⠏⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⢠⣿⣿⣿⣿⣿⣿⣶⣶⣶⣶⠂⠀⠀⠀",
+    "⠀⠀⠀⠀⢀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠇⠀⠀⠀⠀",
 ];
 
-pub const KNIFE_SMALL: &[&str] = &[
-    "⠲⣶⢦⣤⣀⠀⠀⠀⠀⠀⢀⡾⠃⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠙⠷⣬⡉⠳⣦⡀⢀⣴⠟⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠈⠙⠳⢿⣿⣿⣯⣄⣀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠛⠻⢿⣿⣿⣿⣵⣲⣄⣀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⠛⠿⣿⣿⣿⣿⣿⣶⡄",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠛⠿⠷⠏",
+pub const MONOGRAM_SMALL: &[&str] = &[
+    "⠀⠀⠀⠀⠀⢀⣴⣶⣤⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠸⣿⣿⡿⠀⠀⠀",
+    "⠀⠀⢀⣤⣤⣤⣤⣤⣤⠀⠀⠀",
+    "⠀⠀⠘⠛⢻⣿⣿⣿⠃⠀⠀⠀",
+    "⠀⠀⠀⢀⣾⣿⣿⠏⠀⠀⠀⠀",
+    "⠀⠀⠀⣾⣿⣿⣿⣿⣿⠇⠀⠀",
 ];
 
 #[derive(Debug, Clone)]
@@ -73,11 +73,11 @@ pub fn approval_label(mode: ApprovalMode) -> String {
 }
 
 fn art_for(width: usize, rows: usize) -> Option<&'static [&'static str]> {
-    if rows >= 22 && width >= KNIFE_FULL[0].chars().count() + 6 {
-        return Some(KNIFE_FULL);
+    if rows >= 22 && width >= MONOGRAM_FULL[0].chars().count() + 6 {
+        return Some(MONOGRAM_FULL);
     }
-    if rows >= 16 && width >= KNIFE_SMALL[0].chars().count() + 4 {
-        return Some(KNIFE_SMALL);
+    if rows >= 16 && width >= MONOGRAM_SMALL[0].chars().count() + 4 {
+        return Some(MONOGRAM_SMALL);
     }
     None
 }
@@ -91,7 +91,7 @@ pub fn render_home_screen(
 ) -> Vec<String> {
     let width = width.max(1);
     let ink = |t: &str| palette::fg("ink", t, color);
-    let accent = |t: &str| palette::fg("warm", t, color);
+    let accent = |t: &str| palette::fg("accent", t, color);
     let muted = |t: &str| palette::fg("muted", t, color);
     let subtle = |t: &str| palette::dim(&palette::fg("dim", t, color), color);
 
@@ -113,9 +113,9 @@ pub fn render_home_screen(
         }
         lines.push(String::new());
     }
-    lines.push(center(&palette::bold(&accent("Novidia"), color), width));
+    lines.push(center(&palette::bold(&accent("Ivvo"), color), width));
     if width >= 42 {
-        lines.push(center(&muted("A pocketknife for local AI."), width));
+        lines.push(center(&muted("Your coding partner."), width));
     }
     lines.push(String::new());
     if width >= 34 {
@@ -161,7 +161,7 @@ impl HomeView {
         color: bool,
         reduced_motion: bool,
     ) -> Self {
-        let total = KNIFE_FULL.len();
+        let total = MONOGRAM_FULL.len();
         Self {
             get_state,
             get_rows,
@@ -208,10 +208,10 @@ impl Component for HomeView {
             return false;
         };
         let intervals = (now.duration_since(started).as_millis() / 42) as usize;
-        let next = (1 + intervals).min(KNIFE_FULL.len());
+        let next = (1 + intervals).min(MONOGRAM_FULL.len());
         if next != self.reveal {
             self.reveal = next;
-            if self.reveal >= KNIFE_FULL.len() {
+            if self.reveal >= MONOGRAM_FULL.len() {
                 self.stopped = true;
             }
             return true;
@@ -259,14 +259,14 @@ pub fn render_composer_hints(options: &ComposerHintsOptions) -> String {
     if left_plain.chars().count() + right_plain.chars().count() + 2 > width {
         let truncated = truncate_width(&left_plain, width as i32, "…");
         return if has_images {
-            palette::fg("warm", &truncated, color)
+            palette::fg("accent", &truncated, color)
         } else {
             palette::fg("muted", &truncated, color)
         };
     }
     let gap = width - left_plain.chars().count() - right_plain.chars().count();
     let left = if has_images {
-        palette::fg("warm", &left_plain, color)
+        palette::fg("accent", &left_plain, color)
     } else {
         palette::fg("muted", &left_plain, color)
     };
@@ -302,11 +302,11 @@ pub fn render_status_header(data: &StatusHeaderData) -> String {
         SseConnectionStatus::Disconnected => palette::fg("dim", "○", color),
     };
     let mut brand = String::new();
-    for (idx, letter) in "Novidia".chars().enumerate() {
+    for (idx, letter) in "Ivvo".chars().enumerate() {
         let token = if data.shine_column == Some(idx) {
             "ink"
         } else {
-            "warm"
+            "accent"
         };
         brand.push_str(&palette::bold(
             &palette::fg(token, &letter.to_string(), color),
@@ -349,7 +349,7 @@ pub fn render_model_picker(
 ) -> Vec<String> {
     let header = format!(
         "{}{}",
-        palette::bold(&palette::fg("warm", "Select Model", color), color),
+        palette::bold(&palette::fg("accent", "Select Model", color), color),
         palette::dim("  (↑/↓ move, Enter select, Esc cancel)", color)
     );
     let mut lines = vec![header];
@@ -409,13 +409,13 @@ mod tests {
     fn home_screen_layout() {
         let lines = render_home_screen(&test_state(), 80, 30, false, None);
         let joined = lines.join("\n");
-        assert!(joined.contains("Novidia"), "{joined:?}");
-        assert!(joined.contains("A pocketknife for local AI."), "{joined:?}");
+        assert!(joined.contains("Ivvo"), "{joined:?}");
+        assert!(joined.contains("Your coding partner."), "{joined:?}");
         assert!(joined.contains("What should we build today?"), "{joined:?}");
         assert!(joined.contains("(main)"), "{joined:?}");
-        assert!(lines.iter().any(|l| l.contains("⠰")), "{joined:?}");
+        assert!(lines.iter().any(|l| l.contains(MONOGRAM_FULL[0])), "{joined:?}");
         let narrow = render_home_screen(&test_state(), 20, 10, false, None);
-        assert!(!narrow.join("\n").contains("pocketknife"));
+        assert!(!narrow.join("\n").contains("coding partner"));
     }
 
     #[test]

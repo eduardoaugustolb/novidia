@@ -1,4 +1,4 @@
-# NOVIDIA Harness in Rust (gpUI)
+# Ivvo Harness in Rust (gpUI)
 
 <sub><b>English</b> · <a href="README.pt-BR.md">Português (BR)</a></sub>
 
@@ -19,59 +19,59 @@ coverage map of the original packages are in [`ARCHITECTURE.md`](ARCHITECTURE.md
 ```bash
 cd desktop
 cargo build --workspace
-cargo build -p novidia-app        # native app (gpUI)
-cargo build -p novidia-cli --bin novidia   # harness binary
+cargo build -p ivvo-app        # native app (gpUI)
+cargo build -p ivvo-cli --bin ivvo   # harness binary
 ```
 
-To generate a portable AppImage locally at `dist/novidia-app-x86_64.AppImage`:
+To generate a portable AppImage locally at `dist/ivvo-app-x86_64.AppImage`:
 
 ```bash
 ./build-appimage.sh
 ```
 
-To install the AppImage published on GitHub Releases (with an icon and a `.desktop` shortcut at `~/.local/share/applications/novidia.desktop`):
+To install the AppImage published on GitHub Releases (with an icon and a `.desktop` shortcut at `~/.local/share/applications/ivvo.desktop`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-desktop.sh | bash
+curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/ivvo/main/install-desktop.sh | bash
 ```
 
-Or from the local repository (`./install-desktop.sh --from-file dist/novidia-app-x86_64.AppImage`). Use `--uninstall` to remove it.
+Or from the local repository (`./install-desktop.sh --from-file dist/ivvo-app-x86_64.AppImage`). Use `--uninstall` to remove it.
 
 ## Run
 
-The `novidia-app` executable is a single multi-mode binary ready for portable distribution (AppImage, `.tar.xz`, `.exe`): on opening the window, it detects whether there is already a healthy local host in the profile (`$NOVIDIA_HOME/host.json`) and, if there is none, automatically starts an isolated child process via `--internal-host`, shutting it down safely when the window closes (with an anti-orphan watchdog).
+The `ivvo-app` executable is a single multi-mode binary ready for portable distribution (AppImage, `.tar.xz`, `.exe`): on opening the window, it detects whether there is already a healthy local host in the profile (`$IVVO_HOME/host.json`) and, if there is none, automatically starts an isolated child process via `--internal-host`, shutting it down safely when the window closes (with an anti-orphan watchdog).
 
 At the repository root, the [`run-app.sh`](../run-app.sh) shortcut builds, starts the NVIDIA proxy (if it is not active yet) and opens the window:
 
 ```bash
 ./run-app.sh             # starts proxy + app (host managed automatically)
-./run-app.sh --ui-only   # opens only novidia-app (which starts/attaches the local host on its own)
+./run-app.sh --ui-only   # opens only ivvo-app (which starts/attaches the local host on its own)
 ```
 
 To open only the compiled interface directly (as happens in an AppImage, `.tar.xz` or `.exe`):
 
 ```bash
-WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/$(id -u) ./target/debug/novidia-app
+WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/$(id -u) ./target/debug/ivvo-app
 ```
 
-To start the local host manually and separately (`novidia serve`, which the window attaches to without bringing it down when it closes):
+To start the local host manually and separately (`ivvo serve`, which the window attaches to without bringing it down when it closes):
 
 ```bash
-# starts the local host (HTTP + SSE) and writes the endpoint to $NOVIDIA_HOME/host.json
-NOVIDIA_HOME=/tmp/novidia-home \
-  ./target/debug/novidia serve --port 8798 \
+# starts the local host (HTTP + SSE) and writes the endpoint to $IVVO_HOME/host.json
+IVVO_HOME=/tmp/ivvo-home \
+  ./target/debug/ivvo serve --port 8798 \
   --model moonshotai/kimi-k3.1-pro --base-url http://127.0.0.1:8788
 ```
 
-The `novidia` binary also serves terminal commands and IDE integration via ACP:
+The `ivvo` binary also serves terminal commands and IDE integration via ACP:
 
 ```bash
-novidia ask "explique este repositório" --model moonshotai/kimi-k3.1-pro
-novidia acp
-novidia profiles
-novidia plugins list
-novidia market list
-novidia doctor
+ivvo ask "explique este repositório" --model moonshotai/kimi-k3.1-pro
+ivvo acp
+ivvo profiles
+ivvo plugins list
+ivvo market list
+ivvo doctor
 ```
 
 ## Tests

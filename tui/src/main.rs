@@ -1,3 +1,3 @@
 fn main() {
-    std::process::exit(novidia_tui::cli::main());
+    std::process::exit(ivvo_tui::cli::main());
 }

@@ -1,22 +1,21 @@
 //! Port de `tui/src/palette.ts` (tema único, sem variante light).
 
 pub const PALETTE: &[(&str, &str)] = &[
-    ("ink", "#f2f2f2"),
-    ("accent", "#c6c6c6"),
-    ("muted", "#ababab"),
-    ("dim", "#7d7d7d"),
-    ("line", "#3b3b3b"),
-    ("canvas", "#171717"),
-    ("surface", "#202020"),
-    ("warm", "#f2e4cb"),
-    ("bronze", "#9e8264"),
+    ("ink", "#f3faf7"),
+    ("accent", "#a3ead3"),
+    ("muted", "#b3ccc3"),
+    ("dim", "#8dafa4"),
+    ("line", "#305049"),
+    ("canvas", "#0b1918"),
+    ("surface", "#102320"),
+    ("border", "#609c8c"),
     ("warning", "#d8aa6d"),
     ("success", "#a8c99b"),
     ("info", "#a9c6dc"),
     ("error", "#e1a19a"),
 ];
 
-pub const ACCENT_TRUECOLOR: &str = "38;2;242;228;203";
+pub const ACCENT_TRUECOLOR: &str = "38;2;163;234;211";
 
 fn hex_to_rgb(hex: &str) -> Option<(u8, u8, u8)> {
     let h = hex.strip_prefix('#')?;
@@ -79,8 +78,8 @@ mod tests {
 
     #[test]
     fn fg_bold_dim() {
-        assert_eq!(fg("warm", "x", true), "\x1b[38;2;242;228;203mx\x1b[39m");
-        assert_eq!(fg("warm", "x", false), "x");
+        assert_eq!(fg("accent", "x", true), "\x1b[38;2;163;234;211mx\x1b[39m");
+        assert_eq!(fg("accent", "x", false), "x");
         assert_eq!(bold("x", true), "\x1b[1mx\x1b[22m");
         assert_eq!(dim("x", true), "\x1b[2mx\x1b[22m");
         assert_eq!(fg("#010203", "x", true), "\x1b[38;2;1;2;3mx\x1b[39m");

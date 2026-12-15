@@ -196,7 +196,7 @@ pub async fn running_worker_pid(worker_file: &Path) -> Option<i64> {
     }
     if cfg!(target_os = "linux") {
         let cmdline = std::fs::read_to_string(format!("/proc/{pid}/cmdline")).ok()?;
-        if !(cmdline.contains("cli.ts") || cmdline.contains("novidia-backend")) {
+        if !(cmdline.contains("cli.ts") || cmdline.contains("ivvo-backend")) {
             return None;
         }
     }
@@ -408,7 +408,7 @@ impl SharedBrowser {
             executable_path: self.base_options.executable_path.clone(),
             args: merged.args.clone(),
             headless: self.base_options.headless != Some(false),
-            user_data_dir: temp_user_data_dir("novidia-shared-"),
+            user_data_dir: temp_user_data_dir("ivvo-shared-"),
             proxy: None,
         })
         .await
@@ -592,7 +592,7 @@ async fn run_login_inner(
         executable_path: options.executable_path.clone(),
         args: merged.args.clone(),
         headless: false,
-        user_data_dir: temp_user_data_dir("novidia-login-"),
+        user_data_dir: temp_user_data_dir("ivvo-login-"),
         proxy: None,
     })
     .await?;

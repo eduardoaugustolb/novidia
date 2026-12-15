@@ -2,7 +2,7 @@
 
 <sub><b>English</b> · <a href="api-and-telemetry.pt-BR.md">Português (BR)</a></sub>
 
-Novidia's unified local backend listens on `http://127.0.0.1:8788` (configurable via `PLAYGROUND_PORT`) and aggregates the OpenAI/Anthropic-compatible inference APIs, the real-time bus for multiple clients, the bridge to the Rust harness, and the dashboard telemetry endpoints.
+Ivvo's unified local backend listens on `http://127.0.0.1:8788` (configurable via `PLAYGROUND_PORT`) and aggregates the OpenAI/Anthropic-compatible inference APIs, the real-time bus for multiple clients, the bridge to the Rust harness, and the dashboard telemetry endpoints.
 
 ## Inference and catalog endpoints
 
@@ -51,7 +51,7 @@ curl http://127.0.0.1:8788/v1/messages \
 
 ### Rust harness routes forwarded by the hub (`/api/*`)
 
-When `novidia-host` is connected, the hub forwards with loopback authentication:
+When `ivvo-host` is connected, the hub forwards with loopback authentication:
 
 - **Sessions:** `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`, `GET /api/sessions/:id/events` (SSE), `POST /api/sessions/:id/messages`, `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/diffs`, `POST /api/sessions/:id/btw`.
 - **Subagents.** `GET /api/sessions/:id/subagents` lists direct children. `GET /api/sessions/:id/subagents/:child_id` returns the selected child’s status and recent activity (up to 24 KB of streamed text and tool activity). `POST /api/sessions/:id/subagents/:child_id/interrupt` requests interruption. Use the ID returned by the list endpoint. The host keeps the catalog and activity in memory, and the TUI reads them through the configured backend while the picker or activity screen is open.
@@ -111,12 +111,12 @@ The **Recursos** (Resources) tab (`GET /dashboard/resources`) details CPU (total
 - **`.playground/accounts/<name>/login-flow.json`:** assisted login actions (clicks, fields, and typed values), regenerated on each `login --record` and used to replay the renewal without interaction. It may contain the typed password.
 - **`.playground/accounts/<name>/account.json`:** email and organization derived from the `__ngc_ui` cookie, used only for identification in the **Perfis** (Profiles) tab.
 - **`.playground/keys.env`:** NVIDIA API keys configured by the user.
-- **`~/.novidia/` (`$NOVIDIA_HOME`):** `backend.json` discovery file, `host.json`, `projects.json`, Rust harness SQLite sessions, spills >16 KB (`spill/<sha256>.txt`), `settings.json`, and `hooks.json`.
+- **`~/.ivvo/` (`$IVVO_HOME`):** `backend.json` discovery file, `host.json`, `projects.json`, Rust harness SQLite sessions, spills >16 KB (`spill/<sha256>.txt`), `settings.json`, and `hooks.json`.
 - **`/dashboard/logs`:** kept only in memory (up to 150 recent entries) and does **not** record prompts, responses, or key values.
 
 ### What travels over the external network (NVIDIA)
 
 - Prompts, tool definitions and results, responses, and images (when sent to native vision models or to the Vision Bridge) travel directly through the NVIDIA authorized endpoints you choose (`build.nvidia.com` in the Playground or `integrate.api.nvidia.com` / `ai.api.nvidia.com` via `NVIDIA_API_KEY*`).
-- Novidia has no cloud server of its own, does not collect external telemetry, and its local port must not be exposed to the internet.
+- Ivvo has no cloud server of its own, does not collect external telemetry, and its local port must not be exposed to the internet.
 
 To report vulnerabilities, see [SECURITY.md](../SECURITY.md).

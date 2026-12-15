@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 
-use novidia_team::guard::glob_match;
+use ivvo_team::guard::glob_match;
 use serde_json::{Map, Value};
 use thiserror::Error;
 

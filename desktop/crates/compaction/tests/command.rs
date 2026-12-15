@@ -1,12 +1,12 @@
-//! Testes do comando de slash `/compact` e da ponte com `novidia-session`.
+//! Testes do comando de slash `/compact` e da ponte com `ivvo-session`.
 
-use novidia_agent::{ChatMessage, Role};
-use novidia_compaction::{
+use ivvo_agent::{ChatMessage, Role};
+use ivvo_compaction::{
     COMPACT_COMMAND_NAME, COMPACT_COMMAND_USAGE, CompactCommandError, CompactionConfig, Compactor,
     chat_messages_from_session, compact_command_descriptor, handle_compact_command,
     session_message_from_chat,
 };
-use novidia_session::{Message, MessageBlock, MessageRole};
+use ivvo_session::{Message, MessageBlock, MessageRole};
 
 #[tokio::test]
 async fn comando_sem_argumentos_compacta_o_historico() {

@@ -1,4 +1,4 @@
-//! Cliente, SDK de alto nivel e adaptador ACP para o NOVIDIA Harness.
+//! Cliente, SDK de alto nivel e adaptador ACP para o Ivvo Harness.
 //!
 //! O crate nao conhece o processo interno do host: fala HTTP/SSE com o host
 //! local e JSON-RPC sobre stdio com agentes ACP. Os contratos esperados do

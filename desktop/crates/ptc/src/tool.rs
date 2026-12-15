@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use novidia_agent::{
+use ivvo_agent::{
     Registration, Tool, ToolContext, ToolError, ToolMetadata, ToolOutput, ToolRegistry,
     ToolRegistryError,
 };

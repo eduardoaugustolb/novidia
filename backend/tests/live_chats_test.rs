@@ -1,4 +1,4 @@
-use novidia_backend::proxy::live_chats::*;
+use ivvo_backend::proxy::live_chats::*;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 

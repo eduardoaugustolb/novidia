@@ -1,6 +1,6 @@
-# tui — TUI Novidia em Rust
+# tui — TUI Ivvo em Rust
 
-A CLI/TUI interativa do Novidia em Rust (baseada na `pi-tui` do projeto pi).
+A CLI/TUI interativa do Ivvo em Rust (baseada na `pi-tui` do projeto pi).
 Port completo da antiga TUI TypeScript em `tui/`, que foi removida — esta é
 agora a única CLI e o padrão de produção. O backend continua sendo o mesmo
 serviço HTTP+SSE do `backend/`.

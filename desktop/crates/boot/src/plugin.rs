@@ -121,7 +121,7 @@ impl EffectError {
 ///
 /// The host implements this trait against its own plugin system (for gpUI,
 /// against the `cordis` crate): the trait deliberately exposes no runtime
-/// types, so `novidia-boot` stays independent of the container.
+/// types, so `ivvo-boot` stays independent of the container.
 pub trait EffectSink: Send {
     /// Apply the effects of a plugin.
     ///

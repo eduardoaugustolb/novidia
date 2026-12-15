@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use novidia_mcp::{HttpConfig, HttpTransport, HttpTransportMode, McpClient, ServerConfig};
+use ivvo_mcp::{HttpConfig, HttpTransport, HttpTransportMode, McpClient, ServerConfig};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};

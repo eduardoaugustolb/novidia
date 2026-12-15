@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use novidia_mcp::{
+use ivvo_mcp::{
     CompletionArgument, CompletionReference, McpClient, Root, SamplingRequest, SamplingResponse,
     ServerConfig, StdioConfig, StdioFraming,
 };
@@ -173,7 +173,7 @@ async fn the_content_length_framing_works_too() {
 #[tokio::test]
 async fn a_missing_server_fails_with_a_typed_error() {
     let transport = ServerConfig::Stdio(StdioConfig {
-        command: "novidia-mcp-does-not-exist".to_string(),
+        command: "ivvo-mcp-does-not-exist".to_string(),
         ..StdioConfig::default()
     })
     .build_transport()

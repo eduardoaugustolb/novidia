@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DEFAULT_REPO="eduardoaugustolb/novidia"
-REPO="${NOVIDIA_GITHUB_REPO:-$DEFAULT_REPO}"
+DEFAULT_REPO="eduardoaugustolb/ivvo"
+REPO="${IVVO_GITHUB_REPO:-$DEFAULT_REPO}"
 TAG=""
-BRANCH="${NOVIDIA_BRANCH:-main}"
+BRANCH="${IVVO_BRANCH:-main}"
 BRANCH_SET=0
 FROM_REPO=""
 SKIP_BACKEND=0
@@ -16,31 +16,31 @@ UNINSTALL_ALL=0
 
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
-BACKEND_DIR="${NOVIDIA_BACKEND_DIR:-$DATA_DIR/novidia/backend}"
-CLI_DIR="${NOVIDIA_CLI_DIR:-$DATA_DIR/novidia/cli}"
+BACKEND_DIR="${IVVO_BACKEND_DIR:-$DATA_DIR/ivvo/backend}"
+CLI_DIR="${IVVO_CLI_DIR:-$DATA_DIR/ivvo/cli}"
 
 usage() {
   cat <<'EOF'
 Uso: ./install-cli.sh [opções]
 
-Instala o cliente CLI interativo (TUI) do Novidia em ~/.local/bin/novidia.
+Instala o cliente CLI interativo (TUI) do Ivvo em ~/.local/bin/ivvo.
 O padrão é o backend e a CLI em Rust: quando disponível, baixa os assets da
-release mais recente (novidia-backend-<tag>-x86_64.tar.gz e
-novidia-cli-<tag>-x86_64.tar.gz); com --branch/--from-repo compila a fonte
+release mais recente (ivvo-backend-<tag>-x86_64.tar.gz e
+ivvo-cli-<tag>-x86_64.tar.gz); com --branch/--from-repo compila a fonte
 com cargo. Antes de instalar a CLI, verifica se o backend local compartilhado
-(~/.local/share/novidia/backend) já está instalado; caso não esteja, baixa e
+(~/.local/share/ivvo/backend) já está instalado; caso não esteja, baixa e
 configura o backend automaticamente.
 
 Também pode ser executado diretamente via curl:
-  curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-cli.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/ivvo/main/install-cli.sh | bash
 
 Opções:
-  --repo <owner/repo>     Repositório GitHub (padrão: eduardoaugustolb/novidia)
+  --repo <owner/repo>     Repositório GitHub (padrão: eduardoaugustolb/ivvo)
   --tag <tag>             Tag específica da release (padrão: release mais recente)
   --branch <branch>       Branch usada ao compilar a fonte (padrão: main; implica build)
   --bin-dir <dir>         Pasta dos comandos instalados (padrão: ~/.local/bin)
-  --backend-dir <dir>     Pasta do backend compartilhado (padrão: ~/.local/share/novidia/backend)
-  --cli-dir <dir>         Pasta dos arquivos da CLI (padrão: ~/.local/share/novidia/cli)
+  --backend-dir <dir>     Pasta do backend compartilhado (padrão: ~/.local/share/ivvo/backend)
+  --cli-dir <dir>         Pasta dos arquivos da CLI (padrão: ~/.local/share/ivvo/cli)
   --from-repo <dir>       Instala a partir de um repositório local (build com cargo)
   --update-backend        Força reinstalação/atualização do backend compartilhado
   --skip-backend          Não verifica nem baixa o backend compartilhado
@@ -127,12 +127,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-CLI_BIN="$BIN_DIR/novidia"
-CLI_ALIAS="$BIN_DIR/novidia-cli"
-BACKEND_WRAPPER="$BIN_DIR/novidia-backend"
+CLI_BIN="$BIN_DIR/ivvo"
+CLI_ALIAS="$BIN_DIR/ivvo-cli"
+BACKEND_WRAPPER="$BIN_DIR/ivvo-backend"
 
 if [[ $UNINSTALL -eq 1 ]]; then
-  echo "Removendo cliente CLI do Novidia..."
+  echo "Removendo cliente CLI do Ivvo..."
   rm -rf "$CLI_DIR" "$CLI_BIN" "$CLI_ALIAS"
   if [[ $UNINSTALL_ALL -eq 1 ]]; then
     echo "Removendo backend compartilhado em $BACKEND_DIR..."
@@ -196,7 +196,7 @@ fi
 # Stage no mesmo filesystem do destino: o .playground preservado
 # entra por rename, sem copiar GBs de perfis do Chromium.
 mkdir -p "$(dirname "$BACKEND_DIR")"
-TMP_DIR="$(mktemp -d "$(dirname "$BACKEND_DIR")/.novidia-install.XXXXXX")"
+TMP_DIR="$(mktemp -d "$(dirname "$BACKEND_DIR")/.ivvo-install.XXXXXX")"
 cleanup() {
   rm -rf "$TMP_DIR"
 }
@@ -225,8 +225,8 @@ ensure_repo_tree() {
   else
     archive_url="https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz"
   fi
-  local archive_file="$TMP_DIR/novidia-src.tar.gz"
-  echo "Baixando arquivos do Novidia de $archive_url..."
+  local archive_file="$TMP_DIR/ivvo-src.tar.gz"
+  echo "Baixando arquivos do Ivvo de $archive_url..."
   download_file "$archive_url" "$archive_file"
   mkdir -p "$SRC_TREE"
   tar -xzf "$archive_file" -C "$SRC_TREE" --strip-components=1
@@ -260,11 +260,11 @@ resolve_release_tag() {
 }
 
 backend_asset_name() {
-  printf 'novidia-backend-%s-x86_64.tar.gz\n' "$1"
+  printf 'ivvo-backend-%s-x86_64.tar.gz\n' "$1"
 }
 
 cli_asset_name() {
-  printf 'novidia-cli-%s-x86_64.tar.gz\n' "$1"
+  printf 'ivvo-cli-%s-x86_64.tar.gz\n' "$1"
 }
 
 # Baixa um asset da release e verifica o SHA-256 (salvo --skip-checksum).
@@ -290,11 +290,11 @@ download_release_asset() {
 }
 
 backend_is_installed() {
-  [[ -x "$BACKEND_DIR/bin/novidia-backend" && -f "$BACKEND_DIR/dashboard/dist/index.html" ]]
+  [[ -x "$BACKEND_DIR/bin/ivvo-backend" && -f "$BACKEND_DIR/dashboard/dist/index.html" ]]
 }
 
 backend_revision_file() {
-  printf '%s/.novidia-source\n' "$BACKEND_DIR"
+  printf '%s/.ivvo-source\n' "$BACKEND_DIR"
 }
 
 # Identifica a revisão que seria instalada sem baixar o código inteiro.
@@ -354,12 +354,12 @@ write_backend_wrapper() {
   cat <<EOF > "$BACKEND_WRAPPER"
 #!/usr/bin/env bash
 set -euo pipefail
-export NOVIDIA_BACKEND_DIR="$BACKEND_DIR"
+export IVVO_BACKEND_DIR="$BACKEND_DIR"
 cd "$BACKEND_DIR"
 if [[ \$# -eq 0 ]]; then
-  exec "$BACKEND_DIR/bin/novidia-backend" serve --all-accounts
+  exec "$BACKEND_DIR/bin/ivvo-backend" serve --all-accounts
 fi
-exec "$BACKEND_DIR/bin/novidia-backend" "\$@"
+exec "$BACKEND_DIR/bin/ivvo-backend" "\$@"
 EOF
   chmod +x "$BACKEND_WRAPPER"
 }
@@ -367,7 +367,7 @@ EOF
 swap_backend_stage() {
   local stage_dir="$1"
   local desired_revision="$2"
-  [[ -n "$stage_dir" && -x "$stage_dir/bin/novidia-backend" ]] || {
+  [[ -n "$stage_dir" && -x "$stage_dir/bin/ivvo-backend" ]] || {
     echo "Stage do backend inválido ($stage_dir); instalação abortada sem tocar em $BACKEND_DIR." >&2
     exit 1
   }
@@ -461,9 +461,9 @@ build_backend_from_source() {
   local stage_dir="$TMP_DIR/backend-stage"
   mkdir -p "$stage_dir/bin"
   local backend_bin
-  backend_bin="$(cargo_release_binary "$SRC_TREE/backend/Cargo.toml" novidia-backend)"
-  cp "$backend_bin" "$stage_dir/bin/novidia-backend"
-  chmod +x "$stage_dir/bin/novidia-backend"
+  backend_bin="$(cargo_release_binary "$SRC_TREE/backend/Cargo.toml" ivvo-backend)"
+  cp "$backend_bin" "$stage_dir/bin/ivvo-backend"
+  chmod +x "$stage_dir/bin/ivvo-backend"
   build_dashboard_into "$SRC_TREE" "$stage_dir"
   if [[ -d "$SRC_TREE/brand" ]]; then
     cp -R "$SRC_TREE/brand" "$stage_dir/brand"
@@ -512,9 +512,9 @@ ensure_backend() {
       mkdir -p "$stage_dir"
       tar -xzf "$asset" -C "$stage_dir"
       # tolera um diretório de topo único dentro do tarball
-      if [[ ! -x "$stage_dir/bin/novidia-backend" ]]; then
+      if [[ ! -x "$stage_dir/bin/ivvo-backend" ]]; then
         local inner
-        inner="$(find "$stage_dir" -maxdepth 2 -path '*/bin/novidia-backend' -type f | head -n 1 || true)"
+        inner="$(find "$stage_dir" -maxdepth 2 -path '*/bin/ivvo-backend' -type f | head -n 1 || true)"
         if [[ -n "$inner" ]]; then
           local inner_root
           inner_root="$(dirname "$(dirname "$inner")")"
@@ -524,8 +524,8 @@ ensure_backend() {
           mv "$moved" "$stage_dir"
         fi
       fi
-      [[ -x "$stage_dir/bin/novidia-backend" ]] || {
-        echo "Asset do backend inválido: bin/novidia-backend ausente." >&2
+      [[ -x "$stage_dir/bin/ivvo-backend" ]] || {
+        echo "Asset do backend inválido: bin/ivvo-backend ausente." >&2
         exit 1
       }
     else
@@ -565,13 +565,13 @@ if [[ "$INSTALL_MODE" == "asset" && $SKIP_BACKEND -eq 0 ]]; then
     download_release_asset "$tag" "$(cli_asset_name "$tag")" "$asset"
     mkdir -p "$CLI_STAGE/extract"
     tar -xzf "$asset" -C "$CLI_STAGE/extract"
-    cli_bin_path="$(find "$CLI_STAGE/extract" -path '*/bin/novidia' -type f | head -n 1 || true)"
+    cli_bin_path="$(find "$CLI_STAGE/extract" -path '*/bin/ivvo' -type f | head -n 1 || true)"
     [[ -n "$cli_bin_path" ]] || {
-      echo "Asset da CLI inválido: bin/novidia ausente." >&2
+      echo "Asset da CLI inválido: bin/ivvo ausente." >&2
       exit 1
     }
-    cp "$cli_bin_path" "$CLI_STAGE/bin/novidia"
-    chmod +x "$CLI_STAGE/bin/novidia"
+    cp "$cli_bin_path" "$CLI_STAGE/bin/ivvo"
+    chmod +x "$CLI_STAGE/bin/ivvo"
   else
     INSTALL_MODE="source"
   fi
@@ -583,9 +583,9 @@ if [[ "$INSTALL_MODE" == "source" || $SKIP_BACKEND -eq 1 ]]; then
     echo "Arquivos da CLI Rust ausentes na fonte." >&2
     exit 1
   }
-  cli_bin_built="$(cargo_release_binary "$SRC_TREE/tui/Cargo.toml" novidia-tui)"
-  cp "$cli_bin_built" "$CLI_STAGE/bin/novidia"
-  chmod +x "$CLI_STAGE/bin/novidia"
+  cli_bin_built="$(cargo_release_binary "$SRC_TREE/tui/Cargo.toml" ivvo-tui)"
+  cp "$cli_bin_built" "$CLI_STAGE/bin/ivvo"
+  chmod +x "$CLI_STAGE/bin/ivvo"
   if [[ -d "$SRC_TREE/brand" ]]; then
     cp -R "$SRC_TREE/brand" "$CLI_STAGE/brand"
   fi
@@ -606,15 +606,15 @@ mkdir -p "$BIN_DIR"
 cat <<EOF > "$CLI_BIN"
 #!/usr/bin/env bash
 set -euo pipefail
-export NOVIDIA_BACKEND_DIR="\${NOVIDIA_BACKEND_DIR:-$BACKEND_DIR}"
-export NOVIDIA_CLI_DIR="\${NOVIDIA_CLI_DIR:-$CLI_DIR}"
-exec "$CLI_DIR/bin/novidia" "\$@"
+export IVVO_BACKEND_DIR="\${IVVO_BACKEND_DIR:-$BACKEND_DIR}"
+export IVVO_CLI_DIR="\${IVVO_CLI_DIR:-$CLI_DIR}"
+exec "$CLI_DIR/bin/ivvo" "\$@"
 EOF
 chmod +x "$CLI_BIN"
 ln -sf "$CLI_BIN" "$CLI_ALIAS"
 
 echo ""
-echo "Cliente CLI do Novidia instalado com sucesso!"
+echo "Cliente CLI do Ivvo instalado com sucesso!"
 echo "  Comando  : $CLI_BIN (alias: $CLI_ALIAS)"
 echo "  CLI dir  : $CLI_DIR"
 if [[ $SKIP_BACKEND -eq 0 ]]; then

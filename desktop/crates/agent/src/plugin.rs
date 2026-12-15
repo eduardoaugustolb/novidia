@@ -1,6 +1,6 @@
 //! Plugin-facing hook that lets plugins register tools on the runtime.
 //!
-//! `novidia-cordis` is still under construction, so this crate owns the
+//! `ivvo-cordis` is still under construction, so this crate owns the
 //! registration surface. The cordis runtime is expected to expose the same
 //! shape through its `SetupContext` (see the crate report for the exact
 //! signatures): a `ToolSetupContext` created from the runtime setup, where

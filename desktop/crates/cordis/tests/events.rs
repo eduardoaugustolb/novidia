@@ -1,6 +1,6 @@
 //! Typed event dispatch, including asynchronous listeners.
 
-use novidia_cordis::{BoxFuture, Event, Plugin, Registry, SetupContext};
+use ivvo_cordis::{BoxFuture, Event, Plugin, Registry, SetupContext};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,7 +31,7 @@ impl Plugin for Listener {
         self.name
     }
 
-    fn setup(&self, ctx: &mut SetupContext) -> novidia_cordis::Result<()> {
+    fn setup(&self, ctx: &mut SetupContext) -> ivvo_cordis::Result<()> {
         let name = self.name;
         let seen = Arc::clone(&self.seen);
         ctx.on(move |ping: &Ping| {
@@ -59,7 +59,7 @@ impl Plugin for AsyncListener {
         "async-listener"
     }
 
-    fn setup(&self, ctx: &mut SetupContext) -> novidia_cordis::Result<()> {
+    fn setup(&self, ctx: &mut SetupContext) -> ivvo_cordis::Result<()> {
         let seen = Arc::clone(&self.seen);
         ctx.on_async(move |ping: &Ping| -> BoxFuture<'static, ()> {
             let payload = ping.0.clone();

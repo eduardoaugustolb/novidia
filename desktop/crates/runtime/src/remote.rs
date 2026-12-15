@@ -8,9 +8,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_host::{HostError, RemoteEventProvider, RemoteEventStream, SessionProvider};
-use novidia_jobs::JobRegistry;
-use novidia_remote::{RemoteEvent, RemoteMethod, RemoteRegistry, RemoteSchema, RemoteService};
+use ivvo_host::{HostError, RemoteEventProvider, RemoteEventStream, SessionProvider};
+use ivvo_jobs::JobRegistry;
+use ivvo_remote::{RemoteEvent, RemoteMethod, RemoteRegistry, RemoteSchema, RemoteService};
 use serde_json::{Value, json};
 
 /// Namespace das sessões.
@@ -90,16 +90,16 @@ impl RemoteService for SessionRemoteService {
         &self,
         method: &str,
         params: Value,
-    ) -> Result<Value, novidia_remote::RemoteError> {
+    ) -> Result<Value, ivvo_remote::RemoteError> {
         match method {
             "list" => {
                 let sessions = self.provider.list().await.map_err(|error| {
-                    novidia_remote::RemoteError::new("session/list-failed", error.to_string())
+                    ivvo_remote::RemoteError::new("session/list-failed", error.to_string())
                 })?;
                 Ok(json!({ "sessions": sessions }))
             }
             "create" => {
-                let request = novidia_host::CreateSessionRequest {
+                let request = ivvo_host::CreateSessionRequest {
                     title: params
                         .get("title")
                         .and_then(Value::as_str)
@@ -114,25 +114,25 @@ impl RemoteService for SessionRemoteService {
                         .map(str::to_owned),
                 };
                 let session = self.provider.create(request).await.map_err(|error| {
-                    novidia_remote::RemoteError::new("session/create-failed", error.to_string())
+                    ivvo_remote::RemoteError::new("session/create-failed", error.to_string())
                 })?;
                 Ok(json!({ "session": session }))
             }
             "get" => {
                 let id = required_id(&params)?;
                 let detail = self.provider.get(&id).await.map_err(|error| {
-                    novidia_remote::RemoteError::new("session/get-failed", error.to_string())
+                    ivvo_remote::RemoteError::new("session/get-failed", error.to_string())
                 })?;
                 Ok(json!({ "session": detail }))
             }
             "cancel" => {
                 let id = required_id(&params)?;
                 let summary = self.provider.cancel(&id).await.map_err(|error| {
-                    novidia_remote::RemoteError::new("session/cancel-failed", error.to_string())
+                    ivvo_remote::RemoteError::new("session/cancel-failed", error.to_string())
                 })?;
                 Ok(json!({ "session": summary }))
             }
-            other => Err(novidia_remote::RemoteError::new(
+            other => Err(ivvo_remote::RemoteError::new(
                 "method/not-found",
                 format!("o método `{other}` não existe no namespace `session`"),
             )),
@@ -212,7 +212,7 @@ impl RemoteService for JobRemoteService {
         &self,
         method: &str,
         params: Value,
-    ) -> Result<Value, novidia_remote::RemoteError> {
+    ) -> Result<Value, ivvo_remote::RemoteError> {
         match method {
             "list" => {
                 let jobs = self.jobs.list().await;
@@ -221,7 +221,7 @@ impl RemoteService for JobRemoteService {
             "get" => {
                 let id = job_id(&params)?;
                 let job = self.jobs.get(&id).await.ok_or_else(|| {
-                    novidia_remote::RemoteError::new(
+                    ivvo_remote::RemoteError::new(
                         "job/not-found",
                         format!("o job `{}` não existe", id.as_str()),
                     )
@@ -237,11 +237,11 @@ impl RemoteService for JobRemoteService {
             "kill" => {
                 let id = job_id(&params)?;
                 self.jobs.kill(&id).await.map_err(|error| {
-                    novidia_remote::RemoteError::new("job/kill-failed", error.to_string())
+                    ivvo_remote::RemoteError::new("job/kill-failed", error.to_string())
                 })?;
                 Ok(json!({ "killed": id.as_str() }))
             }
-            other => Err(novidia_remote::RemoteError::new(
+            other => Err(ivvo_remote::RemoteError::new(
                 "method/not-found",
                 format!("o método `{other}` não existe no namespace `job`"),
             )),
@@ -251,11 +251,11 @@ impl RemoteService for JobRemoteService {
 
 /// Provider dos eventos remotos, alimentado pelos eventos das sessões.
 pub struct RuntimeRemoteEventProvider {
-    receiver: tokio::sync::broadcast::Receiver<novidia_host::SessionEvent>,
+    receiver: tokio::sync::broadcast::Receiver<ivvo_host::SessionEvent>,
 }
 
 impl RuntimeRemoteEventProvider {
-    pub fn new(receiver: tokio::sync::broadcast::Receiver<novidia_host::SessionEvent>) -> Self {
+    pub fn new(receiver: tokio::sync::broadcast::Receiver<ivvo_host::SessionEvent>) -> Self {
         Self { receiver }
     }
 }
@@ -302,7 +302,7 @@ impl RemoteEventProvider for RuntimeRemoteEventProvider {
 pub fn remote_registry(
     provider: Arc<dyn SessionProvider>,
     jobs: Arc<JobRegistry>,
-) -> Result<Arc<RemoteRegistry>, novidia_remote::RegistryError> {
+) -> Result<Arc<RemoteRegistry>, ivvo_remote::RegistryError> {
     let mut registry = RemoteRegistry::new();
     registry.register(
         SESSION_NAMESPACE,
@@ -312,17 +312,17 @@ pub fn remote_registry(
     Ok(Arc::new(registry))
 }
 
-fn required_id(params: &Value) -> Result<String, novidia_remote::RemoteError> {
+fn required_id(params: &Value) -> Result<String, ivvo_remote::RemoteError> {
     params
         .get("id")
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| {
-            novidia_remote::RemoteError::new("params/invalid", "o campo `id` é obrigatório")
+            ivvo_remote::RemoteError::new("params/invalid", "o campo `id` é obrigatório")
         })
 }
 
-fn job_id(params: &Value) -> Result<novidia_jobs::JobId, novidia_remote::RemoteError> {
+fn job_id(params: &Value) -> Result<ivvo_jobs::JobId, ivvo_remote::RemoteError> {
     let id = required_id(params)?;
-    Ok(novidia_jobs::JobId::new(id))
+    Ok(ivvo_jobs::JobId::new(id))
 }

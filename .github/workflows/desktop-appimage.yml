@@ -57,8 +57,8 @@ jobs:
       - name: Enviar AppImage como artefato
         uses: actions/upload-artifact@v4
         with:
-          name: novidia-app-linux-x86_64-appimage
+          name: ivvo-app-linux-x86_64-appimage
           path: |
-            dist/novidia-app-x86_64.AppImage
-            dist/novidia-app-x86_64.AppImage.sha256
+            dist/ivvo-app-x86_64.AppImage
+            dist/ivvo-app-x86_64.AppImage.sha256
           if-no-files-found: error

@@ -1,20 +1,20 @@
 //! Adaptador do runtime para a tool de workflow.
 //!
-//! O crate `novidia-workflow-tools` define a tool `workflow` que executa um
+//! O crate `ivvo-workflow-tools` define a tool `workflow` que executa um
 //! documento de fases (agentes e tools). Este módulo conecta o executor de
 //! workflow ao registro de subagentes real do harness, traduzindo cada etapa
-//! de agente para uma delegação ao [`novidia_subagent::SubagentManager`].
+//! de agente para uma delegação ao [`ivvo_subagent::SubagentManager`].
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_agent::ToolRegistry;
-use novidia_subagent::SubagentManager;
-use novidia_team::workflow::WorkflowExecutor as TeamStepExecutor;
-use novidia_team::{
+use ivvo_agent::ToolRegistry;
+use ivvo_subagent::SubagentManager;
+use ivvo_team::workflow::WorkflowExecutor as TeamStepExecutor;
+use ivvo_team::{
     CancelToken, ContextItem, SubagentOutput, SubagentRequest, SubagentRunner, TeamError,
 };
-use novidia_workflow_tools::{
+use ivvo_workflow_tools::{
     SubagentWorkflowExecutor, TeamWorkflowExecutor, WorkflowTool, WorkflowToolConfig,
 };
 
@@ -36,7 +36,7 @@ impl ManagerSubagentRunner {
 #[async_trait]
 impl SubagentRunner for ManagerSubagentRunner {
     async fn run(&self, request: SubagentRequest) -> Result<SubagentOutput, TeamError> {
-        let options = novidia_subagent::SubagentOptions {
+        let options = ivvo_subagent::SubagentOptions {
             label: Some(request.name.clone()),
             model: request.model.clone(),
             provider: None,

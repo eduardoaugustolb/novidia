@@ -1,8 +1,8 @@
-//! `novidia-agent`: tool registry, agent loop, approvals and compaction.
+//! `ivvo-agent`: tool registry, agent loop, approvals and compaction.
 //!
 //! The crate owns the minimal contracts it consumes (`ChatProvider` and
-//! `SessionSink`) because `novidia-llm`, `novidia-session` and
-//! `novidia-cordis` are still being implemented in parallel. The expected
+//! `SessionSink`) because `ivvo-llm`, `ivvo-session` and
+//! `ivvo-cordis` are still being implemented in parallel. The expected
 //! integration surface is described in the crate report.
 
 pub mod agent_loop;

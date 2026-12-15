@@ -180,7 +180,7 @@ pub fn render(app: &Playground, window: &Window, cx: &mut Context<Playground>) -
     if !app.host_online {
         return root.child(notice_box(
             "Host local offline",
-            "Inicie `novidia serve` para navegar pelos arquivos e buscar código no workspace.",
+            "Inicie `ivvo serve` para navegar pelos arquivos e buscar código no workspace.",
         ));
     }
 

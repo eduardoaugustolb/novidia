@@ -3,28 +3,28 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt;
-use novidia_agent::provider::{ChatRequest as AgentChatRequest, ProviderEvent};
-use novidia_agent::{
+use ivvo_agent::provider::{ChatRequest as AgentChatRequest, ProviderEvent};
+use ivvo_agent::{
     AgentLoop, AgentLoopConfig, ApprovalMode, ApprovalPolicy, ChatMessage, ChatProvider,
     ContentBlock, MemorySession, Role, SessionSink, SharedApprovalMode, ToolCallResult,
     ToolRegistry, shared_approval_mode,
 };
-use novidia_cordis::Registry;
-use novidia_deliverables::DeliverablesRuntime;
-use novidia_host::{
+use ivvo_cordis::Registry;
+use ivvo_deliverables::DeliverablesRuntime;
+use ivvo_host::{
     AgentLauncher, AttachmentEncoding, AttachmentInput, BtwRequest, BtwResponse, EventPublisher,
     Host, HostCapabilities, HostConfig, HostDependencies, HostError, RtkMetricsProvider,
     SettingsStore, UserMessage,
 };
-use novidia_jobs::JobRegistry;
-use novidia_llm::{AdapterConfig, LlmAdapter, NvidiaPlaygroundAdapter};
-use novidia_ptc::{InterpreterRuntime, PtcRuntime, RuntimeConfig as PtcRuntimeConfig};
-use novidia_session::{
+use ivvo_jobs::JobRegistry;
+use ivvo_llm::{AdapterConfig, LlmAdapter, NvidiaPlaygroundAdapter};
+use ivvo_ptc::{InterpreterRuntime, PtcRuntime, RuntimeConfig as PtcRuntimeConfig};
+use ivvo_session::{
     Message as StoreMessage, MessageBlock, MessageRole, SessionState, SessionStore,
 };
-use novidia_skill::SkillCatalog;
-use novidia_tools::{RtkTracker, ToolContext, ToolRegistry as WorkspaceToolRegistry};
-use novidia_workspace::{
+use ivvo_skill::SkillCatalog;
+use ivvo_tools::{RtkTracker, ToolContext, ToolRegistry as WorkspaceToolRegistry};
+use ivvo_workspace::{
     Attachment, AttachmentBudget, AttachmentOrigin, AttachmentStore, Workspace,
 };
 use serde::{Deserialize, Serialize};
@@ -36,8 +36,8 @@ use crate::approvals::{
 };
 use crate::capabilities::{McpSnapshot, host_capabilities, refresh_mcp_snapshot};
 use crate::compaction::{
-    ContextCompactionSink, DEFAULT_MAX_CONTEXT_TOKENS, SessionCompactionService,
-    build_session_command_registry, command_context, default_pruner, session_compactor,
+    ContextCompactionSink, SessionCompactionService, build_session_command_registry,
+    command_context, context_budget_for_model, default_pruner, session_compactor,
 };
 use crate::deliverables::RuntimeDeliverablesProvider;
 use crate::harness_features::{DiffRecorder, HooksConfig, install_harness_middleware};
@@ -293,17 +293,17 @@ pub enum HarnessError {
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
     #[error("session store error: {0}")]
-    Session(#[from] novidia_session::SessionError),
+    Session(#[from] ivvo_session::SessionError),
     #[error("llm adapter error: {0}")]
-    Llm(#[from] novidia_llm::LlmError),
+    Llm(#[from] ivvo_llm::LlmError),
     #[error("skill error: {0}")]
-    Skill(#[from] novidia_skill::SkillError),
+    Skill(#[from] ivvo_skill::SkillError),
     #[error("plugin runtime error: {0}")]
-    Cordis(#[from] novidia_cordis::CordisError),
+    Cordis(#[from] ivvo_cordis::CordisError),
     #[error("tool error: {0}")]
-    Tool(#[from] novidia_tools::ToolError),
+    Tool(#[from] ivvo_tools::ToolError),
     #[error("ptc error: {0}")]
-    Ptc(#[from] novidia_ptc::PtcError),
+    Ptc(#[from] ivvo_ptc::PtcError),
     #[error("host error: {0}")]
     Host(#[from] HostError),
     #[error("plugin setup failed: {0}")]
@@ -325,7 +325,7 @@ pub struct HarnessBuilder {
 impl Default for HarnessBuilder {
     fn default() -> Self {
         Self {
-            home: PathBuf::from(".novidia"),
+            home: ivvo_paths::dot_dir("."),
             profile: "default".to_owned(),
             workspace: PathBuf::from("."),
             nvidia_base: NvidiaPlaygroundAdapter::DEFAULT_BASE_URL.to_owned(),
@@ -416,7 +416,7 @@ impl HarnessBuilder {
         };
 
         let mut workspace_tools = WorkspaceToolRegistry::new();
-        novidia_tools::register_standard_tools_with_aliases(&mut workspace_tools)?;
+        ivvo_tools::register_standard_tools_with_aliases(&mut workspace_tools)?;
         let workspace_tools = Arc::new(workspace_tools);
         let tool_context = ToolContext::new(&self.workspace).await?;
         let agent_tools = ToolRegistry::new();
@@ -499,7 +499,7 @@ impl HarnessBuilder {
         let provider = StoreSessionProvider::new(store.clone(), cancellations.clone())
             .with_approvals(pending.clone())
             .with_diffs(diffs.clone());
-        let session_provider: Arc<dyn novidia_host::SessionProvider> = Arc::new(provider.clone());
+        let session_provider: Arc<dyn ivvo_host::SessionProvider> = Arc::new(provider.clone());
         let remote_events = Arc::new(RuntimeRemoteEventProvider::new(provider.event_receiver()));
         let remote = remote_registry(session_provider, Arc::clone(&jobs))
             .map_err(|error| HarnessError::PluginSetup(error.to_string()))?;
@@ -554,7 +554,9 @@ impl HarnessBuilder {
         schedule
             .start(crate::schedule::DEFAULT_SCHEDULE_TICK)
             .map_err(|error| HarnessError::PluginSetup(error.to_string()))?;
-        let models = Arc::new(ModelProviderImpl::new(Arc::clone(&adapter)));
+        let models = Arc::new(
+            ModelProviderImpl::new(Arc::clone(&adapter)).with_default_model(model.clone()),
+        );
         let dependencies = HostDependencies {
             sessions: Arc::new(provider),
             agent: launcher,
@@ -565,7 +567,7 @@ impl HarnessBuilder {
             schedules: Arc::new(RuntimeScheduleProvider::new(Arc::clone(&schedule))),
             deliverables: Arc::new(RuntimeDeliverablesProvider::new(Arc::clone(&deliverables))),
         };
-        let remote_gateway = novidia_host::RemoteGateway::new(remote, remote_events);
+        let remote_gateway = ivvo_host::RemoteGateway::new(remote, remote_events);
 
         let prototype_tools = build_session_tools(
             &workspace_tools,
@@ -642,7 +644,7 @@ pub struct Harness {
     mcp: Arc<McpRuntime>,
     planner: Arc<PlannerRuntime>,
     capabilities: HostCapabilities,
-    remote_gateway: novidia_host::RemoteGateway,
+    remote_gateway: ivvo_host::RemoteGateway,
     mcp_task: Option<tokio::task::JoinHandle<()>>,
     schedule: Arc<ScheduleRuntime>,
     deliverables: Arc<DeliverablesRuntime>,
@@ -802,7 +804,7 @@ impl Harness {
                 .instance_id()
                 .ok_or_else(|| HarnessError::PluginSetup("host is not started".to_owned()))?
                 .to_owned(),
-            protocol_version: novidia_host::HOST_PROTOCOL_VERSION,
+            protocol_version: ivvo_host::HOST_PROTOCOL_VERSION,
             started_at: self.started_at().unwrap_or_default().to_owned(),
         };
         let parent = path
@@ -846,7 +848,7 @@ impl Harness {
 }
 
 fn default_protocol_version() -> u32 {
-    novidia_host::HOST_PROTOCOL_VERSION
+    ivvo_host::HOST_PROTOCOL_VERSION
 }
 
 fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -965,7 +967,7 @@ impl RuntimeAgentLauncher {
         deliverables: Arc<DeliverablesRuntime>,
         rtk: Arc<RtkTracker>,
     ) -> Self {
-        let spill_dir = workspace_root.join(".novidia").join("spill");
+        let spill_dir = ivvo_paths::dot_dir(&workspace_root).join("spill");
         Self {
             store,
             publisher,
@@ -1111,6 +1113,15 @@ impl RuntimeAgentLauncher {
             ));
             let store_sink: Arc<dyn SessionSink> = sink.clone();
 
+            publisher
+                .publish(
+                    &session_id,
+                    "agent.started",
+                    serde_json::json!({ "messageId": started_message_id }),
+                )
+                .await
+                .ok();
+
             // Comandos de slash são executados antes do loop do agente: uma
             // linha que resolve para um comando não chega ao modelo.
             if let Some(current) = &message {
@@ -1152,14 +1163,6 @@ impl RuntimeAgentLauncher {
                     }
                 }
             }
-            publisher
-                .publish(
-                    &session_id,
-                    "agent.started",
-                    serde_json::json!({ "messageId": started_message_id }),
-                )
-                .await
-                .ok();
             if let Some(current) = &message {
                 spawn_session_title_generation(
                     store.clone(),
@@ -1275,7 +1278,7 @@ impl RuntimeAgentLauncher {
             }
             if let Err(error) = crate::session_extras::register_session_query_tools(
                 &tools,
-                Arc::new(novidia_sessionquery::SessionStoreProvider::new(
+                Arc::new(ivvo_sessionquery::SessionStoreProvider::new(
                     store.clone(),
                 )),
             ) {
@@ -1343,7 +1346,7 @@ impl RuntimeAgentLauncher {
                     .into_iter()
                     .filter_map(|name| skills.get(name))
                     .filter(|skill| skill.invocation.user_invocable)
-                    .map(novidia_skill::render_skill_content)
+                    .map(ivvo_skill::render_skill_content)
                     .collect::<Vec<_>>()
             } else {
                 Vec::new()
@@ -1367,11 +1370,13 @@ impl RuntimeAgentLauncher {
                 }
                 return;
             }
+            let context_budget =
+                context_budget_for_model(provider.model_context_length(&model).await);
             let compaction_sink = Arc::new(ContextCompactionSink::new(
                 store_sink,
                 default_pruner(),
                 Arc::clone(&compaction_service),
-                DEFAULT_MAX_CONTEXT_TOKENS,
+                context_budget,
             ));
             let mut context_sink = crate::context::ContextSessionSink::new(
                 compaction_sink,
@@ -1386,7 +1391,7 @@ impl RuntimeAgentLauncher {
                 state
                     .current_goal_id
                     .and_then(|id| state.goals.iter().find(|goal| goal.id == id))
-                    .filter(|goal| matches!(goal.status, novidia_planner::GoalStatus::Active))
+                    .filter(|goal| matches!(goal.status, ivvo_planner::GoalStatus::Active))
                     .map(crate::planner::goal_context)
             };
             let loop_instance = AgentLoop::new(
@@ -1404,6 +1409,10 @@ impl RuntimeAgentLauncher {
             });
             let cancellation = loop_instance.cancellation_token();
             cancellations.register(&session_id, cancellation.clone());
+            publisher
+                .publish(&session_id, "agent.ready", serde_json::json!({}))
+                .await
+                .ok();
             let monitor = cancellation.clone();
             let monitored = tokio::spawn(async move { monitor.cancelled().await });
             let result = loop_instance.run().await;
@@ -1512,7 +1521,7 @@ impl AgentLauncher for RuntimeAgentLauncher {
             .open_session(session_id)
             .await
             .map_err(|error| match error {
-                novidia_session::SessionError::SessionNotFound(id) => HostError::NotFound(id),
+                ivvo_session::SessionError::SessionNotFound(id) => HostError::NotFound(id),
                 other => HostError::Internal(other.to_string()),
             })?;
 
@@ -1576,7 +1585,7 @@ fn store_message_to_chat(message: &StoreMessage) -> ChatMessage {
                 name,
                 arguments,
             } => ContentBlock::ToolCall {
-                call: novidia_agent::types::ToolCall::new(call_id, name, arguments.clone()),
+                call: ivvo_agent::types::ToolCall::new(call_id, name, arguments.clone()),
             },
             MessageBlock::ToolResult {
                 call_id,
@@ -1604,13 +1613,13 @@ fn resolve_tool_timeout(
     if let Some(timeout) = explicit {
         return timeout.max(std::time::Duration::from_millis(100));
     }
-    if let Ok(raw) = std::env::var("NOVIDIA_TOOL_TIMEOUT_MS")
+    if let Ok(raw) = ivvo_paths::var("IVVO_TOOL_TIMEOUT_MS")
         && let Ok(ms) = raw.trim().parse::<u64>()
         && ms >= 100
     {
         return std::time::Duration::from_millis(ms);
     }
-    if let Ok(raw) = std::env::var("NOVIDIA_TOOL_TIMEOUT_SECS")
+    if let Ok(raw) = ivvo_paths::var("IVVO_TOOL_TIMEOUT_SECS")
         && let Ok(secs) = raw.trim().parse::<u64>()
         && secs >= 1
     {

@@ -1,4 +1,4 @@
-//! `novidia-host`: servidor local do harness NOVIDIA.
+//! `ivvo-host`: servidor local do harness Ivvo.
 //!
 //! O host expõe as sessões do harness para a UI nativa via HTTP + SSE, em
 //! `127.0.0.1`, com porta efêmera por padrão. A credencial é aleatória por
@@ -8,7 +8,7 @@
 //! As integrações (sessões, agent loop, modelos e aprovações) são traits
 //! locais ([`SessionProvider`], [`AgentLauncher`], [`ModelProvider`] e
 //! [`ApprovalProvider`]), com implementações default em memória. Os crates
-//! `novidia-session`, `novidia-agent` e `novidia-llm` ainda não expõem APIs,
+//! `ivvo-session`, `ivvo-agent` e `ivvo-llm` ainda não expõem APIs,
 //! então a integração definitiva fica a cargo de quem os construir.
 //!
 //! Além das rotas de sessão, o host expõe o workspace de arquivos

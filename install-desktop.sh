@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DEFAULT_REPO="eduardoaugustolb/novidia"
-REPO="${NOVIDIA_GITHUB_REPO:-$DEFAULT_REPO}"
-ASSET_NAME="novidia-app-x86_64.AppImage"
+DEFAULT_REPO="eduardoaugustolb/ivvo"
+REPO="${IVVO_GITHUB_REPO:-$DEFAULT_REPO}"
+ASSET_NAME="ivvo-app-x86_64.AppImage"
 TAG=""
-BRANCH="${NOVIDIA_BRANCH:-main}"
+BRANCH="${IVVO_BRANCH:-main}"
 BRANCH_SET=0
 FROM_FILE=""
 FROM_REPO=""
@@ -18,27 +18,27 @@ UNINSTALL_ALL=0
 
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
-BACKEND_DIR="${NOVIDIA_BACKEND_DIR:-$DATA_DIR/novidia/backend}"
+BACKEND_DIR="${IVVO_BACKEND_DIR:-$DATA_DIR/ivvo/backend}"
 
 usage() {
   cat <<'EOF'
 Uso: ./install-desktop.sh [opções]
 
-Instala o cliente Desktop nativo (AppImage) do Novidia. Antes de instalar,
-verifica se o backend local compartilhado (~/.local/share/novidia/backend) já
+Instala o cliente Desktop nativo (AppImage) do Ivvo. Antes de instalar,
+verifica se o backend local compartilhado (~/.local/share/ivvo/backend) já
 está instalado; caso não esteja, baixa e configura o backend automaticamente.
 O backend é o binário Rust: por padrão baixa o asset da release mais recente;
 com --branch/--from-repo compila a fonte com cargo.
 
 Também pode ser executado diretamente via curl:
-  curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-desktop.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/ivvo/main/install-desktop.sh | bash
 
 Opções:
-  --repo <owner/repo>     Repositório GitHub (padrão: eduardoaugustolb/novidia)
+  --repo <owner/repo>     Repositório GitHub (padrão: eduardoaugustolb/ivvo)
   --tag <tag>             Tag específica da release/código (padrão: latest/main)
   --branch <branch>       Branch usada ao compilar o backend da fonte (padrão: main; implica build)
   --bin-dir <dir>         Pasta de instalação dos executáveis (padrão: ~/.local/bin)
-  --backend-dir <dir>     Pasta do backend compartilhado (padrão: ~/.local/share/novidia/backend)
+  --backend-dir <dir>     Pasta do backend compartilhado (padrão: ~/.local/share/ivvo/backend)
   --from-file <path>      Instala o AppImage a partir de um arquivo local
   --from-repo <dir>       Usa um repositório local como fonte do backend em vez de baixar
   --update-backend        Força reinstalação/atualização do backend compartilhado
@@ -126,16 +126,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-APPIMAGE_DEST="$BIN_DIR/novidia-app.AppImage"
-SYMLINK_DEST="$BIN_DIR/novidia-app"
-BACKEND_WRAPPER="$BIN_DIR/novidia-backend"
+APPIMAGE_DEST="$BIN_DIR/ivvo-app.AppImage"
+SYMLINK_DEST="$BIN_DIR/ivvo-app"
+BACKEND_WRAPPER="$BIN_DIR/ivvo-backend"
 APPLICATIONS_DIR="$DATA_DIR/applications"
-DESKTOP_DEST="$APPLICATIONS_DIR/novidia.desktop"
+DESKTOP_DEST="$APPLICATIONS_DIR/ivvo.desktop"
 ICON_DIR="$DATA_DIR/icons/hicolor/512x512/apps"
-ICON_DEST="$ICON_DIR/novidia.png"
+ICON_DEST="$ICON_DIR/ivvo.png"
 
 if [[ $UNINSTALL -eq 1 ]]; then
-  echo "Removendo cliente Desktop do Novidia..."
+  echo "Removendo cliente Desktop do Ivvo..."
   rm -f "$APPIMAGE_DEST" "$SYMLINK_DEST" "$DESKTOP_DEST" "$ICON_DEST"
   if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APPLICATIONS_DIR" >/dev/null 2>&1 || true
@@ -209,7 +209,7 @@ fi
 # Stage no mesmo filesystem do destino: o .playground preservado
 # entra por rename, sem copiar GBs de perfis do Chromium.
 mkdir -p "$(dirname "$BACKEND_DIR")"
-TMP_DIR="$(mktemp -d "$(dirname "$BACKEND_DIR")/.novidia-install.XXXXXX")"
+TMP_DIR="$(mktemp -d "$(dirname "$BACKEND_DIR")/.ivvo-install.XXXXXX")"
 cleanup() {
   rm -rf "$TMP_DIR"
 }
@@ -238,8 +238,8 @@ ensure_repo_tree() {
   else
     archive_url="https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz"
   fi
-  local archive_file="$TMP_DIR/novidia-src.tar.gz"
-  echo "Baixando arquivos do Novidia de $archive_url..."
+  local archive_file="$TMP_DIR/ivvo-src.tar.gz"
+  echo "Baixando arquivos do Ivvo de $archive_url..."
   download_file "$archive_url" "$archive_file"
   mkdir -p "$SRC_TREE"
   tar -xzf "$archive_file" -C "$SRC_TREE" --strip-components=1
@@ -273,11 +273,11 @@ resolve_release_tag() {
 }
 
 backend_asset_name() {
-  printf 'novidia-backend-%s-x86_64.tar.gz\n' "$1"
+  printf 'ivvo-backend-%s-x86_64.tar.gz\n' "$1"
 }
 
 cli_asset_name() {
-  printf 'novidia-cli-%s-x86_64.tar.gz\n' "$1"
+  printf 'ivvo-cli-%s-x86_64.tar.gz\n' "$1"
 }
 
 # Baixa um asset da release e verifica o SHA-256 (salvo --skip-checksum).
@@ -303,11 +303,11 @@ download_release_asset() {
 }
 
 backend_is_installed() {
-  [[ -x "$BACKEND_DIR/bin/novidia-backend" && -f "$BACKEND_DIR/dashboard/dist/index.html" ]]
+  [[ -x "$BACKEND_DIR/bin/ivvo-backend" && -f "$BACKEND_DIR/dashboard/dist/index.html" ]]
 }
 
 backend_revision_file() {
-  printf '%s/.novidia-source\n' "$BACKEND_DIR"
+  printf '%s/.ivvo-source\n' "$BACKEND_DIR"
 }
 
 # Identifica a revisão que seria instalada sem baixar o código inteiro.
@@ -367,12 +367,12 @@ write_backend_wrapper() {
   cat <<EOF > "$BACKEND_WRAPPER"
 #!/usr/bin/env bash
 set -euo pipefail
-export NOVIDIA_BACKEND_DIR="$BACKEND_DIR"
+export IVVO_BACKEND_DIR="$BACKEND_DIR"
 cd "$BACKEND_DIR"
 if [[ \$# -eq 0 ]]; then
-  exec "$BACKEND_DIR/bin/novidia-backend" serve --all-accounts
+  exec "$BACKEND_DIR/bin/ivvo-backend" serve --all-accounts
 fi
-exec "$BACKEND_DIR/bin/novidia-backend" "\$@"
+exec "$BACKEND_DIR/bin/ivvo-backend" "\$@"
 EOF
   chmod +x "$BACKEND_WRAPPER"
 }
@@ -380,7 +380,7 @@ EOF
 swap_backend_stage() {
   local stage_dir="$1"
   local desired_revision="$2"
-  [[ -n "$stage_dir" && -x "$stage_dir/bin/novidia-backend" ]] || {
+  [[ -n "$stage_dir" && -x "$stage_dir/bin/ivvo-backend" ]] || {
     echo "Stage do backend inválido ($stage_dir); instalação abortada sem tocar em $BACKEND_DIR." >&2
     exit 1
   }
@@ -474,9 +474,9 @@ build_backend_from_source() {
   local stage_dir="$TMP_DIR/backend-stage"
   mkdir -p "$stage_dir/bin"
   local backend_bin
-  backend_bin="$(cargo_release_binary "$SRC_TREE/backend/Cargo.toml" novidia-backend)"
-  cp "$backend_bin" "$stage_dir/bin/novidia-backend"
-  chmod +x "$stage_dir/bin/novidia-backend"
+  backend_bin="$(cargo_release_binary "$SRC_TREE/backend/Cargo.toml" ivvo-backend)"
+  cp "$backend_bin" "$stage_dir/bin/ivvo-backend"
+  chmod +x "$stage_dir/bin/ivvo-backend"
   build_dashboard_into "$SRC_TREE" "$stage_dir"
   if [[ -d "$SRC_TREE/brand" ]]; then
     cp -R "$SRC_TREE/brand" "$stage_dir/brand"
@@ -525,9 +525,9 @@ ensure_backend() {
       mkdir -p "$stage_dir"
       tar -xzf "$asset" -C "$stage_dir"
       # tolera um diretório de topo único dentro do tarball
-      if [[ ! -x "$stage_dir/bin/novidia-backend" ]]; then
+      if [[ ! -x "$stage_dir/bin/ivvo-backend" ]]; then
         local inner
-        inner="$(find "$stage_dir" -maxdepth 2 -path '*/bin/novidia-backend' -type f | head -n 1 || true)"
+        inner="$(find "$stage_dir" -maxdepth 2 -path '*/bin/ivvo-backend' -type f | head -n 1 || true)"
         if [[ -n "$inner" ]]; then
           local inner_root
           inner_root="$(dirname "$(dirname "$inner")")"
@@ -537,8 +537,8 @@ ensure_backend() {
           mv "$moved" "$stage_dir"
         fi
       fi
-      [[ -x "$stage_dir/bin/novidia-backend" ]] || {
-        echo "Asset do backend inválido: bin/novidia-backend ausente." >&2
+      [[ -x "$stage_dir/bin/ivvo-backend" ]] || {
+        echo "Asset do backend inválido: bin/ivvo-backend ausente." >&2
         exit 1
       }
     else
@@ -616,8 +616,8 @@ if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
 
-if (cd "$TMP_DIR" && "$APPIMAGE_DEST" --appimage-extract novidia.png >/dev/null 2>&1) && [[ -f "$TMP_DIR/squashfs-root/novidia.png" ]]; then
-  cp "$TMP_DIR/squashfs-root/novidia.png" "$ICON_DEST"
+if (cd "$TMP_DIR" && "$APPIMAGE_DEST" --appimage-extract ivvo.png >/dev/null 2>&1) && [[ -f "$TMP_DIR/squashfs-root/ivvo.png" ]]; then
+  cp "$TMP_DIR/squashfs-root/ivvo.png" "$ICON_DEST"
 elif [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/brand/icon-512.png" ]]; then
   cp "$SCRIPT_DIR/brand/icon-512.png" "$ICON_DEST"
 elif [[ -f "$BACKEND_DIR/brand/icon-512.png" ]]; then
@@ -631,12 +631,12 @@ echo "Criando entrada .desktop em $DESKTOP_DEST..."
 cat <<EOF > "$DESKTOP_DEST"
 [Desktop Entry]
 Type=Application
-Name=Novidia
-Comment=Aplicativo desktop nativo do Novidia
-Exec=env NOVIDIA_BACKEND_DIR=$BACKEND_DIR $APPIMAGE_DEST %U
+Name=Ivvo
+Comment=Aplicativo desktop nativo do Ivvo
+Exec=env IVVO_BACKEND_DIR=$BACKEND_DIR $APPIMAGE_DEST %U
 Icon=$ICON_DEST
 Categories=Development;Utility;
-StartupWMClass=novidia
+StartupWMClass=ivvo
 Terminal=false
 EOF
 chmod 644 "$DESKTOP_DEST"
@@ -652,7 +652,7 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "Cliente Desktop do Novidia instalado com sucesso!"
+echo "Cliente Desktop do Ivvo instalado com sucesso!"
 echo "  AppImage : $APPIMAGE_DEST"
 echo "  Atalho   : $DESKTOP_DEST"
 echo "  Ícone    : $ICON_DEST"

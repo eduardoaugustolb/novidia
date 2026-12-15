@@ -220,7 +220,7 @@ impl HttpTransport {
                     }
                     Err(error) => {
                         tracing::debug!(
-                            target: "novidia_mcp::http",
+                            target: "ivvo_mcp::http",
                             "ignoring SSE event that is not JSON-RPC: {error}"
                         );
                     }

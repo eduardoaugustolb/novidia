@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use novidia_agent::{CancellationToken, ToolContext, ToolRegistry};
-use novidia_runtime::planner::PlannerRuntime;
+use ivvo_agent::{CancellationToken, ToolContext, ToolRegistry};
+use ivvo_runtime::planner::PlannerRuntime;
 use serde_json::json;
 
 #[tokio::test]
@@ -40,7 +40,7 @@ async fn as_tools_do_planner_atualizam_o_estado_compartilhado() {
     let state = runtime.state();
     assert_eq!(
         state.todos.items()[0].status,
-        novidia_planner::TodoStatus::InProgress
+        ivvo_planner::TodoStatus::InProgress
     );
 
     let goal = tools.get("set_goal").expect("a tool de objetivo existe");

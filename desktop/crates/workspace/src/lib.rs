@@ -1,4 +1,4 @@
-//! Área de trabalho do agente do NOVIDIA Harness.
+//! Área de trabalho do agente do Ivvo Harness.
 //!
 //! O crate oferece quatro serviços sobre uma única árvore de diretórios:
 //!

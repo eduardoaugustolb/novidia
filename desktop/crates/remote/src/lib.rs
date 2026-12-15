@@ -1,4 +1,4 @@
-//! `novidia-remote`: subsistema de protocolo remoto tipado do NOVIDIA Harness.
+//! `ivvo-remote`: subsistema de protocolo remoto tipado do Ivvo Harness.
 //!
 //! O crate porta a semântica do subsistema remoto do `deepseek-harness`
 //! (o grupo `packages/typert` mais `packages/api/remotes` e
@@ -52,9 +52,9 @@
 //!
 //! # Lacunas de integração
 //!
-//! O `novidia-host` ainda não expõe as rotas `/remote/call` e
+//! O `ivvo-host` ainda não expõe as rotas `/remote/call` e
 //! `/remote/events`; expor o gateway remoto no host exige editar o crate
-//! `novidia-host`, fora do escopo deste crate. O contrato de rede está
+//! `ivvo-host`, fora do escopo deste crate. O contrato de rede está
 //! definido em [`client`].
 
 #![warn(missing_docs)]

@@ -302,7 +302,7 @@ impl HostDependencies {
     ///
     /// O agent default é um loop de eco: ele publica `agent.started`,
     /// `assistant.delta` e `agent.done`. Deve ser substituído pela integração
-    /// com `novidia-agent`/`novidia-llm` quando esses crates existirem.
+    /// com `ivvo-agent`/`ivvo-llm` quando esses crates existirem.
     pub fn in_memory() -> Self {
         let provider = Arc::new(InMemorySessionProvider::new());
         let publisher: Arc<dyn EventPublisher> = provider.clone();
@@ -678,7 +678,7 @@ impl ModelProvider for InMemoryModels {
             return Ok(vec![ModelInfo {
                 id: "default".to_string(),
                 name: "Default".to_string(),
-                provider: "novidia".to_string(),
+                provider: "ivvo".to_string(),
                 default_model: true,
             }]);
         }

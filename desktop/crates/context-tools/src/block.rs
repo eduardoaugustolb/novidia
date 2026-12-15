@@ -1,14 +1,14 @@
 //! Bloco de contexto pronto para o modelo.
 
-use novidia_agent::types::{ChatMessage, ContentBlock, Role};
-use novidia_team::context::{ContextItem, ContextItemKind};
+use ivvo_agent::types::{ChatMessage, ContentBlock, Role};
+use ivvo_team::context::{ContextItem, ContextItemKind};
 use serde_json::Value;
 
 /// Um bloco de contexto produzido por este crate.
 ///
-/// O bloco é agnóstico em relação ao transporte: o `novidia-runtime` pode
-/// convertê-lo em um [`ContextItem`] do `novidia-team` (para o
-/// [`ContextBuilder`]) ou em uma [`ChatMessage`] do `novidia-agent`.
+/// O bloco é agnóstico em relação ao transporte: o `ivvo-runtime` pode
+/// convertê-lo em um [`ContextItem`] do `ivvo-team` (para o
+/// [`ContextBuilder`]) ou em uma [`ChatMessage`] do `ivvo-agent`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContextBlock {
     /// Natureza do bloco (usada pelo orçamento do contexto).
@@ -47,7 +47,7 @@ impl ContextBlock {
         self
     }
 
-    /// Converte o bloco em um item de contexto do `novidia-team`.
+    /// Converte o bloco em um item de contexto do `ivvo-team`.
     #[must_use]
     pub fn into_context_item(self) -> ContextItem {
         let mut item = ContextItem::new(self.kind, self.content);
@@ -60,7 +60,7 @@ impl ContextBlock {
         item
     }
 
-    /// Converte o bloco em uma mensagem de usuário para o `novidia-agent`.
+    /// Converte o bloco em uma mensagem de usuário para o `ivvo-agent`.
     ///
     /// O texto é envolvido em `<system-reminder>`, como no harness original.
     #[must_use]

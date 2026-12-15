@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use common::FakeProvider;
-use novidia_agent::{
+use ivvo_agent::{
     ChatMessage, ChatProvider, CompactionConfig, Compactor, MemorySession, ProviderEvent,
     SessionSink, Summarizer,
 };
@@ -19,7 +19,7 @@ impl Summarizer for FixedSummarizer {
     async fn summarize(
         &self,
         _messages: &[ChatMessage],
-    ) -> Result<String, novidia_agent::CompactionError> {
+    ) -> Result<String, ivvo_agent::CompactionError> {
         Ok("resumo do histórico".to_owned())
     }
 }
@@ -133,26 +133,26 @@ fn arguments_are_validated_against_the_schema() {
         "additionalProperties": false
     });
 
-    let error = novidia_agent::parse_tool_arguments("read", r#"{"depth": 9}"#, &schema)
+    let error = ivvo_agent::parse_tool_arguments("read", r#"{"depth": 9}"#, &schema)
         .expect_err("missing required field");
     assert!(error.to_string().contains("path"));
     assert!(error.to_string().contains("obrigatório"));
 
     let error =
-        novidia_agent::parse_tool_arguments("read", r#"{"path": "a", "depth": 9}"#, &schema)
+        ivvo_agent::parse_tool_arguments("read", r#"{"path": "a", "depth": 9}"#, &schema)
             .expect_err("value out of range");
     assert!(error.to_string().contains("máximo"));
 
     let error =
-        novidia_agent::parse_tool_arguments("read", r#"{"path": "a", "extra": 1}"#, &schema)
+        ivvo_agent::parse_tool_arguments("read", r#"{"path": "a", "extra": 1}"#, &schema)
             .expect_err("additional property rejected");
     assert!(error.to_string().contains("não permitido"));
 
-    let error = novidia_agent::parse_tool_arguments("read", "não é json", &schema)
+    let error = ivvo_agent::parse_tool_arguments("read", "não é json", &schema)
         .expect_err("invalid json rejected");
     assert!(error.to_string().contains("JSON"));
 
-    let value = novidia_agent::parse_tool_arguments("read", r#"{"path": "ok"}"#, &schema)
+    let value = ivvo_agent::parse_tool_arguments("read", r#"{"path": "ok"}"#, &schema)
         .expect("valid arguments");
     assert_eq!(value, json!({ "path": "ok" }));
 }
@@ -170,17 +170,17 @@ async fn compaction_never_splits_tool_call_and_result_pairs() {
         .expect("append");
     session
         .append(ChatMessage::new(
-            novidia_agent::Role::Assistant,
-            vec![novidia_agent::ContentBlock::ToolCall {
-                call: novidia_agent::ToolCall::new("c1", "read_file", json!({"path": "a.rs"})),
+            ivvo_agent::Role::Assistant,
+            vec![ivvo_agent::ContentBlock::ToolCall {
+                call: ivvo_agent::ToolCall::new("c1", "read_file", json!({"path": "a.rs"})),
             }],
         ))
         .await
         .expect("append");
     session
-        .append(ChatMessage::tool_result(novidia_agent::ToolCallResult::success(
+        .append(ChatMessage::tool_result(ivvo_agent::ToolCallResult::success(
             "c1",
-            vec![novidia_agent::ContentBlock::text("conteudo")],
+            vec![ivvo_agent::ContentBlock::text("conteudo")],
         )))
         .await
         .expect("append");
@@ -201,13 +201,13 @@ async fn compaction_never_splits_tool_call_and_result_pairs() {
     assert!(outcome.compacted);
     let msgs = session.messages();
     assert_eq!(msgs.len(), 3);
-    assert_eq!(msgs[1].role, novidia_agent::Role::Assistant);
-    assert_eq!(msgs[2].role, novidia_agent::Role::Tool);
+    assert_eq!(msgs[1].role, ivvo_agent::Role::Assistant);
+    assert_eq!(msgs[2].role, ivvo_agent::Role::Tool);
 }
 
 #[tokio::test]
 async fn overflow_summary_keeps_turn_instructions_out_of_storage_and_in_retry() {
-    use novidia_agent::{AgentLoop, AgentLoopConfig, ApprovalPolicy, ProviderError};
+    use ivvo_agent::{AgentLoop, AgentLoopConfig, ApprovalPolicy, ProviderError};
 
     let session = MemorySession::new();
     for text in ["Anterior", "Pedido atual"] {

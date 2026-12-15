@@ -1,5 +1,5 @@
 use chrono::{DateTime, FixedOffset, Local, NaiveDate};
-use novidia_context_tools::{ContextRuntime, format_duration, format_timestamp};
+use ivvo_context_tools::{ContextRuntime, format_duration, format_timestamp};
 
 /// Constrói um `DateTime<Local>` com deslocamento fixo a partir do horário
 /// local de parede desejado.
@@ -33,7 +33,7 @@ async fn bloco_de_tempo_mostra_fuso_e_duracao_da_sessao() {
 
     let runtime = ContextRuntime::new(std::env::temp_dir())
         .with_session_started_at(started)
-        .with_time_config(novidia_context_tools::TimeContextConfig {
+        .with_time_config(ivvo_context_tools::TimeContextConfig {
             time_zone: Some("UTC".to_owned()),
         });
 

@@ -1,4 +1,4 @@
-use novidia_backend::supervisor::{
+use ivvo_backend::supervisor::{
     CoreProcess, SpawnContext, SpawnFuture, Supervisor, SupervisorOptions,
 };
 use std::sync::{Arc, Mutex};
@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 fn fake_spawn(
     calls: Arc<Mutex<Vec<i64>>>,
     fail_after: Option<i64>,
-) -> novidia_backend::supervisor::SpawnCoreFn {
+) -> ivvo_backend::supervisor::SpawnCoreFn {
     Arc::new(move |ctx: SpawnContext| -> SpawnFuture {
         let calls = calls.clone();
         Box::pin(async move {
@@ -39,11 +39,11 @@ fn fake_spawn(
 }
 
 fn supervisor_with(
-    spawn: novidia_backend::supervisor::SpawnCoreFn,
+    spawn: ivvo_backend::supervisor::SpawnCoreFn,
     validate_fails: bool,
 ) -> Arc<Supervisor> {
     Supervisor::new(SupervisorOptions {
-        dashboard_dir: std::path::PathBuf::from("/tmp/novidia-supervisor-test"),
+        dashboard_dir: std::path::PathBuf::from("/tmp/ivvo-supervisor-test"),
         spawn_core: spawn,
         build_dashboard: Arc::new(|| Box::pin(async { Ok(()) })),
         validate_core: Some(Arc::new(move || {
@@ -79,7 +79,7 @@ async fn start_sobe_geracao_1_e_restart_all_avanca_sem_respawn_no_dashboard() {
     assert_eq!(*calls.lock().unwrap(), vec![1, 2]);
     let status = sup.status();
     assert_eq!(status.generation, 2);
-    assert_eq!(status.status, novidia_backend::supervisor::RestartPhase::Idle);
+    assert_eq!(status.status, ivvo_backend::supervisor::RestartPhase::Idle);
     assert!(status.last_completed_at.is_some());
 
     sup.close().await;
@@ -89,7 +89,7 @@ async fn start_sobe_geracao_1_e_restart_all_avanca_sem_respawn_no_dashboard() {
 async fn dashboard_assets_do_supervisor_tem_content_type() {
     // O supervisor é quem serve o painel publicamente; sem Content-Type +
     // nosniff o navegador mostrava o HTML como texto puro.
-    let dir = std::env::temp_dir().join(format!("novidia-sup-dash-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ivvo-sup-dash-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("assets")).unwrap();
     std::fs::write(dir.join("index.html"), "<!doctype html><title>painel</title>").unwrap();
@@ -106,16 +106,16 @@ async fn dashboard_assets_do_supervisor_tem_content_type() {
         public_origin: Some("http://127.0.0.1:8788".to_string()),
     });
 
-    let get = |path: &str| novidia_backend::http::types::HttpRequest {
+    let get = |path: &str| ivvo_backend::http::types::HttpRequest {
         method: "GET".to_string(),
         url: format!("http://127.0.0.1:8788{path}"),
         path: path.to_string(),
         query: Vec::new(),
         headers: vec![("host".to_string(), "127.0.0.1:8788".to_string())],
         body: Vec::new(),
-        signal: novidia_backend::proxy::signal::AbortSignal::new(),
+        signal: ivvo_backend::proxy::signal::AbortSignal::new(),
     };
-    let content_type = |resp: &novidia_backend::http::types::HttpResponse| {
+    let content_type = |resp: &ivvo_backend::http::types::HttpResponse| {
         resp.headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
@@ -137,7 +137,7 @@ async fn dashboard_assets_do_supervisor_tem_content_type() {
 async fn falha_no_build_do_dashboard_retorna_erro_sem_travar_nem_respawn() {
     let calls: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
     let sup = Supervisor::new(SupervisorOptions {
-        dashboard_dir: std::path::PathBuf::from("/tmp/novidia-supervisor-test"),
+        dashboard_dir: std::path::PathBuf::from("/tmp/ivvo-supervisor-test"),
         spawn_core: fake_spawn(calls.clone(), None),
         build_dashboard: Arc::new(|| Box::pin(async { Err("build simulado falhou".to_string()) })),
         validate_core: None,

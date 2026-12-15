@@ -1,7 +1,7 @@
 //! Tools model-facing do subsistema de subagentes.
 
 use async_trait::async_trait;
-use novidia_agent::{Registration, Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
+use ivvo_agent::{Registration, Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
 use serde_json::{Value, json};
 
 use crate::error::SubagentError;
@@ -427,7 +427,7 @@ impl Tool for SubagentWaitTool {
     }
 }
 
-/// Registra as cinco tools de subagente em um registry do `novidia-agent`.
+/// Registra as cinco tools de subagente em um registry do `ivvo-agent`.
 ///
 /// Os handles de [`Registration`] devem ser mantidos vivos: ao descartá-los a
 /// tool continua registrada até que [`Registration::unregister`] seja chamado.
@@ -435,7 +435,7 @@ pub fn register_subagent_tools(
     registry: &ToolRegistry,
     manager: SubagentManager,
     parent_id: &str,
-) -> Result<Vec<Registration>, novidia_agent::ToolRegistryError> {
+) -> Result<Vec<Registration>, ivvo_agent::ToolRegistryError> {
     let registrations = vec![
         registry.register(std::sync::Arc::new(DelegateTool::new(
             manager.clone(),

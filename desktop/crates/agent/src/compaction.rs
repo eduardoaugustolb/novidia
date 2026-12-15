@@ -190,7 +190,9 @@ impl Compactor {
             });
         }
 
-        self.compact(session, history, provider).await
+        // Só materializa a cópia mutável depois que o orçamento estourou.
+        self.compact(session, history.iter().cloned().collect(), provider)
+            .await
     }
 
     /// Compacts the session unconditionally.

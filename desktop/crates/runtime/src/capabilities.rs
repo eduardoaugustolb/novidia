@@ -7,15 +7,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use novidia_host::{
+use ivvo_host::{
     HostCapabilities, McpProvider, McpServerInfo, McpStatus, McpTransport, PlannerGoal,
     PlannerGoalMetric, PlannerPlan, PlannerPlanStep, PlannerPriority, PlannerProvider,
     PlannerStateResponse, PlannerStatus, PlannerTodo,
 };
-use novidia_host::{SkillInfo, SkillProvider, ToolCatalogProvider, ToolInfo};
-use novidia_planner::{GoalStatus, Priority, TodoStatus};
-use novidia_skill::SkillCatalog;
-use novidia_tools::ToolRegistry as WorkspaceToolRegistry;
+use ivvo_host::{SkillInfo, SkillProvider, ToolCatalogProvider, ToolInfo};
+use ivvo_planner::{GoalStatus, Priority, TodoStatus};
+use ivvo_skill::SkillCatalog;
+use ivvo_tools::ToolRegistry as WorkspaceToolRegistry;
 
 use crate::mcp::McpRuntime;
 use crate::planner::PlannerRuntime;
@@ -166,7 +166,7 @@ fn session_tools() -> Vec<ToolInfo> {
 
 /// Tools do planner, compartilhadas entre o agente e a UI nativa.
 fn planner_tools(planner: &PlannerRuntime) -> Vec<ToolInfo> {
-    novidia_planner::tools::tool_schemas()
+    ivvo_planner::tools::tool_schemas()
         .into_iter()
         .map(|schema| ToolInfo {
             name: schema.name,
@@ -272,7 +272,7 @@ fn server_tools(server: &str, tools: &[String]) -> Vec<ToolInfo> {
     tools
         .iter()
         .map(|tool| ToolInfo {
-            name: novidia_mcp::hash::public_tool_name(server, tool),
+            name: ivvo_mcp::hash::public_tool_name(server, tool),
             description: String::new(),
             source: format!("mcp:{server}"),
         })

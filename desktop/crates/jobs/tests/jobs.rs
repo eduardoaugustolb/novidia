@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use novidia_jobs::{JobEvent, JobRegistry, JobRegistryConfig, JobSpec, JobStatus};
+use ivvo_jobs::{JobEvent, JobRegistry, JobRegistryConfig, JobSpec, JobStatus};
 
 const WAIT_BOUND: Duration = Duration::from_secs(15);
 

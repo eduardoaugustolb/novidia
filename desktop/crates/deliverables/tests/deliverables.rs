@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use novidia_agent::{CancellationToken, ContentBlock, ToolContext, ToolOutput, ToolRegistry};
+use ivvo_agent::{CancellationToken, ContentBlock, ToolContext, ToolOutput, ToolRegistry};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use novidia_deliverables::{
+use ivvo_deliverables::{
     ChangeStatus, DeliverableError, DeliverablesRuntime, GitWorkspaceChangeProvider,
     WorkspaceChangeProvider, WorkspaceChangeReport, WorkspaceChangedFile,
 };
@@ -29,7 +29,7 @@ fn output_text(output: &ToolOutput) -> String {
         .join("\n")
 }
 
-fn code_of(error: &novidia_agent::ToolError) -> String {
+fn code_of(error: &ivvo_agent::ToolError) -> String {
     error
         .metadata
         .get("code")

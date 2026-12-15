@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_agent::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
-use novidia_team::interaction::{ApprovalOutcome, ApprovalRequest};
+use ivvo_agent::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
+use ivvo_team::interaction::{ApprovalOutcome, ApprovalRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc};
@@ -253,7 +253,7 @@ impl QuestionChannel {
 #[derive(Clone)]
 pub struct AskUserTool {
     sink: Arc<dyn QuestionSink>,
-    mode: novidia_team::interaction::InteractionMode,
+    mode: ivvo_team::interaction::InteractionMode,
 }
 
 impl std::fmt::Debug for AskUserTool {
@@ -270,7 +270,7 @@ impl AskUserTool {
     pub fn new(sink: Arc<dyn QuestionSink>) -> Self {
         Self {
             sink,
-            mode: novidia_team::interaction::InteractionMode::Ask,
+            mode: ivvo_team::interaction::InteractionMode::Ask,
         }
     }
 
@@ -281,7 +281,7 @@ impl AskUserTool {
     #[must_use]
     pub fn with_interaction_mode(
         mut self,
-        mode: novidia_team::interaction::InteractionMode,
+        mode: ivvo_team::interaction::InteractionMode,
     ) -> Self {
         self.mode = mode;
         self
@@ -372,8 +372,8 @@ impl Tool for AskUserTool {
     ) -> Result<ToolOutput, ToolError> {
         if matches!(
             self.mode,
-            novidia_team::interaction::InteractionMode::ReadOnly
-                | novidia_team::interaction::InteractionMode::Delegate
+            ivvo_team::interaction::InteractionMode::ReadOnly
+                | ivvo_team::interaction::InteractionMode::Delegate
         ) {
             return Err(ToolError::new(
                 InteractionError::ModeNotAllowed(self.mode.as_str().to_string()).to_string(),
@@ -410,7 +410,7 @@ pub type InteractionTools = AskUserTool;
 
 /// Pergunta ao usuário se uma operação pode acontecer.
 ///
-/// Reaproveita o pedido de aprovação do `novidia-team` e traduz a resposta
+/// Reaproveita o pedido de aprovação do `ivvo-team` e traduz a resposta
 /// em [`ApprovalOutcome`].
 pub async fn ask_approval(
     sink: &dyn QuestionSink,

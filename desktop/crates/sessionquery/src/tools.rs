@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_agent::{Tool, ToolContext, ToolError, ToolOutput};
+use ivvo_agent::{Tool, ToolContext, ToolError, ToolOutput};
 use serde_json::{Value, json};
 
 use crate::error::SessionQueryError;
@@ -248,7 +248,7 @@ impl WorkspaceFilter {
 struct SessionDetailPage {
     session_id: String,
     title: Option<String>,
-    state: novidia_session::SessionState,
+    state: ivvo_session::SessionState,
     model: Option<String>,
     working_directory: Option<String>,
     created_at: chrono::DateTime<chrono::Utc>,

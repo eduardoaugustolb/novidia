@@ -1,27 +1,27 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="brand/engraving-dark.png">
-  <img src="brand/engraving-light.png" alt="Gravura do canivete Novidia" width="360">
+  <source media="(prefers-color-scheme: dark)" srcset="brand/ivvo-dark.svg">
+  <img src="brand/ivvo-light.svg" alt="Ivvo" width="280">
 </picture>
 
-# Novidia
+# Ivvo
 
 <sub><a href="README.md">English</a> · <b>Português (BR)</b></sub>
 
-**Um canivete para IA local.**
+**Seu companheiro de código. Qualquer modelo.**
 
-Um workspace local-first para modelos NVIDIA: proxy compatível com OpenAI e Anthropic,<br>roteamento adaptativo entre modelos e três clientes sincronizados por um único backend local.
+Um companheiro de programação e workspace local-first para modelos de IA: proxy compatível com OpenAI e Anthropic,<br>roteamento adaptativo entre modelos e três clientes sincronizados por um único backend local.
 
 [Início rápido](#início-rápido) · [Documentação](docs/installation.pt-BR.md) · [Arquitetura](docs/architecture.pt-BR.md) · [English](README.md)
 
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-262626?style=flat-square&logo=rust&logoColor=F2F2F2)](backend/Cargo.toml) [![Linux](https://img.shields.io/badge/Linux-x86__64-262626?style=flat-square&logo=linux&logoColor=F2F2F2)](install-desktop.sh) [![MIT](https://img.shields.io/badge/licença-MIT-262626?style=flat-square)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-093E39?style=flat-square&logo=rust&logoColor=A3EAD3)](backend/Cargo.toml) [![Linux](https://img.shields.io/badge/Linux-x86__64-093E39?style=flat-square&logo=linux&logoColor=A3EAD3)](install-desktop.sh) [![@withivvo](https://img.shields.io/badge/GitHub-%40withivvo-093E39?style=flat-square&logo=github&logoColor=A3EAD3)](https://github.com/withivvo) [![MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-093E39?style=flat-square)](LICENSE)
 
 </div>
 
 ## O que é
 
-O Novidia transforma uma sessão autorizada do [NVIDIA Playground](https://build.nvidia.com/) — ou as suas chaves da API NVIDIA — em um único endpoint local em `http://127.0.0.1:8788`, compatível com as APIs da OpenAI e da Anthropic.
+O Ivvo transforma uma sessão autorizada do [NVIDIA Playground](https://build.nvidia.com/) — ou as suas chaves da API NVIDIA — em um único endpoint local em `http://127.0.0.1:8788`, compatível com as APIs da OpenAI e da Anthropic.
 
 Ao redor desse endpoint, ele reúne o que falta para trabalhar com esses modelos no dia a dia: roteamento adaptativo, um harness completo de agente de código e três clientes sincronizados. Histórico, aprovações, pastas de projeto e terminais ficam na sua máquina; somente as requisições de inferência saem dela.
 
@@ -31,10 +31,10 @@ Ao redor desse endpoint, ele reúne o que falta para trabalhar com esses modelos
 | --- | --- |
 | **Duas APIs, uma porta** | `POST /v1/chat/completions`, `POST /v1/messages`, `GET /v1/models` e o catálogo `/api.json`, além do dashboard web — tudo em loopback. |
 | **Roteamento do Garçom Inteligente** | Envie `"model": "orchestrator"` e cada turno é classificado como Planning, Coding ou Extreme, ranqueado por latência EWMA, protegido por circuit breaker e repetido em outro modelo antes de o cliente ver uma falha. |
-| **Harness de agente em Rust** | Sessões, ferramentas de workspace, aprovações em linguagem natural, servidores MCP, skills, terminais PTY, compactação de contexto e agendamentos em `novidia-host` / `novidia-runtime`. |
+| **Harness de agente em Rust** | Sessões, ferramentas de workspace, aprovações em linguagem natural, servidores MCP, skills, terminais PTY, compactação de contexto e agendamentos em `ivvo-host` / `ivvo-runtime`. |
 | **Três clientes sincronizados** | Desktop nativo em gpUI, TUI em tela cheia e dashboard web compartilham sessões, pastas de projeto, modos de aprovação e terminais via SSE e WebSocket. |
 | **Ponte de visão** | Imagens enviadas a modelos sem visão nativa são descritas antes por um modelo de visão; modelos com visão nativa, como o MiniMax M3.1 Flash, as recebem diretamente. |
-| **Local por padrão** | O estado fica em `.playground/` e `~/.novidia/`, a descoberta é atômica em `~/.novidia/backend.json` e o backend rejeita requisições cross-origin e de DNS rebinding. |
+| **Local por padrão** | O estado fica em `.playground/` e `~/.ivvo/`, a descoberta é atômica em `~/.ivvo/backend.json` e o backend rejeita requisições cross-origin e de DNS rebinding. |
 
 ## Arquitetura
 
@@ -70,8 +70,8 @@ O backend mantém um único processo do Chromium com um `BrowserContext` isolado
 ### 1. Instale as dependências
 
 ```sh
-git clone https://github.com/eduardoaugustolb/novidia.git
-cd novidia
+git clone https://github.com/eduardoaugustolb/ivvo.git
+cd ivvo
 cargo build --release --manifest-path backend/Cargo.toml
 cargo build --release --manifest-path tui/Cargo.toml
 bun install --frozen-lockfile   # só é necessário para compilar o dashboard web
@@ -90,7 +90,7 @@ bun run backend            # compila o dashboard e serve http://127.0.0.1:8788
 Para carregar todos os perfis locais e chaves da API NVIDIA:
 
 ```sh
-bun run novidia serve --all-accounts --nvidia-api
+bun run ivvo serve --all-accounts --nvidia-api
 ```
 
 ### 3. Escolha um cliente
@@ -115,14 +115,14 @@ Use `http://127.0.0.1:8788/v1` como base URL da OpenAI, ou `http://127.0.0.1:878
 
 ### Clientes pré-compilados
 
-Cada instalador verifica o backend compartilhado em `~/.local/share/novidia/backend` e só o baixa quando estiver ausente ou desatualizado:
+Cada instalador verifica o backend compartilhado em `~/.local/share/ivvo/backend` e só o baixa quando estiver ausente ou desatualizado:
 
 ```sh
-# Somente a TUI (instala novidia e novidia-cli)
-curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-cli.sh | bash
+# Somente a TUI (instala ivvo e ivvo-cli)
+curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/ivvo/main/install-cli.sh | bash
 
 # Somente o Desktop (AppImage, Linux x86_64)
-curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/novidia/main/install-desktop.sh | bash
+curl -fsSL https://raw.githubusercontent.com/eduardoaugustolb/ivvo/main/install-desktop.sh | bash
 ```
 
 ## Roteamento de modelos
@@ -135,16 +135,17 @@ Quando o modelo solicitado é `orchestrator`, o Garçom Inteligente escolhe um t
 | **Coding** | `thinkingmachines/inkling-2-mini` → `z-ai/glm-5.3-flash` → `minimaxai/minimax-m3.1-flash` | Ferramentas recentes de arquivo/shell, diffs, blocos de código, caminhos de arquivo ou verbos de implementação |
 | **Extreme** | `moonshotai/kimi-k3.1-pro` → `z-ai/glm-5.3-flash` → `minimaxai/minimax-m3.1-flash` | Contexto ≥ 48.000 caracteres, ≥ 16 mensagens, loops de erro ou depuração/auditoria complexa |
 
-Você pode ignorar a classificação informando um modelo diretamente (`moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash`, `thinkingmachines/inkling-2-mini`, `minimaxai/minimax-m3.1-flash`) ou forçar um tier com o cabeçalho `x-novidia-task-kind`. Rotas, pesos EWMA e timeouts são editáveis na aba **Orquestrador** do dashboard. Detalhes: [Orquestrador e visão](docs/orchestrator.pt-BR.md).
+Você pode ignorar a classificação informando um modelo diretamente (`moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash`, `thinkingmachines/inkling-2-mini`, `minimaxai/minimax-m3.1-flash`) ou forçar um tier com o cabeçalho `x-ivvo-task-kind`. Rotas, pesos EWMA e timeouts são editáveis na aba **Orquestrador** do dashboard. Detalhes: [Orquestrador e visão](docs/orchestrator.pt-BR.md).
 
 ## Clientes
 
 | Cliente | Como iniciar | Destaques |
 | --- | --- | --- |
-| **Desktop** | `./run-app.sh` ou `novidia-app` após instalar o AppImage | gpUI nativo, colagem de imagens, cartões de aprovação, terminal PTY, heatmap de atividade, temas claro e escuro |
-| **Terminal** | `bun run cli` ou `novidia` após instalar a CLI | TUI em tela cheia, comandos `/slash`, autocomplete de `@arquivo` e `$skill`, seletor de modelos, `/plan` |
+| **Desktop** | `./run-app.sh` ou `ivvo-app` após instalar o AppImage | gpUI nativo, colagem de imagens, cartões de aprovação, terminal PTY, heatmap de atividade, temas claro e escuro |
+| **Terminal** | `bun run cli` ou `ivvo` após instalar a CLI | TUI em tela cheia, comandos `/slash`, autocomplete de `@arquivo` e `$skill`, seletor de modelos, `/plan` |
 | **Web** | `http://127.0.0.1:8788` | Perfis, contas e chaves, ajuste do Garçom Inteligente, políticas de visão, telemetria |
-| **IDE / ACP** | `novidia acp` | Agent Client Protocol via stdio para editores compatíveis |
+| **IDE / ACP** | `ivvo acp` | Agent Client Protocol via stdio para editores compatíveis |
+| **T3 Code** | `bun run t3:setup` | [Provedor ACP local para threads e worktrees](docs/cli-and-desktop.pt-BR.md#t3-code) |
 
 O app desktop é Linux x86_64 (Wayland). O workspace Rust fica em [`desktop/`](desktop/README.pt-BR.md). Atalhos e comandos `/slash` estão em [CLI e desktop](docs/cli-and-desktop.pt-BR.md).
 
@@ -155,7 +156,7 @@ O app desktop é Linux x86_64 (Wayland). O workspace Rust fica em [`desktop/`](d
 | [Instalação](docs/installation.pt-BR.md) | Requisitos, login no Playground, instaladores, build do desktop, atualização automática |
 | [Arquitetura](docs/architecture.pt-BR.md) | Backend unificado, hub SSE/WebSocket, descoberta do host, transportes de navegador |
 | [Orquestrador e visão](docs/orchestrator.pt-BR.md) | Tiers de modelos, ranking EWMA, circuit breaker, orçamento do GLM, Vision Bridge |
-| [Configuração](docs/configuration.pt-BR.md) | Variáveis `PLAYGROUND_*` / `NOVIDIA_*`, multi-conta, `keys.env`, proxies |
+| [Configuração](docs/configuration.pt-BR.md) | Variáveis `PLAYGROUND_*` / `IVVO_*`, multi-conta, `keys.env`, proxies |
 | [API e telemetria](docs/api-and-telemetry.pt-BR.md) | Endpoints HTTP/SSE/WS, `dashboard.sqlite`, árvore de recursos, garantias de privacidade |
 | [CLI e desktop](docs/cli-and-desktop.pt-BR.md) | Atalhos, comandos `/slash`, pastas de projeto, aprovações, ACP |
 | [Auditoria do DeepSeek harness](docs/deepseek-harness-gap.pt-BR.md) | Paridade implementada vs. roadmap restante |
@@ -171,11 +172,11 @@ bun run quality       # gate de docs, testes do harness, testes Rust (backend + 
 bun run quality:docs  # apenas validação de documentação e links
 ```
 
-Os commits seguem Conventional Commits. Os gates de pre-commit e commit-msg ficam em `.harness/hooks`; ative-os com `git config --local core.hooksPath .harness/hooks`. Consulte [CONTRIBUTING.pt-BR.md](CONTRIBUTING.pt-BR.md) para as regras de revisão e escopo.
+Os commits seguem Conventional Commits. Os gates de `pre-commit`, `prepare-commit-msg` (trailer de coautoria do Ivvo) e `commit-msg` ficam em `.harness/hooks`; ative-os com `git config --local core.hooksPath .harness/hooks`. Consulte [CONTRIBUTING.pt-BR.md](CONTRIBUTING.pt-BR.md) para as regras de revisão e escopo.
 
 ## Privacidade e escopo
 
-O Novidia é um projeto experimental, sem vínculo com NVIDIA, OpenAI ou Anthropic. A interface do Playground pode mudar sem aviso. Use apenas com contas autorizadas e respeite os termos e limites da plataforma.
+O Ivvo é um projeto experimental, sem vínculo com NVIDIA, OpenAI ou Anthropic. A interface do Playground pode mudar sem aviso. Use apenas com contas autorizadas e respeite os termos e limites da plataforma.
 
 Não faça commit nem compartilhe `.playground/`, `storage-state.json`, `login-flow.json`, `account.json` ou `keys.env`: eles contêm cookies de sessão e, no fluxo de login gravado, os valores digitados. Veja [SECURITY.pt-BR.md](SECURITY.pt-BR.md) para a política completa e [API e telemetria](docs/api-and-telemetry.pt-BR.md#privacidade-e-segurança) para o que é armazenado e o que é enviado à NVIDIA.
 

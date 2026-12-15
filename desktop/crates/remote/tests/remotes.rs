@@ -1,6 +1,6 @@
 //! Testes do catálogo de harnesses remotos e da persistência em JSON.
 
-use novidia_remote::remotes::{RemoteEntry, RemotesRegistry};
+use ivvo_remote::remotes::{RemoteEntry, RemotesRegistry};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -9,7 +9,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 fn temp_path(name: &str) -> PathBuf {
     let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "novidia-remote-{name}-{}-{unique}.json",
+        "ivvo-remote-{name}-{}-{unique}.json",
         std::process::id()
     ))
 }

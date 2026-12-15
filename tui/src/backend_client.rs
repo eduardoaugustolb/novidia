@@ -1,4 +1,4 @@
-//! Port de `tui/src/backend-client.ts`: cliente HTTP+SSE do backend Novidia
+//! Port de `tui/src/backend-client.ts`: cliente HTTP+SSE do backend Ivvo
 //! (loopback), discovery/auto-spawn, parser de frames SSE e modelo de tipos.
 
 use serde::{Deserialize, Serialize};
@@ -321,7 +321,7 @@ pub fn default_models() -> Vec<ModelCatalogItem> {
         ModelCatalogItem {
             id: "orchestrator".into(),
             name: "Orchestrator".into(),
-            provider: "novidia".into(),
+            provider: "ivvo".into(),
             default_model: Some(true),
         },
         ModelCatalogItem {
@@ -367,16 +367,16 @@ pub fn resolve_model_alias(input: &str) -> String {
 // Resolução de home/backend file
 // ---------------------------------------------------------------------------
 
-pub fn resolve_novidia_home(override_path: Option<&str>) -> PathBuf {
+pub fn resolve_ivvo_home(override_path: Option<&str>) -> PathBuf {
     if let Some(v) = override_path.filter(|s| !s.trim().is_empty()) {
         return PathBuf::from(v.trim());
     }
-    if let Ok(v) = std::env::var("NOVIDIA_HOME") {
+    if let Ok(v) = ivvo_paths::var("IVVO_HOME") {
         if !v.trim().is_empty() {
             return PathBuf::from(v.trim());
         }
     }
-    home_dir().join(".novidia")
+    ivvo_paths::dot_dir(home_dir())
 }
 
 pub fn home_dir() -> PathBuf {
@@ -385,10 +385,10 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-pub fn resolve_backend_file_path(novidia_home: Option<&Path>) -> PathBuf {
-    let home = novidia_home
+pub fn resolve_backend_file_path(ivvo_home: Option<&Path>) -> PathBuf {
+    let home = ivvo_home
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| resolve_novidia_home(None));
+        .unwrap_or_else(|| resolve_ivvo_home(None));
     home.join("backend.json")
 }
 
@@ -633,7 +633,7 @@ pub type SpawnBackendFn = Box<dyn Fn(&Path) + Send + Sync>;
 pub struct DiscoverBackendOptions {
     pub backend_url: Option<String>,
     pub default_url: Option<String>,
-    pub novidia_home: Option<PathBuf>,
+    pub ivvo_home: Option<PathBuf>,
     pub backend_file_path: Option<PathBuf>,
     pub auto_spawn: bool,
     pub spawn_timeout_ms: u64,
@@ -647,7 +647,7 @@ impl Default for DiscoverBackendOptions {
         Self {
             backend_url: None,
             default_url: None,
-            novidia_home: None,
+            ivvo_home: None,
             backend_file_path: None,
             auto_spawn: true,
             spawn_timeout_ms: 20_000,
@@ -665,18 +665,18 @@ pub struct DiscoveredBackend {
 }
 
 /// Binário do backend Rust numa raiz conhecida: layout instalado
-/// (`bin/novidia-backend`) ou build local (`backend/target/<perfil>/…`).
+/// (`bin/ivvo-backend`) ou build local (`backend/target/<perfil>/…`).
 fn backend_binary_in(root: &Path) -> Option<PathBuf> {
     for candidate in [
-        root.join("bin").join("novidia-backend"),
+        root.join("bin").join("ivvo-backend"),
         root.join("backend")
             .join("target")
             .join("debug")
-            .join("novidia-backend"),
+            .join("ivvo-backend"),
         root.join("backend")
             .join("target")
             .join("release")
-            .join("novidia-backend"),
+            .join("ivvo-backend"),
     ] {
         if candidate.is_file() {
             return Some(candidate);
@@ -690,7 +690,7 @@ fn is_backend_root(dir: &Path) -> bool {
 }
 
 fn default_spawn_backend(repo_root: &Path) {
-    let binary = std::env::var_os("NOVIDIA_BACKEND_BIN")
+    let binary = ivvo_paths::var_os("IVVO_BACKEND_BIN")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .filter(|p| p.is_file())
@@ -698,7 +698,7 @@ fn default_spawn_backend(repo_root: &Path) {
         .or_else(|| {
             std::env::var_os("PATH").and_then(|path| {
                 std::env::split_paths(&path)
-                    .map(|d| d.join("novidia-backend"))
+                    .map(|d| d.join("ivvo-backend"))
                     .find(|c| c.is_file())
             })
         });
@@ -708,7 +708,7 @@ fn default_spawn_backend(repo_root: &Path) {
     let mut cmd = std::process::Command::new(binary);
     cmd.arg("serve")
         .current_dir(repo_root)
-        .env("NOVIDIA_BACKEND_DIR", repo_root);
+        .env("IVVO_BACKEND_DIR", repo_root);
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -719,7 +719,7 @@ pub fn resolve_backend_repo_root(override_root: Option<&Path>) -> PathBuf {
     if let Some(p) = override_root {
         return p.to_path_buf();
     }
-    if let Ok(env_dir) = std::env::var("NOVIDIA_BACKEND_DIR") {
+    if let Ok(env_dir) = ivvo_paths::var("IVVO_BACKEND_DIR") {
         if !env_dir.trim().is_empty() {
             let dir = PathBuf::from(env_dir.trim());
             if is_backend_root(&dir) {
@@ -750,7 +750,7 @@ pub fn resolve_backend_repo_root(override_root: Option<&Path>) -> PathBuf {
     let xdg = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir().join(".local/share"));
-    let xdg_backend = xdg.join("novidia/backend");
+    let xdg_backend = xdg.join("ivvo/backend");
     if is_backend_root(&xdg_backend) {
         return xdg_backend;
     }
@@ -768,7 +768,7 @@ pub fn discover_or_spawn_backend(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
-            std::env::var("NOVIDIA_BACKEND_URL")
+            ivvo_paths::var("IVVO_BACKEND_URL")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
         })
@@ -781,7 +781,7 @@ pub fn discover_or_spawn_backend(
     let backend_file_path = options
         .backend_file_path
         .clone()
-        .unwrap_or_else(|| resolve_backend_file_path(options.novidia_home.as_deref()));
+        .unwrap_or_else(|| resolve_backend_file_path(options.ivvo_home.as_deref()));
 
     let mut candidates: Vec<String> = Vec::new();
     let push_candidate = |url: &str, candidates: &mut Vec<String>| {
@@ -821,7 +821,7 @@ pub fn discover_or_spawn_backend(
             .first()
             .cloned()
             .unwrap_or_else(|| DEFAULT_BACKEND_URL.to_string());
-        return Err(format!("Novidia backend is not reachable at {}.", first));
+        return Err(format!("Ivvo backend is not reachable at {}.", first));
     }
 
     let repo_root = resolve_backend_repo_root(options.repo_root.as_deref());
@@ -850,7 +850,7 @@ pub fn discover_or_spawn_backend(
         }
         if std::time::Instant::now() >= deadline {
             return Err(format!(
-                "Timed out waiting {}s for Novidia backend to start.",
+                "Timed out waiting {}s for Ivvo backend to start.",
                 (options.spawn_timeout_ms as f64 / 1000.0).round() as u64
             ));
         }
@@ -1049,13 +1049,13 @@ impl EventSubscription {
     }
 }
 
-pub struct NovidiaBackendClient {
+pub struct IvvoBackendClient {
     pub base_url: String,
     reconnect_base_ms: u64,
     reconnect_max_ms: u64,
 }
 
-impl NovidiaBackendClient {
+impl IvvoBackendClient {
     pub fn new(base_url: &str) -> Self {
         Self {
             base_url: normalize_base_url(base_url),
@@ -1342,7 +1342,7 @@ impl NovidiaBackendClient {
         let default_title = Path::new(workspace)
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Novidia CLI".to_string());
+            .unwrap_or_else(|| "Ivvo CLI".to_string());
         let create_title = title.map(|s| s.to_string()).unwrap_or(default_title);
         let detail = self.create_session(Some(&create_title), model, Some(workspace))?;
         Ok((detail, false))
@@ -1830,7 +1830,7 @@ mod tests {
         use std::net::TcpListener;
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = NovidiaBackendClient::with_reconnect(
+        let client = IvvoBackendClient::with_reconnect(
             &format!("http://{}", listener.local_addr().unwrap()),
             1,
             1,

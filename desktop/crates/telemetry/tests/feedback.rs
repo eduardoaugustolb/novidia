@@ -2,7 +2,7 @@
 
 mod common;
 
-use novidia_telemetry::{
+use ivvo_telemetry::{
     Feedback, FeedbackAttachment, FeedbackCategory, FeedbackCollector, FeedbackCollectorConfig,
     FeedbackDeliveryStatus, FeedbackSkipReason,
 };

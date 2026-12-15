@@ -10,7 +10,7 @@
 //! namespace guarda um conjunto de valores indexados por chave, e um
 //! snapshot devolve o conjunto inteiro como um objeto JSON. As projeções
 //! tipadas mínimas de sessão e job vivem neste crate para mantê-lo
-//! independente de `novidia-session` e `novidia-jobs`: elas descrevem o
+//! independente de `ivvo-session` e `ivvo-jobs`: elas descrevem o
 //! estado observável, não o modelo interno desses crates.
 
 use std::collections::BTreeMap;

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-/// Metadados publicados pelo backend local unificado em `~/.novidia/backend.json`.
+/// Metadados publicados pelo backend local unificado em `~/.ivvo/backend.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct BackendInfo {
     pub url: String,
@@ -18,20 +18,20 @@ pub struct BackendInfo {
     pub started_at: String,
 }
 
-/// Retorna a pasta base de estado do usuário (`$NOVIDIA_HOME` ou `~/.novidia`).
-pub fn novidia_home_dir() -> PathBuf {
-    if let Some(custom) = std::env::var_os("NOVIDIA_HOME").filter(|v| !v.is_empty()) {
+/// Retorna a pasta base de estado do usuário (`$IVVO_HOME` ou `~/.ivvo`).
+pub fn ivvo_home_dir() -> PathBuf {
+    if let Some(custom) = ivvo_paths::var_os("IVVO_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(custom);
     }
     if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(home).join(".novidia");
+        return ivvo_paths::dot_dir(PathBuf::from(home));
     }
-    PathBuf::from(".novidia")
+    ivvo_paths::dot_dir(".")
 }
 
-/// Lê `~/.novidia/backend.json` se existir, for válido e não parecer obsoleto.
+/// Lê `~/.ivvo/backend.json` se existir, for válido e não parecer obsoleto.
 pub fn discover_backend_info() -> Option<BackendInfo> {
-    let path = novidia_home_dir().join("backend.json");
+    let path = ivvo_home_dir().join("backend.json");
     let raw = std::fs::read_to_string(path).ok()?;
     let info: BackendInfo = serde_json::from_str(&raw).ok()?;
     let normalized = normalize_origin(&info.url)?;
@@ -52,15 +52,15 @@ pub fn discover_backend_info() -> Option<BackendInfo> {
 /// Descobre a origem pública do backend local unificado.
 ///
 /// Ordem de prioridade:
-/// 1. `NOVIDIA_BACKEND_URL`
+/// 1. `IVVO_BACKEND_URL`
 /// 2. `PLAYGROUND_ORIGIN`
-/// 3. `~/.novidia/backend.json`
+/// 3. `~/.ivvo/backend.json`
 /// 4. `.playground/supervisor.json`
 /// 5. `PLAYGROUND_PORT`
 /// 6. Porta padrão `8788` (`http://127.0.0.1:8788`).
 pub fn discover_origin() -> String {
-    for var in ["NOVIDIA_BACKEND_URL", "PLAYGROUND_ORIGIN"] {
-        if let Ok(origin) = std::env::var(var)
+    for var in ["IVVO_BACKEND_URL", "PLAYGROUND_ORIGIN"] {
+        if let Ok(origin) = ivvo_paths::var(var)
             && let Some(normalized) = normalize_origin(&origin)
         {
             return normalized;

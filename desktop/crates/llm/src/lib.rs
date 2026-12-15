@@ -1,4 +1,4 @@
-//! LLM adapter layer of the NOVIDIA Harness clone.
+//! LLM adapter layer of the Ivvo Harness clone.
 //!
 //! The crate exposes one [`LlmAdapter`] trait and the adapters that implement
 //! it: OpenAI-compatible APIs, Anthropic-compatible APIs and the local NVIDIA

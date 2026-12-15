@@ -5,20 +5,20 @@ use std::path::PathBuf;
 use crate::error::{BootError, Result};
 
 /// Program name used in usage and error messages.
-pub const PROGRAM: &str = "novidia";
+pub const PROGRAM: &str = "ivvo";
 
 /// Top level usage text.
 pub const USAGE: &str = "\
-novidia — boot the NOVIDIA Harness
+ivvo — boot the Ivvo Harness
 
 Usage:
-  novidia serve [--profile <name>] [--patch <path>]... [--port <port>] [--model <name>] [--base-url <url>] [--verbose] [--json] [-- <app-args>...]
-  novidia ask [<prompt>] [--profile <name>] [--patch <path>]... [--model <name>] [--base-url <url>] [--verbose] [--json]
-  novidia acp [--profile <name>] [--patch <path>]... [--model <name>] [--base-url <url>] [--verbose] [--json]
-  novidia profiles [--json]
-  novidia plugins <install|enable|disable|remove|list> [<plugin>...] [--profile <name>] [--json]
-  novidia market <list|search|install> [<query>|<name>] [--tag <tag>]... [--version <version>] [--profile <name>] [--json]
-  novidia doctor [--profile <name>] [--patch <path>]... [--json]
+  ivvo serve [--profile <name>] [--patch <path>]... [--port <port>] [--model <name>] [--base-url <url>] [--verbose] [--json] [-- <app-args>...]
+  ivvo ask [<prompt>] [--profile <name>] [--patch <path>]... [--model <name>] [--base-url <url>] [--verbose] [--json]
+  ivvo acp [--profile <name>] [--patch <path>]... [--model <name>] [--base-url <url>] [--verbose] [--json]
+  ivvo profiles [--json]
+  ivvo plugins <install|enable|disable|remove|list> [<plugin>...] [--profile <name>] [--json]
+  ivvo market <list|search|install> [<query>|<name>] [--tag <tag>]... [--version <version>] [--profile <name>] [--json]
+  ivvo doctor [--profile <name>] [--patch <path>]... [--json]
 
 Options:
   --profile <name>   profile under the harness home to boot

@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
-use novidia_agent::{CancellationToken, Tool, ToolContext, ToolRegistry};
-use novidia_session::{
+use ivvo_agent::{CancellationToken, Tool, ToolContext, ToolRegistry};
+use ivvo_session::{
     CreateSessionOptions, Message, MessageBlock, MessageRole, SessionState, SessionStore,
 };
-use novidia_sessionquery::{
+use ivvo_sessionquery::{
     SessionDetail, SessionMessage, SessionQueryError, SessionQueryProvider, SessionQueryRuntime,
     SessionSummary,
 };
@@ -123,7 +123,7 @@ async fn call_tool(tool: &dyn Tool, arguments: Value) -> Result<String, String> 
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.as_str()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -386,7 +386,7 @@ async fn provider_sobre_o_store_de_sessoes_lista_e_abre_sessoes() {
         .await
         .expect("append");
 
-    let provider = novidia_sessionquery::SessionStoreProvider::new(store);
+    let provider = ivvo_sessionquery::SessionStoreProvider::new(store);
     let summaries = provider.list_workspace().await.expect("listagem");
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].session_id, "sessao-store");

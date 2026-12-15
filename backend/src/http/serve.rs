@@ -3,7 +3,7 @@
 
 use super::proxy::{default_predict, DashboardPort, HandlerOptions, ProxyCore, ProxySource};
 use super::server::{build_router, AppState};
-use crate::backend_hub::{resolve_novidia_home, BackendHubOptions};
+use crate::backend_hub::{resolve_ivvo_home, BackendHubOptions};
 use crate::dashboard_state::DashboardState;
 use crate::proxy::config::print_configuration;
 use std::path::PathBuf;
@@ -121,5 +121,5 @@ pub async fn serve_proxy(
 }
 
 pub fn _unused(_: PathBuf, _: Option<Arc<DashboardState>>) {
-    let _ = resolve_novidia_home(None);
+    let _ = resolve_ivvo_home(None);
 }

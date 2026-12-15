@@ -2,7 +2,7 @@
 
 <sub><b>English</b> · <a href="CONTRIBUTING.pt-BR.md">Português (BR)</a></sub>
 
-Thank you for contributing to **Novidia**. Before you start, read the [Code of conduct](CODE_OF_CONDUCT.md).
+Thank you for contributing to **Ivvo**. Before you start, read the [Code of conduct](CODE_OF_CONDUCT.md).
 
 ## How to contribute
 
@@ -22,8 +22,8 @@ Requirements:
 Installation:
 
 ```sh
-git clone https://github.com/eduardoaugustolb/novidia.git
-cd novidia
+git clone https://github.com/eduardoaugustolb/ivvo.git
+cd ivvo
 bun install --frozen-lockfile
 bunx --bun playwright install chromium
 cargo build --manifest-path backend/Cargo.toml
@@ -61,7 +61,7 @@ English is the default language for the README and the guides in `docs/`. Every 
 
 ## Code organization
 
-- `backend/src/cli.rs` parses commands and assembles the backend/proxy (`bun run backend`, `bun run novidia`, `bun run playground` — all cargo scripts). `backend/src/playground/session.rs` manages profiles, login and the worker. Interaction with the page lives in `backend/src/playground/page.rs` over CDP.
+- `backend/src/cli.rs` parses commands and assembles the backend/proxy (`bun run backend`, `bun run ivvo`, `bun run playground` — all cargo scripts). `backend/src/playground/session.rs` manages profiles, login and the worker. Interaction with the page lives in `backend/src/playground/page.rs` over CDP.
 - `backend/src/http/` registers HTTP/dashboard routes and integrates `backend/src/backend_hub/` (unified local hub, SSE `/api/events`, WebSocket `/api/ws` and the bridge to the Rust host). `backend/src/models.rs` defines the models accepted by the CLI, by the transports and by the vision system.
 - `backend/src/proxy/protocol/` translates OpenAI and Anthropic requests and responses. `backend/src/proxy/orchestrator/` implements the **Smart Waiter** and failover through EWMA/circuit-breaker. `backend/src/proxy/generation.rs` runs generations and retries, `backend/src/proxy/gate.rs` controls the queue per account and `backend/src/proxy/flights.rs` shares generations between identical requests.
 - `backend/src/proxy/transports/` contains the Playground and NVIDIA API clients. Both deliver incremental events defined in `backend/src/proxy/types.rs`. Key synchronization lives in `backend/src/proxy/keys.rs`.
@@ -88,7 +88,7 @@ Enable the versioned hooks in every clone. If you already use `core.hooksPath`, 
 git config --local core.hooksPath .harness/hooks
 ```
 
-The pre-commit hook checks the index and the commit-msg hook checks the subject. CI checks each commit and the aggregated PR diff, in addition to running the application gate. The default budget is **25 files and 500 added or removed lines** per commit and per PR, and **8 commits** per PR. Both lockfiles count as files. Binaries count as files.
+The `pre-commit` hook checks the index, `prepare-commit-msg` attaches `Co-authored-by: Ivvo <ivvo@eduardoaugusto.work>` (configurable with `IVVO_COAUTHOR_*` / `IVVO_NO_COAUTHOR=1`), and `commit-msg` ensures the co-author trailer on interactive commits and checks the Conventional Commits subject. CI checks each commit and the aggregated PR diff, in addition to running the application gate. The default budget is **25 files and 500 added or removed lines** per commit and per PR, and **8 commits** per PR. Both lockfiles count as files. Binaries count as files.
 
 The limits are read from `.harness/scope.json`. The current file records the **landing budget** for the Rust desktop runtime delivery (500 files and 120,000 lines per PR, 8 commits per PR): it exists to accommodate the initial landing and must be tightened back to the default in the following PR, as soon as `main` absorbs the desktop.
 

@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use novidia_host::{
+use ivvo_host::{
     ApprovalDecisionInput, ApprovalMode, ApprovalModeResponse, ApprovalOutcome, BtwRequest,
     BtwResponse, CREDENTIAL_HEADER, HostIdentity, MessageBlock, SessionDetail, SessionDiffsResponse,
     UpdateSessionRequest,
@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::api::models;
 
-/// Cliente do host local do harness (o processo `novidia serve`, `/api/*` do hub unificado ou `--internal-host`).
+/// Cliente do host local do harness (o processo `ivvo serve`, `/api/*` do hub unificado ou `--internal-host`).
 #[derive(Clone)]
 pub struct HostClient {
     endpoint: Arc<RwLock<Endpoint>>,
@@ -308,7 +308,7 @@ fn parse_host_session(item: &Value) -> HostSession {
     }
 }
 
-pub fn approval_from_pending(pending: novidia_host::PendingApproval) -> HostApproval {
+pub fn approval_from_pending(pending: ivvo_host::PendingApproval) -> HostApproval {
     HostApproval {
         id: pending.id,
         tool: pending.tool,
@@ -555,7 +555,7 @@ impl HostClient {
         text: &str,
         model: Option<&str>,
         plan_mode: bool,
-        attachments: Vec<novidia_host::AttachmentInput>,
+        attachments: Vec<ivvo_host::AttachmentInput>,
     ) -> Result<(), String> {
         let mut body = serde_json::Map::new();
         body.insert(
@@ -969,8 +969,8 @@ impl HostClient {
     }
 }
 
-/// Descobre a origem do host local: `NOVIDIA_HOST_URL`, o arquivo de endpoint
-/// gravado pelo `novidia serve` (`$NOVIDIA_HOME/host.json`) ou a porta padrão.
+/// Descobre a origem do host local: `IVVO_HOST_URL`, o arquivo de endpoint
+/// gravado pelo `ivvo serve` (`$IVVO_HOME/host.json`) ou a porta padrão.
 pub fn discover_host() -> String {
     discover_endpoint().base
 }
@@ -986,10 +986,10 @@ pub struct Endpoint {
 
 /// Lê o endpoint gravado pelo host (`{ "url": ..., "token": ... }`).
 pub fn discover_endpoint() -> Endpoint {
-    if let Ok(url) = std::env::var("NOVIDIA_HOST_URL") {
+    if let Ok(url) = ivvo_paths::var("IVVO_HOST_URL") {
         return Endpoint {
             base: url,
-            token: std::env::var("NOVIDIA_HOST_TOKEN").ok(),
+            token: ivvo_paths::var("IVVO_HOST_TOKEN").ok(),
             pid: None,
             instance_id: None,
         };
@@ -1025,15 +1025,15 @@ pub fn discover_endpoint() -> Endpoint {
 
     Endpoint {
         base: "http://127.0.0.1:8790".to_string(),
-        token: std::env::var("NOVIDIA_HOST_TOKEN").ok(),
+        token: ivvo_paths::var("IVVO_HOST_TOKEN").ok(),
         pid: None,
         instance_id: None,
     }
 }
 
-/// Caminho do arquivo de endpoint (`$NOVIDIA_HOME/host.json`).
+/// Caminho do arquivo de endpoint (`$IVVO_HOME/host.json`).
 pub fn endpoint_path() -> Option<std::path::PathBuf> {
-    if let Some(home) = std::env::var_os("NOVIDIA_HOME") {
+    if let Some(home) = ivvo_paths::var_os("IVVO_HOME") {
         return Some(std::path::PathBuf::from(home).join("host.json"));
     }
     let base = std::env::var_os("XDG_STATE_HOME")
@@ -1041,7 +1041,7 @@ pub fn endpoint_path() -> Option<std::path::PathBuf> {
         .or_else(|| {
             std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state"))
         })?;
-    Some(base.join("novidia").join("host.json"))
+    Some(ivvo_paths::state_dir(&base).join("host.json"))
 }
 
 #[cfg(test)]

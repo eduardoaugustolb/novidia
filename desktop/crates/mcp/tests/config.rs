@@ -1,6 +1,6 @@
 //! Discovery of the MCP servers declared in a configuration file.
 
-use novidia_mcp::{HttpTransportMode, McpConfigFile, ServerConfig, StdioFraming};
+use ivvo_mcp::{HttpTransportMode, McpConfigFile, ServerConfig, StdioFraming};
 
 const JSON_CONFIG: &str = r#"
 {

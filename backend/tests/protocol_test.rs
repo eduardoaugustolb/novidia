@@ -1,5 +1,5 @@
-use novidia_backend::models::ModelId;
-use novidia_backend::proxy::protocol::*;
+use ivvo_backend::models::ModelId;
+use ivvo_backend::proxy::protocol::*;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 

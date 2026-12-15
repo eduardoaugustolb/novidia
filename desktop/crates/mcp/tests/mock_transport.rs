@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use novidia_mcp::{McpClient, McpError, McpTransport};
+use ivvo_mcp::{McpClient, McpError, McpTransport};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc};
 
@@ -40,7 +40,7 @@ impl MockTransport {
 
 #[async_trait]
 impl McpTransport for MockTransport {
-    async fn send(&self, message: &Value) -> novidia_mcp::McpResult<()> {
+    async fn send(&self, message: &Value) -> ivvo_mcp::McpResult<()> {
         self.sent.lock().await.push(message.clone());
         if let Some(answer) = (self.handler)(message) {
             let _ = self.inbox_tx.send(answer);
@@ -48,12 +48,12 @@ impl McpTransport for MockTransport {
         Ok(())
     }
 
-    async fn recv(&self) -> novidia_mcp::McpResult<Option<Value>> {
+    async fn recv(&self) -> ivvo_mcp::McpResult<Option<Value>> {
         let mut inbox = self.inbox_rx.lock().await;
         Ok(inbox.recv().await)
     }
 
-    async fn close(&self) -> novidia_mcp::McpResult<()> {
+    async fn close(&self) -> ivvo_mcp::McpResult<()> {
         self.closed.store(true, Ordering::Relaxed);
         Ok(())
     }

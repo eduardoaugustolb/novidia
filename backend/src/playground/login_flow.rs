@@ -248,7 +248,7 @@ pub async fn attach_login_recorder(context: &CdpContext, flow_path: &Path) -> Re
     let steps2 = steps.clone();
     context
         .expose_binding(
-            "__novidiaLoginStep",
+            "__ivvoLoginStep",
             Arc::new(move |raw: Value| {
                 let mut guard = steps2.lock().unwrap();
                 if guard.len() >= MAX_STEPS {

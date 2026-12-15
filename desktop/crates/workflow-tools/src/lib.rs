@@ -1,4 +1,4 @@
-//! `novidia-workflow-tools`: a tool `workflow` do NOVIDIA Harness.
+//! `ivvo-workflow-tools`: a tool `workflow` do Ivvo Harness.
 //!
 //! O agente escreve um script de orquestração; o harness executa o script
 //! para fans out de trabalho em fases e subagentes e devolve um resultado
@@ -18,7 +18,7 @@
 //! A execução do script em si. O runtime pluga um [`WorkflowExecutor`], que
 //! roda o script e devolve o [`WorkflowOutcome`]. O crate traz um executor
 //! pronto, [`TeamWorkflowExecutor`], que traduz o script em um grafo de
-//! etapas do `novidia-team`; o runtime também pode plugar o seu (por
+//! etapas do `ivvo-team`; o runtime também pode plugar o seu (por
 //! exemplo, um executor JavaScript, se o harness passar a embutir um
 //! runtime JS).
 //!
@@ -26,16 +26,16 @@
 //! `CancellationToken` do pedido e pelo token do chamador) e não publica
 //! meio resultado de uma execução que falhou.
 //!
-//! # Como o `novidia-runtime` liga este crate
+//! # Como o `ivvo-runtime` liga este crate
 //!
 //! ```no_run
 //! use std::sync::Arc;
 //!
-//! use novidia_agent::ToolRegistry;
-//! use novidia_workflow_tools::{TeamWorkflowExecutor, WorkflowTool, WorkflowToolConfig};
+//! use ivvo_agent::ToolRegistry;
+//! use ivvo_workflow_tools::{TeamWorkflowExecutor, WorkflowTool, WorkflowToolConfig};
 //!
 //! # async fn example(
-//! #     steps: Arc<dyn novidia_team::WorkflowExecutor>,
+//! #     steps: Arc<dyn ivvo_team::WorkflowExecutor>,
 //! #     registry: ToolRegistry,
 //! # ) -> Result<(), Box<dyn std::error::Error>> {
 //! // 1. O runtime decide quem executa o script.
@@ -62,14 +62,14 @@
 //! execução em [`WorkflowTool::background_status`] e permite o cancelamento
 //! por [`WorkflowTool::cancel_background`]. O cancelamento do passo chamador
 //! chega ao executor pelo `CancellationToken` do
-//! [`novidia_agent::ToolContext`].
+//! [`ivvo_agent::ToolContext`].
 //!
 //! # Desvios do harness original
 //!
 //! - O script original é JavaScript, executado em um processo Node confinado.
 //!   O harness Rust não embute um runtime JS, então o dialeto do script
 //!   pertence ao executor plugado: o executor padrão deste crate lê um
-//!   documento JSON (fases e etapas) e o executa no grafo do `novidia-team`.
+//!   documento JSON (fases e etapas) e o executa no grafo do `ivvo-team`.
 //! - O original registra a execução na sessão do agente chamador
 //!   (`tool-workflow/run-start`, `.../agent-start`, `.../run-end`). Aqui a
 //!   gravação fica a cargo do runtime, que possui a sessão.

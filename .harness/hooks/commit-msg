@@ -1,3 +1,4 @@
 #!/bin/sh
 set -eu
+bun .harness/coauthor.ts "$1"
 exec bun .harness/scope.ts message "$1"

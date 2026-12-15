@@ -1,5 +1,5 @@
 #[allow(unused_imports)]
-pub use novidia_host::{
+pub use ivvo_host::{
     ApprovalDecisionInput, ApprovalMode, ApprovalModeResponse, BtwRequest, BtwResponse,
     FileDiffEntry, MessageBlock, PendingApproval, SessionDiffsResponse, ToolSummary,
     UpdateSessionRequest,

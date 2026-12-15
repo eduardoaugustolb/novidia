@@ -1,9 +1,9 @@
 use std::fs;
 
-use novidia_boot::boot::{BootBuilder, PatchKind};
-use novidia_boot::bundle::Bundle;
-use novidia_boot::paths::Layout;
-use novidia_boot::preset::{Layer, Preset, PresetPatch, ProfileState};
+use ivvo_boot::boot::{BootBuilder, PatchKind};
+use ivvo_boot::bundle::Bundle;
+use ivvo_boot::paths::Layout;
+use ivvo_boot::preset::{Layer, Preset, PresetPatch, ProfileState};
 use tempfile::TempDir;
 
 fn bundle_with_settings(root: &TempDir, theme: &str) -> Bundle {
@@ -91,7 +91,7 @@ fn later_layers_win_over_earlier_ones() {
 fn merges_nested_settings_objects() {
     let base = serde_json::json!({"a": {"b": 1, "c": 2}});
     let overlay = serde_json::json!({"a": {"c": 3, "d": 4}});
-    let merged = novidia_boot::preset::merge_value(&base, &overlay);
+    let merged = ivvo_boot::preset::merge_value(&base, &overlay);
     assert_eq!(merged, serde_json::json!({"a": {"b": 1, "c": 3, "d": 4}}));
 }
 

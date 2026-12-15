@@ -48,7 +48,7 @@ pub struct BackendInfo {
 #[derive(Clone, Default)]
 pub struct BackendHubOptions {
     pub state: Option<Arc<DashboardState>>,
-    pub novidia_home: Option<String>,
+    pub ivvo_home: Option<String>,
     pub backend_file_path: Option<String>,
     pub host_file_path: Option<String>,
     pub host_url: Option<String>,
@@ -103,7 +103,7 @@ pub struct Inner {
 pub struct BackendHub {
     pub inner: Mutex<Inner>,
     pub options: BackendHubOptions,
-    pub novidia_home: PathBuf,
+    pub ivvo_home: PathBuf,
     pub backend_file_path: PathBuf,
     pub snapshot_interval_ms: i64,
     pub heartbeat_interval_ms: i64,
@@ -114,9 +114,9 @@ pub fn iso_now() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
-pub fn resolve_novidia_home(override_: Option<&str>) -> PathBuf {
+pub fn resolve_ivvo_home(override_: Option<&str>) -> PathBuf {
     let env = crate::identity::process_env();
-    updater::resolve_novidia_home(override_, &env)
+    updater::resolve_ivvo_home(override_, &env)
 }
 
 pub fn is_loopback_url(raw: &str) -> bool {
@@ -151,25 +151,25 @@ pub fn random_hex_token(bytes: usize) -> String {
 
 impl BackendHub {
     pub fn new(mut options: BackendHubOptions) -> Arc<Self> {
-        let novidia_home = resolve_novidia_home(options.novidia_home.as_deref());
+        let ivvo_home = resolve_ivvo_home(options.ivvo_home.as_deref());
         let backend_file_path = options
             .backend_file_path
             .clone()
             .map(PathBuf::from)
-            .unwrap_or_else(|| novidia_home.join("backend.json"));
+            .unwrap_or_else(|| ivvo_home.join("backend.json"));
         let env = crate::identity::process_env();
         let host_url = options
             .host_url
             .clone()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .or_else(|| env.get("NOVIDIA_HOST_URL").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+            .or_else(|| env.get("IVVO_HOST_URL").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
         let host_token = options
             .host_token
             .clone()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .or_else(|| env.get("NOVIDIA_HOST_TOKEN").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+            .or_else(|| env.get("IVVO_HOST_TOKEN").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
         options.host_url = host_url.clone();
         options.host_token = host_token.clone();
         let snapshot_interval_ms = options.snapshot_interval_ms.unwrap_or(DEFAULT_SNAPSHOT_INTERVAL_MS);
@@ -200,7 +200,7 @@ impl BackendHub {
                 update_task: None,
                 terminal_watchers: HashMap::new(),
             }),
-            novidia_home,
+            ivvo_home,
             backend_file_path,
             snapshot_interval_ms,
             heartbeat_interval_ms,
@@ -422,7 +422,7 @@ impl BackendHub {
             return mode.clone();
         }
         let env = crate::identity::process_env();
-        let raw = env.get("NOVIDIA_AUTO_UPDATE").map(|s| s.trim().to_lowercase()).unwrap_or_default();
+        let raw = env.get("IVVO_AUTO_UPDATE").map(|s| s.trim().to_lowercase()).unwrap_or_default();
         match raw.as_str() {
             "off" | "check" | "apply" => raw,
             _ => "check".to_string(),
@@ -442,7 +442,7 @@ impl BackendHub {
         let opts = updater::CheckOptions {
             repo: None,
             force: false,
-            novidia_home: Some(&self.novidia_home.to_string_lossy()),
+            ivvo_home: Some(&self.ivvo_home.to_string_lossy()),
             current_version: Some(&version),
             token: None,
             now_ms: None,
@@ -468,7 +468,7 @@ impl BackendHub {
                             tag,
                             repo: None,
                             backend_dir: None,
-                            novidia_home: Some(&self.novidia_home.to_string_lossy()),
+                            ivvo_home: Some(&self.ivvo_home.to_string_lossy()),
                             current_version: Some(&version),
                             token: None,
                             now_ms: None,
@@ -553,7 +553,7 @@ impl BackendHub {
             let _ = client
                 .post(format!("{}/host/shutdown", managed.url.trim_end_matches('/')))
                 .timeout(std::time::Duration::from_millis(1_500))
-                .header("x-novidia-host-token", managed.token.clone())
+                .header("x-ivvo-host-token", managed.token.clone())
                 .header("authorization", format!("Bearer {}", managed.token))
                 .send()
                 .await;

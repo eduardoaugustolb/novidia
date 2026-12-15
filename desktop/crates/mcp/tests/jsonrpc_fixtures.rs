@@ -1,6 +1,6 @@
 //! Parsing of the JSON-RPC fixtures.
 
-use novidia_mcp::{
+use ivvo_mcp::{
     CallToolResult, ContentBlock, ErrorPayload, Implementation, IncomingMessage, InitializeResult,
     JsonSchema, McpToolSchema, Request, RequestId, RequestIdGenerator, Response, Tool,
 };

@@ -76,7 +76,7 @@ impl McpRegistry {
         for (name, entry) in &file.servers {
             if !entry.is_enabled() {
                 tracing::info!(
-                    target: "novidia_mcp::registry",
+                    target: "ivvo_mcp::registry",
                     server = %name,
                     "the MCP server is disabled in its configuration"
                 );
@@ -148,7 +148,7 @@ impl McpRegistry {
                 Ok(tools) => tools,
                 Err(error) => {
                     tracing::warn!(
-                        target: "novidia_mcp::registry",
+                        target: "ivvo_mcp::registry",
                         server = %name,
                         error = %error,
                         "the tools of the MCP server could not be listed"
@@ -160,7 +160,7 @@ impl McpRegistry {
                 let public_name = public_tool_name(name, &tool.name);
                 if aggregated.contains_key(&public_name) {
                     tracing::warn!(
-                        target: "novidia_mcp::registry",
+                        target: "ivvo_mcp::registry",
                         server = %name,
                         tool = %tool.name,
                         "another MCP server already offers a tool with this public name"

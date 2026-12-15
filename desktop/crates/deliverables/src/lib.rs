@@ -1,4 +1,4 @@
-//! `novidia-deliverables`: entrega de arquivos ao usuário e relatório das
+//! `ivvo-deliverables`: entrega de arquivos ao usuário e relatório das
 //! mudanças do workspace.
 //!
 //! O crate porta a semântica de dois plugins do harness original:
@@ -11,7 +11,7 @@
 //!   com o estado de cada arquivo e as contagens de linhas. O provedor padrão
 //!   usa o git; o runtime pode trocar a implementação.
 //!
-//! ## Integração com `novidia-runtime`
+//! ## Integração com `ivvo-runtime`
 //!
 //! O runtime do agente deve:
 //!
@@ -19,7 +19,7 @@
 //!    sessão (o diretório de trabalho do agente):
 //!
 //!    ```no_run
-//!    use novidia_deliverables::DeliverablesRuntime;
+//!    use ivvo_deliverables::DeliverablesRuntime;
 //!
 //!    let deliverables = DeliverablesRuntime::with_root("/caminho/do/workspace");
 //!    ```
@@ -30,24 +30,24 @@
 //!    registrar as tools:
 //!
 //!    ```no_run
-//!    # use novidia_deliverables::DeliverablesRuntime;
+//!    # use ivvo_deliverables::DeliverablesRuntime;
 //!    # let deliverables = DeliverablesRuntime::with_root("/tmp/workspace");
 //!    use std::sync::Arc;
-//!    use novidia_deliverables::GitWorkspaceChangeProvider;
+//!    use ivvo_deliverables::GitWorkspaceChangeProvider;
 //!
 //!    let deliverables = deliverables
 //!        .with_present_limit(4)?
 //!        .with_change_limit(50)?
 //!        .with_change_provider(Arc::new(GitWorkspaceChangeProvider::new()));
-//!    # Ok::<(), novidia_deliverables::DeliverableError>(())
+//!    # Ok::<(), ivvo_deliverables::DeliverableError>(())
 //!    ```
 //!
 //! 3. Registrar as tools `present` e `workspace_changes` no
-//!    `novidia_agent::ToolRegistry` do agente:
+//!    `ivvo_agent::ToolRegistry` do agente:
 //!
 //!    ```no_run
-//!    # use novidia_deliverables::DeliverablesRuntime;
-//!    # use novidia_agent::ToolRegistry;
+//!    # use ivvo_deliverables::DeliverablesRuntime;
+//!    # use ivvo_agent::ToolRegistry;
 //!    # let deliverables = DeliverablesRuntime::with_root("/tmp/workspace");
 //!    let registry = ToolRegistry::new();
 //!    let registered = deliverables.register_tools(&registry)?;
@@ -64,8 +64,8 @@
 //!    [`PresentedFile`](crate::PresentedFile) declarados pela tool `present`.
 //!
 //! Nenhum outro crate precisa ser alterado: o runtime do agente só depende de
-//! `novidia-agent` (traits `Tool` e `ToolRegistry`) e de
-//! `novidia-deliverables`.
+//! `ivvo-agent` (traits `Tool` e `ToolRegistry`) e de
+//! `ivvo-deliverables`.
 //!
 //! ## Diferenças em relação ao harness original
 //!

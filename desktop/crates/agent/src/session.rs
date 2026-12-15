@@ -19,12 +19,16 @@ pub enum SessionError {
 
 /// Sink the agent loop writes to.
 ///
-/// Expected `novidia-session` counterpart: a session store exposing the
+/// Expected `ivvo-session` counterpart: a session store exposing the
 /// history, an append/replace operation and an event emitter.
 #[async_trait]
 pub trait SessionSink: Send + Sync {
     /// Current conversation history, oldest first.
-    async fn history(&self) -> Result<Vec<ChatMessage>, SessionError>;
+    ///
+    /// Shared ownership: sinks with a cache hand out the same allocation, so
+    /// a cache hit costs an `Arc` clone instead of a deep clone of every
+    /// message on every agent round.
+    async fn history(&self) -> Result<Arc<Vec<ChatMessage>>, SessionError>;
 
     /// Appends one message to the history.
     async fn append(&self, message: ChatMessage) -> Result<(), SessionError>;
@@ -48,7 +52,7 @@ pub struct MemorySession {
 
 #[derive(Debug, Default)]
 struct MemorySessionState {
-    messages: Vec<ChatMessage>,
+    messages: Arc<Vec<ChatMessage>>,
     events: Vec<SessionEvent>,
 }
 
@@ -72,27 +76,26 @@ impl MemorySession {
             .lock()
             .expect("session mutex poisoned")
             .messages
+            .as_ref()
             .clone()
     }
 }
 
 #[async_trait]
 impl SessionSink for MemorySession {
-    async fn history(&self) -> Result<Vec<ChatMessage>, SessionError> {
-        Ok(self
-            .inner
-            .lock()
-            .expect("session mutex poisoned")
-            .messages
-            .clone())
+    async fn history(&self) -> Result<Arc<Vec<ChatMessage>>, SessionError> {
+        Ok(Arc::clone(
+            &self
+                .inner
+                .lock()
+                .expect("session mutex poisoned")
+                .messages,
+        ))
     }
 
     async fn append(&self, message: ChatMessage) -> Result<(), SessionError> {
-        self.inner
-            .lock()
-            .expect("session mutex poisoned")
-            .messages
-            .push(message);
+        let mut state = self.inner.lock().expect("session mutex poisoned");
+        Arc::make_mut(&mut state.messages).push(message);
         Ok(())
     }
 
@@ -108,7 +111,7 @@ impl SessionSink for MemorySession {
                 state.messages.len()
             )));
         }
-        state.messages.splice(range, messages);
+        Arc::make_mut(&mut state.messages).splice(range, messages);
         Ok(())
     }
 

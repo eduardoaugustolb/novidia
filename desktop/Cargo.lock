@@ -3105,6 +3105,571 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "ivvo-agent"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-app"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "gpui",
+ "ivvo-host",
+ "ivvo-paths",
+ "ivvo-runtime",
+ "ivvo-terminal",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-boot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs 5.0.1",
+ "hex",
+ "ivvo-paths",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-browser"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "futures-util",
+ "html2text",
+ "image",
+ "reqwest",
+ "scraper",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+ "x11rb",
+]
+
+[[package]]
+name = "ivvo-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "ivvo-boot",
+ "ivvo-cordis",
+ "ivvo-host",
+ "ivvo-paths",
+ "ivvo-runtime",
+ "ivvo-sdk",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ivvo-compaction"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "ivvo-agent",
+ "ivvo-session",
+ "ivvo-team",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-config"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "dirs 5.0.1",
+ "getrandom 0.3.4",
+ "ivvo-paths",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ivvo-context-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "ivvo-agent",
+ "ivvo-team",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-cordis"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_yaml",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-deliverables"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "ivvo-agent",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-guard-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "ivvo-agent",
+ "ivvo-team",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-host"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures",
+ "getrandom 0.3.4",
+ "ivvo-paths",
+ "ivvo-remote",
+ "ivvo-terminal",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-interaction-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "ivvo-agent",
+ "ivvo-team",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-jobs"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-llm"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-lsp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "dirs 5.0.1",
+ "hex",
+ "lsp-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ivvo-paths"
+version = "0.1.0"
+
+[[package]]
+name = "ivvo-planner"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-ptc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "ivvo-agent",
+ "ivvo-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ivvo-remote"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ivvo-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "futures",
+ "ivvo-agent",
+ "ivvo-compaction",
+ "ivvo-context-tools",
+ "ivvo-cordis",
+ "ivvo-deliverables",
+ "ivvo-guard-tools",
+ "ivvo-host",
+ "ivvo-interaction-tools",
+ "ivvo-jobs",
+ "ivvo-llm",
+ "ivvo-mcp",
+ "ivvo-paths",
+ "ivvo-planner",
+ "ivvo-ptc",
+ "ivvo-remote",
+ "ivvo-schedule-tools",
+ "ivvo-session",
+ "ivvo-sessionquery",
+ "ivvo-skill",
+ "ivvo-subagent",
+ "ivvo-team",
+ "ivvo-tools",
+ "ivvo-workflow-tools",
+ "ivvo-workspace",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-schedule-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "ivvo-agent",
+ "ivvo-team",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-sdk"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-session"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-sessionquery"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "ivvo-agent",
+ "ivvo-session",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "ivvo-skill"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
+name = "ivvo-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs 5.0.1",
+ "fs2",
+ "hex",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+ "walkdir",
+]
+
+[[package]]
+name = "ivvo-subagent"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "ivvo-agent",
+ "ivvo-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ivvo-team"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-telemetry"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "ivvo-paths",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-terminal"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "nix 0.31.4",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ivvo-tools"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "globset",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
+name = "ivvo-workflow-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "ivvo-agent",
+ "ivvo-team",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "ivvo-workspace"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "hex",
+ "mime_guess",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+ "walkdir",
+]
+
+[[package]]
 name = "jobserver"
 version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3667,560 +4232,6 @@ name = "noop_proc_macro"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0676bb32a98c1a483ce53e500a81ad9c3d5b3f7c920c28c24e9cb0980d0b5bc8"
-
-[[package]]
-name = "novidia-agent"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "novidia-app"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "getrandom 0.3.4",
- "gpui",
- "novidia-host",
- "novidia-runtime",
- "novidia-terminal",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "novidia-boot"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dirs 5.0.1",
- "hex",
- "semver",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "novidia-browser"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "futures-util",
- "html2text",
- "image",
- "reqwest",
- "scraper",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "url",
- "x11rb",
-]
-
-[[package]]
-name = "novidia-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "futures",
- "novidia-boot",
- "novidia-cordis",
- "novidia-host",
- "novidia-runtime",
- "novidia-sdk",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "novidia-compaction"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "novidia-agent",
- "novidia-session",
- "novidia-team",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "novidia-config"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "dirs 5.0.1",
- "getrandom 0.3.4",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "novidia-context-tools"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "novidia-agent",
- "novidia-team",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "novidia-cordis"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_yaml",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "novidia-deliverables"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "novidia-agent",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "novidia-guard-tools"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "novidia-agent",
- "novidia-team",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "novidia-host"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "chrono",
- "futures",
- "getrandom 0.3.4",
- "novidia-remote",
- "novidia-terminal",
- "reqwest",
- "serde",
- "serde_json",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "novidia-interaction-tools"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures",
- "novidia-agent",
- "novidia-team",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "novidia-jobs"
-version = "0.1.0"
-dependencies = [
- "serde",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "novidia-llm"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "novidia-lsp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "dirs 5.0.1",
- "hex",
- "lsp-types",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "novidia-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "novidia-planner"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "novidia-ptc"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "novidia-agent",
- "novidia-tools",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "novidia-remote"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "futures",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "novidia-runtime"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "chrono",
- "futures",
- "novidia-agent",
- "novidia-compaction",
- "novidia-context-tools",
- "novidia-cordis",
- "novidia-deliverables",
- "novidia-guard-tools",
- "novidia-host",
- "novidia-interaction-tools",
- "novidia-jobs",
- "novidia-llm",
- "novidia-mcp",
- "novidia-planner",
- "novidia-ptc",
- "novidia-remote",
- "novidia-schedule-tools",
- "novidia-session",
- "novidia-sessionquery",
- "novidia-skill",
- "novidia-subagent",
- "novidia-team",
- "novidia-tools",
- "novidia-workflow-tools",
- "novidia-workspace",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "novidia-schedule-tools"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "novidia-agent",
- "novidia-team",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "novidia-sdk"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "novidia-session"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "rusqlite",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "novidia-sessionquery"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "novidia-agent",
- "novidia-session",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "novidia-skill"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "regex",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "walkdir",
-]
-
-[[package]]
-name = "novidia-storage"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dirs 5.0.1",
- "fs2",
- "hex",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
- "walkdir",
-]
-
-[[package]]
-name = "novidia-subagent"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures",
- "novidia-agent",
- "novidia-sdk",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "novidia-team"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "chrono",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "novidia-telemetry"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "novidia-terminal"
-version = "0.1.0"
-dependencies = [
- "libc",
- "nix 0.31.4",
- "serde",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "novidia-tools"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "globset",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "walkdir",
-]
-
-[[package]]
-name = "novidia-workflow-tools"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "novidia-agent",
- "novidia-team",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "novidia-workspace"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "hex",
- "mime_guess",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
- "walkdir",
-]
 
 [[package]]
 name = "ntapi"

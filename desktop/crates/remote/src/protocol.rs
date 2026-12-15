@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// Cabeçalho de credencial preferido pelo host local.
-pub const CREDENTIAL_HEADER: &str = "x-novidia-host-token";
+pub const CREDENTIAL_HEADER: &str = "x-ivvo-host-token";
 /// Cabeçalho de credencial legado ainda aceito pelo host local.
 pub const LEGACY_CREDENTIAL_HEADER: &str = "x-dsh-auth-token";
 

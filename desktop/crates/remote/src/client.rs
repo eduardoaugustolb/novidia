@@ -1,8 +1,8 @@
 //! Cliente HTTP de um host remoto.
 //!
 //! O [`RemoteClient`] fala com o gateway remoto pelo mesmo estilo do
-//! `novidia-sdk`: HTTP + JSON, com a credencial do host no header
-//! `x-novidia-host-token`. Ele expõe duas operações:
+//! `ivvo-sdk`: HTTP + JSON, com a credencial do host no header
+//! `x-ivvo-host-token`. Ele expõe duas operações:
 //!
 //! - [`RemoteClient::call`] envia um [`RemoteRequest`] e devolve o
 //!   `result` do [`RemoteResponse`];
@@ -19,9 +19,9 @@
 //! | `POST` | `/remote/call` | `RemoteRequest` | `RemoteResponse` |
 //! | `GET` | `/remote/events?namespace=<ns>` | - | SSE com `RemoteEvent` |
 //!
-//! O `novidia-host` ainda não expõe essas rotas (ele só fala as rotas de
+//! O `ivvo-host` ainda não expõe essas rotas (ele só fala as rotas de
 //! sessão, workspace, terminal e settings); expor o gateway remoto no host
-//! exige editar o crate `novidia-host`, fora do escopo deste crate. O
+//! exige editar o crate `ivvo-host`, fora do escopo deste crate. O
 //! cliente funciona contra qualquer servidor que respeite o contrato acima.
 
 use std::sync::Arc;
@@ -184,7 +184,7 @@ impl RemoteClient {
     /// Identificador único (por processo) da próxima chamada.
     pub fn next_request_id(&self) -> String {
         let value = self.sequence.fetch_add(1, Ordering::Relaxed);
-        format!("novidia-{value}")
+        format!("ivvo-{value}")
     }
 
     fn request(&self, method: reqwest::Method, url: String) -> reqwest::RequestBuilder {

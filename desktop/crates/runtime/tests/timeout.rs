@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use novidia_agent::{CancellationToken, Tool, ToolContext, ToolOutput, ToolRegistry};
-use novidia_runtime::timeout::{DEFAULT_TOOL_TIMEOUT, TOOL_TIMEOUT, apply_timeout};
+use ivvo_agent::{CancellationToken, Tool, ToolContext, ToolOutput, ToolRegistry};
+use ivvo_runtime::timeout::{DEFAULT_TOOL_TIMEOUT, TOOL_TIMEOUT, apply_timeout};
 use serde_json::{Value, json};
 
 /// Tool that never finishes, to exercise the deadline.
@@ -26,7 +26,7 @@ impl Tool for SlowTool {
         &self,
         _arguments: Value,
         _context: ToolContext,
-    ) -> Result<ToolOutput, novidia_agent::ToolError> {
+    ) -> Result<ToolOutput, ivvo_agent::ToolError> {
         std::future::pending::<()>().await;
         Ok(ToolOutput::text("nunca chega"))
     }
@@ -53,7 +53,7 @@ impl Tool for FastTool {
         &self,
         _arguments: Value,
         _context: ToolContext,
-    ) -> Result<ToolOutput, novidia_agent::ToolError> {
+    ) -> Result<ToolOutput, ivvo_agent::ToolError> {
         Ok(ToolOutput::text("pronto"))
     }
 }

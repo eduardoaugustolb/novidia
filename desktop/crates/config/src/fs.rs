@@ -105,7 +105,7 @@ fn temporary_path(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "novidia-config".to_string());
+        .unwrap_or_else(|| "ivvo-config".to_string());
     let unique = if filled {
         suffix
             .iter()

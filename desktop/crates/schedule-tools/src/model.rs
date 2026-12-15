@@ -1,11 +1,11 @@
 //! Modelo de dados exposto pelas tools de agendamento.
 //!
-//! Os tipos reutilizam o vocabulário de `novidia_team::schedule`
+//! Os tipos reutilizam o vocabulário de `ivvo_team::schedule`
 //! (`ScheduleRule`, `ScheduleRunStatus`) e acrescentam apenas as visões
 //! serializáveis entregues ao modelo.
 
 use chrono::{DateTime, Utc};
-use novidia_team::schedule::{ScheduleRule, ScheduleRunStatus};
+use ivvo_team::schedule::{ScheduleRule, ScheduleRunStatus};
 use serde::Serialize;
 
 /// Situação de uma tarefa agendada.

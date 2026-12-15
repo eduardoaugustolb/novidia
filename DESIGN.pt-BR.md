@@ -1,28 +1,28 @@
 ---
-name: NOVIDIA
+name: Ivvo
 description: "Painel local de uso, conexões e operações do proxy."
 colors:
-  accent: "#f2e4cb"
-  accent-ink: "#141311"
-  canvas: "#11100f"
-  rail: "#0e0d0c"
-  panel: "#151412"
-  control: "#1c1a17"
-  line: "rgba(242, 228, 203, .15)"
-  ink: "#f5efe6"
-  muted: "#c9c0b1"
-  ready: "#acd4b6"
+  accent: "#a3ead3"
+  accent-ink: "#093e39"
+  canvas: "#0b1918"
+  rail: "#081513"
+  panel: "#102320"
+  control: "#19312e"
+  line: "rgba(163, 234, 211, .15)"
+  ink: "#f3faf7"
+  muted: "#b3ccc3"
+  ready: "#8bd8a7"
   error: "#ffc0b2"
   danger-surface: "#382524"
-  heat-0: "#352f28"
-  heat-1: "#625546"
-  heat-2: "#8f7d68"
-  heat-3: "#bdab92"
-  heat-4: "#f2e4cb"
-  chart-1: "#f2e4cb"
-  chart-2: "#bdab92"
-  chart-3: "#8f7d68"
-  chart-4: "#625546"
+  heat-0: "#214039"
+  heat-1: "#34635a"
+  heat-2: "#488e80"
+  heat-3: "#71c3ab"
+  heat-4: "#a3ead3"
+  chart-1: "#a3ead3"
+  chart-2: "#71c3ab"
+  chart-3: "#488e80"
+  chart-4: "#34635a"
   mascot-mint: "#9be0c0"
   mascot-blue: "#9ec1ff"
   mascot-peach: "#f5b698"
@@ -99,7 +99,7 @@ components:
     padding: "23px"
 ---
 
-# Design System: NOVIDIA
+# Design System: Ivvo
 
 <sub><a href="DESIGN.md">English</a> · <b>Português (BR)</b></sub>
 
@@ -107,24 +107,24 @@ components:
 
 **Creative North Star: "Operar"**
 
-A leitura começa pelo uso e pelo estado do rodízio. A navegação divide o painel em abas — Atividade, Telemetria, Recursos, Ferramentas, Perfis, Modelos e Logs — para investigar uma conexão, o consumo de CPU/RAM ou agir sobre os perfis. Warm Obsidian, linhas finas e Warm Cream tornam visíveis os controles e a seleção sem competir com os dados.
+A leitura começa pelo uso e pelo estado do rodízio. A navegação divide o painel em abas — Atividade, Telemetria, Recursos, Ferramentas, Perfis, Modelos e Logs — para investigar uma conexão, o consumo de CPU/RAM ou agir sobre os perfis. Pinho profundo (`#0b1918`), linhas finas (`rgba(163, 234, 211, .15)`) e Menta (`#a3ead3`) tornam visíveis os controles e a seleção sem competir com os dados.
 
 **Key Characteristics**
 
-- Superfícies em Warm Obsidian com Warm Cream para ações, foco e seleção.
+- Superfícies em pinho profundo (`#0b1918` / `#102320` / `#19312e`) com menta (`#a3ead3`) para ações, foco e seleção.
 - Barra lateral fixa em telas largas e barra superior aderente no celular.
 - Abas que ocupam a altura inteira da área de conteúdo: a página nunca rola.
 - Filtro de conexão compartilhado entre Atividade e Rodízio; filtro por modelo nas abas de telemetria.
-- Gráficos em SVG próprio, na escala de tons quentes da escala do calendário.
+- Gráficos em SVG próprio, na escala de quatro tons de pinho e menta do calendário.
 - Movimento breve para confirmar uma ação.
 
 ## Colors
 
-A identidade segue o [guia de marca da NOVIDIA](brand/README.pt-BR.md). Use o monograma compacto na navegação e a gravura ASCII em superfícies amplas.
+A identidade segue o [guia de marca da Ivvo](brand/README.pt-BR.md). Use o monograma inclinado (`brand/icon.svg`) em marcas compactas e o wordmark SVG completo (`brand/ivvo-dark.svg` / `brand/ivvo-light.svg`) em superfícies amplas.
 
-Warm Cream destaca a ação principal, o foco e a aba selecionada. O calendário tem cinco intensidades, do taupe escuro ao creme.
+O menta (`#a3ead3`) com tinta pinho profundo (`#093e39`) destaca a ação principal, o foco e a aba selecionada. O calendário tem cinco intensidades ordenadas, do pinho escuro (`#214039`) ao menta (`#a3ead3`).
 
-O dashboard segue a paleta Warm Obsidian do desktop. Branco suave destaca o conteúdo principal. Cinza quente indica rótulos e detalhes. Identifique conexão livre, erro e ações destrutivas por rótulo e ícone. Diferencie as prévias de mascotes por tom e silhueta.
+O dashboard segue a paleta Deep Pine & Mint do desktop. Branco gelo (`#f3faf7`) destaca o conteúdo principal. Sálvia suave (`#b3ccc3`) indica rótulos e detalhes. Identifique conexão livre, erro e ações destrutivas por rótulo e ícone. Diferencie as prévias de mascotes por tom e silhueta.
 
 ## Typography
 
@@ -144,7 +144,7 @@ Telemetria e Recursos usam quatro faixas: filtros/controles, indicadores, gráfi
 
 ## Elevation & Depth
 
-Bordas de um pixel e mudanças de tom definem as superfícies em repouso. A navegação usa uma superfície opaca em Warm Obsidian. Seletores abertos usam a sombra `0 11px 28px #0008`. Diálogos isolam o formulário com a camada `#000a` atrás dele.
+Bordas de um pixel e mudanças de tom definem as superfícies em repouso. A navegação usa a barra lateral opaca em pinho profundo (`#081513`). Seletores abertos usam a sombra `0 11px 28px #0008`. Diálogos isolam o formulário com a camada `#000a` atrás dele.
 
 ## Shapes
 
@@ -152,10 +152,10 @@ As células quadradas do calendário usam raio de `3px`. Linhas selecionáveis e
 
 ## Components
 
-- **Navegação.** Abas com estado atual indicado por texto creme, fundo tonalizado e um filete de dois pixels. A barra lateral mostra ícones ao lado dos rótulos. Setas, Home e End percorrem as abas; cada aba tem um painel correspondente.
-- **Gráficos.** SVG próprio em quatro formas: série temporal multi-linha com área para CPU e RAM em tempo real, barra segmentada para proporção por categoria/componente, colunas empilhadas para série diária e barras horizontais para índices de uso. A escala de tons quentes organiza as séries. Use também traços, marcadores ou rótulos para distingui-las. Nenhum gráfico usa biblioteca externa.
+- **Navegação.** Abas com estado atual indicado por texto menta (`#a3ead3`), fundo tonalizado (`rgba(163, 234, 211, .09)`) e um filete menta de dois pixels. A barra lateral mostra ícones ao lado dos rótulos. Setas, Home e End percorrem as abas; cada aba tem um painel correspondente.
+- **Gráficos.** SVG próprio em quatro formas: série temporal multi-linha com área para CPU e RAM em tempo real, barra segmentada para proporção por categoria/componente, colunas empilhadas para série diária e barras horizontais para índices de uso. A escala pinho-menta (`#a3ead3` → `#34635a`) organiza as séries. Use também traços, marcadores ou rótulos para distingui-las. Nenhum gráfico usa biblioteca externa.
 - **Tabelas.** Cabeçalho fixo, algarismos tabulares e coluna de participação com barra fina. Linhas extensas rolam dentro do painel, nunca a página.
-- **Botões e campos.** A ação principal tem preenchimento Warm Cream. Alternativas usam fundo carvão, com fundo transparente nas ações de perfil. Os campos do diálogo têm contorno próprio e destacam o grupo em foco. Opções de mascote mostram prévias com seleção e foco visíveis.
+- **Botões e campos.** A ação principal tem preenchimento menta (`#a3ead3`) com tinta pinho (`#093e39`). Alternativas usam fundo de controle em pinho (`#19312e`), com fundo transparente nas ações de perfil. Os campos do diálogo têm contorno próprio e destacam o grupo em foco. Opções de mascote mostram prévias com seleção e foco visíveis.
 - **Seletores.** A conexão tem prévia no botão e nas opções. O seletor menor troca a métrica do calendário. Listas usam seleção visível e controles por teclado.
 - **Calendário.** Os dias têm cinco intensidades e nome acessível com data e total. Setas percorrem a grade e o rodapé exibe o detalhe do dia. A legenda mantém a ordem da escala em cada métrica.
 - **Rodízio.** Contadores mostram requisições ativas, conexões com vaga e itens na fila. Até cinco conexões aparecem como botões com identidade, origem e estado textual. Pressionar novamente a conexão selecionada retorna a Todas as conexões. O foco acompanha a linha durante a atualização. A lista completa fica em Perfis.

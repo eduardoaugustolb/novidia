@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use novidia_agent::{CancellationToken, ToolContext, ToolRegistry};
-use novidia_runtime::capabilities::{McpSnapshot, host_capabilities, refresh_mcp_snapshot};
-use novidia_runtime::mcp::McpRuntime;
-use novidia_runtime::planner::PlannerRuntime;
-use novidia_runtime::skills::SkillTool;
-use novidia_skill::{SkillCatalog, SkillScope, parse_skill_str};
-use novidia_tools::{ToolRegistry as WorkspaceToolRegistry, register_standard_tools};
+use ivvo_agent::{CancellationToken, ToolContext, ToolRegistry};
+use ivvo_runtime::capabilities::{McpSnapshot, host_capabilities, refresh_mcp_snapshot};
+use ivvo_runtime::mcp::McpRuntime;
+use ivvo_runtime::planner::PlannerRuntime;
+use ivvo_runtime::skills::SkillTool;
+use ivvo_skill::{SkillCatalog, SkillScope, parse_skill_str};
+use ivvo_tools::{ToolRegistry as WorkspaceToolRegistry, register_standard_tools};
 use serde_json::json;
 
 fn catalog() -> Arc<SkillCatalog> {
@@ -38,7 +38,7 @@ async fn a_tool_de_skills_lista_e_carrega_o_corpo() {
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.clone()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.clone()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -56,7 +56,7 @@ async fn a_tool_de_skills_lista_e_carrega_o_corpo() {
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.clone()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.clone()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -119,14 +119,14 @@ async fn a_configuracao_mcp_e_lida_e_o_estado_publicado() {
     std::fs::create_dir_all(&home).expect("home criada");
     std::fs::write(
         home.join("mcp.json"),
-        r#"{"mcpServers":{"quebrado":{"type":"stdio","command":"comando-que-nao-existe-novidia"}}}"#,
+        r#"{"mcpServers":{"quebrado":{"type":"stdio","command":"comando-que-nao-existe-ivvo"}}}"#,
     )
     .expect("configuração escrita");
 
     let workspace = temp.path().join("workspace");
-    std::fs::create_dir_all(workspace.join(".novidia")).expect("workspace criado");
+    std::fs::create_dir_all(workspace.join(".ivvo")).expect("workspace criado");
     std::fs::write(
-        workspace.join(".novidia/mcp.json"),
+        workspace.join(".ivvo/mcp.json"),
         r#"{"mcpServers":{"quebrado":{"type":"stdio","command":"comando-do-projeto-que-nao-existe"}}}"#,
     ).expect("configuração do projeto escrita");
 
@@ -146,7 +146,7 @@ async fn a_configuracao_mcp_e_lida_e_o_estado_publicado() {
     let servers = snapshot.lock().expect("snapshot legível").clone();
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0].name, "quebrado");
-    assert_ne!(servers[0].status, novidia_host::McpStatus::Connected);
+    assert_ne!(servers[0].status, ivvo_host::McpStatus::Connected);
 
     runtime.stop_all().await;
 }

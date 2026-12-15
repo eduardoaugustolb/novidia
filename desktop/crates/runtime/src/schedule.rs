@@ -1,8 +1,8 @@
 //! Integração das tools de agendamento com o runtime do harness.
 //!
-//! O runtime mantém um único [`Scheduler`] do `novidia-team`, compartilhado
+//! O runtime mantém um único [`Scheduler`] do `ivvo-team`, compartilhado
 //! por todas as sessões. Cada sessão registra as sete tools de
-//! `novidia-schedule-tools` sobre um serviço que vincula cada tarefa criada
+//! `ivvo-schedule-tools` sobre um serviço que vincula cada tarefa criada
 //! à sessão que a criou. Quando a tarefa vence, o agendador chama o job do
 //! runtime, que entrega o prompt como mensagem de usuário na sessão alvo e
 //! inicia um novo turno do agente.
@@ -15,19 +15,19 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
-use novidia_agent::ToolRegistry;
-use novidia_host::{
+use ivvo_agent::ToolRegistry;
+use ivvo_host::{
     CreateScheduleInput, EventPublisher, HostError, ScheduleItem, ScheduleProvider, ScheduleRule,
     ScheduleRuleKind, ScheduleStatus,
 };
-use novidia_schedule_tools::{
+use ivvo_schedule_tools::{
     CreateScheduleRequest, EditOutcome, EditScheduleRequest, ListScheduleQuery, SchedulePage,
     SchedulePatch, ScheduleRunView, ScheduleService, ScheduleServiceError, ScheduleToolError,
     ScheduleTools, ScheduleView, TeamScheduleService,
 };
-use novidia_session::{MessageBlock, MessageRole, SessionStore};
-use novidia_team::TeamError;
-use novidia_team::schedule::{Schedule, ScheduleJob, ScheduleRule as TeamScheduleRule, Scheduler};
+use ivvo_session::{MessageBlock, MessageRole, SessionStore};
+use ivvo_team::TeamError;
+use ivvo_team::schedule::{Schedule, ScheduleJob, ScheduleRule as TeamScheduleRule, Scheduler};
 
 /// Intervalo padrão do laço contínuo do agendador.
 pub const DEFAULT_SCHEDULE_TICK: Duration = Duration::from_secs(1);
@@ -557,7 +557,7 @@ pub async fn append_scheduled_message(
     store
         .append_message(
             session_id,
-            novidia_session::Message::new(
+            ivvo_session::Message::new(
                 message_id,
                 MessageRole::User,
                 vec![MessageBlock::Text {

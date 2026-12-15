@@ -35,13 +35,13 @@ pub struct RecorderConfig {
 
 impl Default for RecorderConfig {
     fn default() -> Self {
-        let directory = std::env::var_os("NOVIDIA_TELEMETRY_DIR")
+        let directory = ivvo_paths::var_os("IVVO_TELEMETRY_DIR")
             .map(PathBuf::from)
             .or_else(|| {
                 std::env::var_os("HOME")
-                    .map(|home| PathBuf::from(home).join(".novidia").join("telemetry"))
+                    .map(|home| ivvo_paths::dot_dir(PathBuf::from(home)).join("telemetry"))
             })
-            .unwrap_or_else(|| PathBuf::from(".novidia").join("telemetry"));
+            .unwrap_or_else(|| ivvo_paths::dot_dir(".").join("telemetry"));
         Self {
             directory,
             file_prefix: DEFAULT_FILE_PREFIX.to_owned(),

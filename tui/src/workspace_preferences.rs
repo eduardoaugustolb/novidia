@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-use crate::backend_client::resolve_novidia_home;
+use crate::backend_client::resolve_ivvo_home;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkspacePreferences {
@@ -111,7 +111,7 @@ pub fn wyhash_final3(input: &[u8]) -> u64 {
 pub fn workspace_preferences_path(workspace: &str) -> PathBuf {
     let resolved = crate::backend_client::resolve_path(workspace);
     let hash = wyhash_final3(resolved.as_bytes());
-    let home = resolve_novidia_home(None);
+    let home = resolve_ivvo_home(None);
     home.join("cli/workspaces").join(format!("{:x}.json", hash))
 }
 
@@ -195,9 +195,9 @@ mod tests {
 
     #[test]
     fn roundtrip_preferences() {
-        let dir = std::env::temp_dir().join(format!("novidia-prefs-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ivvo-prefs-test-{}", std::process::id()));
         let ws = dir.to_string_lossy().into_owned();
-        std::env::set_var("NOVIDIA_HOME", &dir);
+        std::env::set_var("IVVO_HOME", &dir);
         let prefs = WorkspacePreferences {
             model: Some("z-ai/glm-5.3-flash".into()),
             plan_mode: Some(true),
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(back.goal.as_deref(), Some("ship it"));
         let text = std::fs::read_to_string(workspace_preferences_path(&ws)).unwrap();
         assert!(!text.ends_with('\n'));
-        std::env::remove_var("NOVIDIA_HOME");
+        std::env::remove_var("IVVO_HOME");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

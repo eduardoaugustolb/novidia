@@ -8,16 +8,16 @@ use crate::harness_features::DiffRecorder;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
-use novidia_agent::CancellationToken;
-use novidia_agent::session::{SessionError, SessionSink};
-use novidia_agent::types::{ChatMessage, ContentBlock, Role, SessionEvent, ToolCallResult};
-use novidia_host::{
+use ivvo_agent::CancellationToken;
+use ivvo_agent::session::{SessionError, SessionSink};
+use ivvo_agent::types::{ChatMessage, ContentBlock, Role, SessionEvent, ToolCallResult};
+use ivvo_host::{
     CreateSessionRequest, EventPublisher, EventStream, HostError, Message,
     MessageBlock as HostMessageBlock, SessionDetail, SessionDiffsResponse,
     SessionEvent as HostSessionEvent, SessionProvider, SessionState as HostSessionState,
     SessionSummary, UpdateSessionRequest, format_tool_natural_summary,
 };
-use novidia_session::{
+use ivvo_session::{
     CreateSessionOptions, Message as StoreMessage, MessageBlock, MessageRole, SessionEventKind,
     SessionState as StoreSessionState, SessionStore, UpdateSessionOptions,
 };
@@ -115,9 +115,9 @@ impl StoreSessionProvider {
         self.sender.subscribe()
     }
 
-    fn host_error(error: novidia_session::SessionError) -> HostError {
+    fn host_error(error: ivvo_session::SessionError) -> HostError {
         match error {
-            novidia_session::SessionError::SessionNotFound(id) => HostError::NotFound(id),
+            ivvo_session::SessionError::SessionNotFound(id) => HostError::NotFound(id),
             other => HostError::Internal(other.to_string()),
         }
     }
@@ -142,7 +142,7 @@ impl StoreSessionProvider {
         }
     }
 
-    fn summary(session: &novidia_session::Session) -> SessionSummary {
+    fn summary(session: &ivvo_session::Session) -> SessionSummary {
         SessionSummary {
             id: session.id.clone(),
             title: session
@@ -275,6 +275,7 @@ impl SessionProvider for StoreSessionProvider {
 
     async fn cancel(&self, id: &str) -> Result<SessionSummary, HostError> {
         self.cancellations.cancel(id);
+        self.approvals.clear_session(id);
         self.store
             .set_state(id, StoreSessionState::Terminated)
             .await
@@ -563,17 +564,19 @@ impl StoreSessionSink {
 
 #[async_trait]
 impl SessionSink for StoreSessionSink {
-    async fn history(&self) -> Result<Vec<ChatMessage>, SessionError> {
+    async fn history(&self) -> Result<Arc<Vec<ChatMessage>>, SessionError> {
         let session = self
             .store
             .open_session(&self.session_id)
             .await
             .map_err(|error| SessionError::Read(error.to_string()))?;
-        Ok(session
-            .messages
-            .iter()
-            .map(store_to_agent_message)
-            .collect())
+        Ok(Arc::new(
+            session
+                .messages
+                .iter()
+                .map(store_to_agent_message)
+                .collect(),
+        ))
     }
 
     async fn append(&self, message: ChatMessage) -> Result<(), SessionError> {
@@ -717,7 +720,7 @@ fn store_to_agent_message(message: &StoreMessage) -> ChatMessage {
                 name,
                 arguments,
             } => ContentBlock::ToolCall {
-                call: novidia_agent::types::ToolCall::new(call_id, name, arguments.clone()),
+                call: ivvo_agent::types::ToolCall::new(call_id, name, arguments.clone()),
             },
             MessageBlock::ToolResult {
                 call_id,

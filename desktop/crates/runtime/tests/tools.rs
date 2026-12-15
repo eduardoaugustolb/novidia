@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use novidia_agent::CancellationToken;
-use novidia_agent::tool::ToolContext;
-use novidia_agent::types::ContentBlock;
-use novidia_runtime::toolbridge::{AutoApprove, build_session_tools};
+use ivvo_agent::CancellationToken;
+use ivvo_agent::tool::ToolContext;
+use ivvo_agent::types::ContentBlock;
+use ivvo_runtime::toolbridge::{AutoApprove, build_session_tools};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -12,16 +12,19 @@ async fn o_loop_do_agente_recebe_as_tools_do_workspace() {
     let workspace = tempdir().expect("workspace temporário");
     std::fs::write(workspace.path().join("a.txt"), "conteúdo do arquivo\n").expect("arquivo");
 
-    let mut workspace_tools = novidia_tools::ToolRegistry::new();
-    novidia_tools::register_standard_tools_with_aliases(&mut workspace_tools).expect("tools");
+    let mut workspace_tools = ivvo_tools::ToolRegistry::new();
+    ivvo_tools::register_standard_tools_with_aliases(&mut workspace_tools).expect("tools");
 
     let registry = build_session_tools(&workspace_tools, workspace.path(), Arc::new(AutoApprove))
         .await
         .expect("registro de tools");
 
-    // O modelo enxerga as tools canônicas e os aliases do harness.
+    // O modelo enxerga só as tools canônicas; aliases de migração ficam de
+    // fora do registry da sessão para não duplicar a superfície.
     assert!(registry.get("read_file").is_some());
-    assert!(registry.get("bash").is_some());
+    assert!(registry.get("run_command").is_some());
+    assert!(registry.get("bash").is_none());
+    assert!(registry.get("read").is_none());
 
     let tool = registry.get("read_file").expect("read_file registrada");
     let output = tool

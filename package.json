@@ -4,11 +4,14 @@
   "type": "module",
   "scripts": {
     "playground": "cargo run --quiet --manifest-path backend/Cargo.toml --",
-    "novidia": "cargo run --quiet --manifest-path backend/Cargo.toml --",
+    "ivvo": "cargo run --quiet --manifest-path backend/Cargo.toml --",
     "backend": "cargo run --quiet --manifest-path backend/Cargo.toml -- serve",
     "cli": "cargo run --quiet --manifest-path tui/Cargo.toml --",
+    "t3:build": "cargo build --locked --target-dir desktop/target --manifest-path desktop/Cargo.toml -p ivvo-cli --bin ivvo",
+    "t3:setup": "bun run t3:build && bun scripts/setup-t3.ts",
+    "t3:test": "bun run t3:build && bun test tests/t3-acp.test.ts",
     "dashboard:build": "bun --bun vite build dashboard",
-    "quality": "bun run quality:docs && bun test ./.harness/docs.test.ts ./.harness/scope.test.ts ./tests/notice.test.ts ./tests/release-version.test.ts && cargo test --manifest-path backend/Cargo.toml && cargo test --manifest-path tui/Cargo.toml && bun run dashboard:build",
+    "quality": "bun run quality:docs && bun test ./.harness/docs.test.ts ./.harness/scope.test.ts ./.harness/coauthor.test.ts ./tests/notice.test.ts ./tests/release-version.test.ts && cargo test --manifest-path backend/Cargo.toml && cargo test --manifest-path tui/Cargo.toml && bun run dashboard:build",
     "quality:scope": "bun .harness/scope.ts range",
     "quality:docs": "bun .harness/docs.ts"
   },

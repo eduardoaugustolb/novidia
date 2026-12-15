@@ -1,6 +1,6 @@
-use novidia_backend::dashboard_state::*;
-use novidia_backend::proxy::benchmarks::build_benchmark_snapshot;
-use novidia_backend::telemetry::*;
+use ivvo_backend::dashboard_state::*;
+use ivvo_backend::proxy::benchmarks::build_benchmark_snapshot;
+use ivvo_backend::telemetry::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -189,10 +189,10 @@ fn outcomes_orquestrador_e_visao() {
 #[test]
 fn projetos_upsert_touch_remove() {
     let state = state();
-    let dir = std::env::temp_dir().join("novidia-proj-test");
+    let dir = std::env::temp_dir().join("ivvo-proj-test");
     let path = dir.to_string_lossy().into_owned();
     let created = state.upsert_project(None, &path).unwrap();
-    assert_eq!(created.name, "novidia-proj-test");
+    assert_eq!(created.name, "ivvo-proj-test");
     assert_eq!(created.path, lexical_resolve(&path).to_string_lossy());
     assert_eq!(created.id.len(), 36);
     let again = state.upsert_project(Some("Meu Projeto"), &format!("{path}/"));
@@ -213,6 +213,6 @@ fn projetos_upsert_touch_remove() {
 
 #[test]
 fn load_settings_de_banco_inexistente_e_vazio() {
-    let path = PathBuf::from("/tmp/novidia-nao-existe-xyz/dashboard.sqlite");
+    let path = PathBuf::from("/tmp/ivvo-nao-existe-xyz/dashboard.sqlite");
     assert!(load_dashboard_settings(&path).is_empty());
 }

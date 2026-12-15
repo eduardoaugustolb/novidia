@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-pub const DEFAULT_GITHUB_REPO: &str = "eduardoaugustolb/nvidia-playground";
+pub const DEFAULT_GITHUB_REPO: &str = "eduardoaugustolb/ivvo";
 
 pub fn current_version() -> &'static str {
-    option_env!("NOVIDIA_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    option_env!("IVVO_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +88,7 @@ pub fn check_desktop_update(repo: &str) -> Result<UpdateStatus, String> {
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(12))
-        .user_agent("novidia-app-updater")
+        .user_agent("ivvo-app-updater")
         .build()
         .map_err(|e| format!("falha ao inicializar cliente HTTP: {e}"))?;
 
@@ -125,13 +125,13 @@ pub fn check_desktop_update(repo: &str) -> Result<UpdateStatus, String> {
     let appimage_url = release
         .assets
         .iter()
-        .find(|a| a.name == "novidia-app-x86_64.AppImage")
+        .find(|a| a.name == "ivvo-app-x86_64.AppImage")
         .map(|a| a.browser_download_url.clone());
 
     let sha256_url = release
         .assets
         .iter()
-        .find(|a| a.name == "novidia-app-x86_64.AppImage.sha256")
+        .find(|a| a.name == "ivvo-app-x86_64.AppImage.sha256")
         .map(|a| a.browser_download_url.clone());
 
     Ok(UpdateStatus {
@@ -162,9 +162,9 @@ pub fn apply_desktop_update(status: &UpdateStatus) -> Result<(), String> {
     let appimage_url = status
         .appimage_url
         .as_deref()
-        .ok_or_else(|| "Asset novidia-app-x86_64.AppImage não encontrado na release.".to_string())?;
+        .ok_or_else(|| "Asset ivvo-app-x86_64.AppImage não encontrado na release.".to_string())?;
     let sha256_url = status.sha256_url.as_deref().ok_or_else(|| {
-        "Asset novidia-app-x86_64.AppImage.sha256 não encontrado na release.".to_string()
+        "Asset ivvo-app-x86_64.AppImage.sha256 não encontrado na release.".to_string()
     })?;
 
     let parent = appimage_path
@@ -175,20 +175,20 @@ pub fn apply_desktop_update(status: &UpdateStatus) -> Result<(), String> {
         appimage_path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("novidia-app.AppImage")
+            .unwrap_or("ivvo-app.AppImage")
     ));
-    let tmp_sha = parent.join(".novidia-app-update.sha256.tmp");
+    let tmp_sha = parent.join(".ivvo-app-update.sha256.tmp");
     let bak_appimage = parent.join(format!(
         "{}.bak",
         appimage_path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("novidia-app.AppImage")
+            .unwrap_or("ivvo-app.AppImage")
     ));
 
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(120))
-        .user_agent("novidia-app-updater")
+        .user_agent("ivvo-app-updater")
         .build()
         .map_err(|e| format!("falha ao inicializar cliente HTTP: {e}"))?;
 

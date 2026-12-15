@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use novidia_agent::ToolContext;
-use novidia_host::{
+use ivvo_agent::ToolContext;
+use ivvo_host::{
     AnswerQuestionRequest, EventPublisher, HostError, PendingQuestion, QuestionSummary,
 };
-use novidia_interaction_tools::{
+use ivvo_interaction_tools::{
     Answer, AnswerItem, InteractionError, Question, QuestionRequest, QuestionSink,
 };
 use serde_json::Value;
@@ -191,45 +191,33 @@ impl QuestionSink for SessionQuestionSink {
             let payload = serde_json::json!({
                 "id": id,
                 "questions": summaries,
+                "timeoutSeconds": request_timeout(&request).map(|limit| limit.as_secs()),
             });
             publisher
                 .publish(&self.session_id, "question.requested", payload)
                 .await
                 .map_err(|error| InteractionError::Sink(error.to_string()))?;
         }
-        let answer = match request_timeout(&request) {
-            Some(limit) => match tokio::time::timeout(limit, receiver).await {
-                Ok(Ok(answer)) => answer,
-                Ok(Err(_)) => {
-                    self.bus.cancel(&id);
-                    return Err(InteractionError::Sink(
-                        "a pergunta foi respondida fora do fluxo esperado".to_owned(),
-                    ));
-                }
-                Err(_) => {
-                    self.bus.cancel(&id);
-                    return Err(InteractionError::Cancelled);
-                }
-            },
-            None => {
-                tokio::select! {
-                    result = receiver => match result {
-                        Ok(answer) => answer,
-                        Err(_) => {
-                            self.bus.cancel(&id);
-                            return Err(InteractionError::Sink(
-                                "a pergunta foi respondida fora do fluxo esperado".to_owned(),
-                            ));
-                        }
-                    },
-                    _ = context.cancellation.cancelled() => {
-                        self.bus.cancel(&id);
-                        return Err(InteractionError::Cancelled);
-                    }
-                }
+        let receive = async {
+            match request_timeout(&request) {
+                Some(limit) => tokio::time::timeout(limit, receiver)
+                    .await
+                    .map_err(|_| InteractionError::Cancelled),
+                None => Ok(receiver.await),
             }
         };
-        Ok(answer)
+        let answer = tokio::select! {
+            result = receive => result.and_then(|answer| {
+                answer.map_err(|_| InteractionError::Sink(
+                    "a pergunta foi respondida fora do fluxo esperado".to_owned(),
+                ))
+            }),
+            _ = context.cancellation.cancelled() => Err(InteractionError::Cancelled),
+        };
+        if answer.is_err() {
+            self.bus.cancel(&id);
+        }
+        answer
     }
 }
 
@@ -262,7 +250,7 @@ impl Questions {
 }
 
 #[async_trait]
-impl novidia_host::QuestionProvider for Questions {
+impl ivvo_host::QuestionProvider for Questions {
     async fn pending(&self) -> Vec<PendingQuestion> {
         self.bus.pending_questions()
     }

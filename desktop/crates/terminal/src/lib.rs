@@ -17,9 +17,9 @@
 //! # Example
 //!
 //! ```no_run
-//! use novidia_terminal::{TerminalConfig, TerminalSession};
+//! use ivvo_terminal::{TerminalConfig, TerminalSession};
 //!
-//! # async fn example() -> novidia_terminal::Result<()> {
+//! # async fn example() -> ivvo_terminal::Result<()> {
 //! let config = TerminalConfig::new("/bin/sh")
 //!     .arg("-c")
 //!     .arg("echo hello")

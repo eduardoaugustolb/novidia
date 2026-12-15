@@ -1,6 +1,6 @@
 //! Contexto do sistema injetado no prompt do agente.
 //!
-//! O crate `novidia-context-tools` monta os blocos de contexto (hora atual,
+//! O crate `ivvo-context-tools` monta os blocos de contexto (hora atual,
 //! duração da sessão e arquivos de instrução do projeto, como `AGENTS.md`).
 //! Este módulo liga esses blocos ao agent loop por meio de um
 //! [`SessionSink`] que antecede o histórico real com as mensagens de sistema.
@@ -9,9 +9,9 @@ use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use chrono::Local;
-use novidia_agent::session::{SessionError, SessionSink};
-use novidia_agent::types::ChatMessage;
-use novidia_context_tools::{ContextBlock, ContextRuntime};
+use ivvo_agent::session::{SessionError, SessionSink};
+use ivvo_agent::types::ChatMessage;
+use ivvo_context_tools::{ContextBlock, ContextRuntime};
 
 /// Sink que injeta o contexto do sistema antes do histórico da sessão.
 ///
@@ -54,10 +54,10 @@ impl ContextSessionSink {
         self
     }
 
-    pub(crate) fn with_skill_catalog(mut self, catalog: &novidia_skill::SkillCatalog) -> Self {
+    pub(crate) fn with_skill_catalog(mut self, catalog: &ivvo_skill::SkillCatalog) -> Self {
         let skills = crate::skills::model_skills(catalog);
         if !skills.is_empty() {
-            self.skill_catalog = Some(novidia_skill::render_catalog_system_prompt(&skills));
+            self.skill_catalog = Some(ivvo_skill::render_catalog_system_prompt(&skills));
         }
         self
     }
@@ -77,7 +77,7 @@ impl ContextSessionSink {
                 let mut messages = vec![ChatMessage::system(CODING_HARNESS_GUIDANCE)];
                 for root in &self.config_roots {
                     let runtime = ContextRuntime::new(root.clone()).with_instruction_config(
-                        novidia_context_tools::InstructionConfig {
+                        ivvo_context_tools::InstructionConfig {
                             project_root_markers: Vec::new(),
                             max_total_bytes: 8192,
                             ..Default::default()
@@ -105,15 +105,15 @@ impl ContextSessionSink {
 
 #[async_trait]
 impl SessionSink for ContextSessionSink {
-    async fn history(&self) -> Result<Vec<ChatMessage>, SessionError> {
-        let mut history = self.inner.history().await?;
+    async fn history(&self) -> Result<Arc<Vec<ChatMessage>>, SessionError> {
+        let history = self.inner.history().await?;
         let mut messages = self.system_messages().await;
-        messages.append(&mut history);
+        messages.extend(Arc::unwrap_or_clone(history));
         let time_block = self.context.time_context(Local::now()).await;
         if !time_block.content.trim().is_empty() {
             messages.push(time_block.into_chat_message());
         }
-        Ok(messages)
+        Ok(Arc::new(messages))
     }
 
     async fn append(&self, message: ChatMessage) -> Result<(), SessionError> {
@@ -128,7 +128,7 @@ impl SessionSink for ContextSessionSink {
         self.inner.replace_range(range, messages).await
     }
 
-    async fn emit(&self, event: novidia_agent::types::SessionEvent) -> Result<(), SessionError> {
+    async fn emit(&self, event: ivvo_agent::types::SessionEvent) -> Result<(), SessionError> {
         self.inner.emit(event).await
     }
 }
@@ -150,8 +150,8 @@ pub fn context_runtime(workspace: &std::path::Path) -> Arc<ContextRuntime> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use novidia_agent::{CancellationToken, MemorySession, Tool, ToolContext};
-    use novidia_skill::{SkillCatalog, SkillScope, parse_skill_str};
+    use ivvo_agent::{CancellationToken, MemorySession, Tool, ToolContext};
+    use ivvo_skill::{SkillCatalog, SkillScope, parse_skill_str};
     use serde_json::json;
 
     #[tokio::test]
@@ -191,7 +191,7 @@ mod tests {
             .await
             .expect("load review");
         assert!(output.content.iter().any(|block| matches!(
-            block, novidia_agent::ContentBlock::Text { text } if text.contains("Detailed review instructions.")
+            block, ivvo_agent::ContentBlock::Text { text } if text.contains("Detailed review instructions.")
         )));
         assert!(
             tool.execute(

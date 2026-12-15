@@ -1,11 +1,11 @@
 use futures::StreamExt;
-use novidia_backend::dashboard_state::{open_dashboard_state, DashboardState};
-use novidia_backend::models::{AnyModel, ModelId};
-use novidia_backend::proxy::errors::{FailureKind, UpstreamError};
-use novidia_backend::proxy::generation::*;
-use novidia_backend::proxy::gate::Gate;
-use novidia_backend::proxy::signal::AbortSignal;
-use novidia_backend::proxy::types::{Step, TimingBreakdown, TimingPageMode};
+use ivvo_backend::dashboard_state::{open_dashboard_state, DashboardState};
+use ivvo_backend::models::{AnyModel, ModelId};
+use ivvo_backend::proxy::errors::{FailureKind, UpstreamError};
+use ivvo_backend::proxy::generation::*;
+use ivvo_backend::proxy::gate::Gate;
+use ivvo_backend::proxy::signal::AbortSignal;
+use ivvo_backend::proxy::types::{Step, TimingBreakdown, TimingPageMode};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,7 +26,7 @@ fn make_deps(
     if let Some(o) = policy_override {
         for (k, v) in o {
             let e = policy.get(&k).copied().unwrap();
-            policy.insert(k, novidia_backend::proxy::errors::FailurePolicy {
+            policy.insert(k, ivvo_backend::proxy::errors::FailurePolicy {
                 tries: v.tries.unwrap_or(e.tries),
                 base_ms: v.base_ms.unwrap_or(e.base_ms),
                 cooldown429_ms: v.cooldown429_ms.or(e.cooldown429_ms),
@@ -48,7 +48,7 @@ fn make_deps(
     }
 }
 
-async fn lease_for(deps: &GenerationDeps) -> novidia_backend::proxy::gate::GateLease {
+async fn lease_for(deps: &GenerationDeps) -> ivvo_backend::proxy::gate::GateLease {
     let sig = AbortSignal::new();
     deps.gate.enter(AnyModel::Playground(ModelId::Minimax), &sig).await.unwrap()
 }
@@ -300,7 +300,7 @@ async fn cancellation_interrupts_silent_upstream_after_first_delta() {
 
 #[tokio::test]
 async fn cancellation_during_retry_clears_dashboard_activity() {
-    use novidia_backend::proxy::live_chats::LiveChatStore;
+    use ivvo_backend::proxy::live_chats::LiveChatStore;
     let mut deps = make_deps(Arc::new(|_, _, _, _| Box::pin(async {
         Err(UpstreamError::new(502, "temporary failure".into()))
     })), None, None);

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use novidia_agent::{Tool, ToolContext, ToolError, ToolMetadata, ToolOutput};
+use ivvo_agent::{Tool, ToolContext, ToolError, ToolMetadata, ToolOutput};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

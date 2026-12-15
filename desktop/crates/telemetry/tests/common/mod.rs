@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 /// Diretório temporário único por teste.
 pub fn temp_dir(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("novidia-telemetry-{label}-{}", Uuid::new_v4()))
+    std::env::temp_dir().join(format!("ivvo-telemetry-{label}-{}", Uuid::new_v4()))
 }
 
 /// Resposta fixa de um servidor HTTP de teste.

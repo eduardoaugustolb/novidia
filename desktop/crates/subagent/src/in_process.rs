@@ -1,11 +1,11 @@
-//! Provider que executa o subagente no mesmo processo, com `novidia-agent`.
+//! Provider que executa o subagente no mesmo processo, com `ivvo-agent`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use async_trait::async_trait;
-use novidia_agent::{
+use ivvo_agent::{
     AgentLoop, AgentLoopConfig, ApprovalPolicy, CancellationToken, ChatMessage, ChatProvider,
     ContentBlock, FinishReason, MemorySession, Role, RunOutcome, SessionEvent, SessionSink,
     ToolRegistry,

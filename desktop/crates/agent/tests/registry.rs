@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use novidia_agent::{
+use ivvo_agent::{
     FunctionTool, Tool, ToolContext, ToolOutput, ToolPlugin, ToolPluginError, ToolRegistry,
     ToolSetupContext,
 };
@@ -99,7 +99,7 @@ fn plugin_registers_tools_and_unwinds_on_unload() {
 
     {
         let handle =
-            novidia_agent::install_tool_plugin(&registry, &plugin).expect("plugin installed");
+            ivvo_agent::install_tool_plugin(&registry, &plugin).expect("plugin installed");
         assert_eq!(handle.name(), "demo");
         assert!(registry.get("demo_tool").is_some());
     }

@@ -1,14 +1,14 @@
-//! Adaptador que conecta o lembrete de repetição ao `novidia-agent`.
+//! Adaptador que conecta o lembrete de repetição ao `ivvo-agent`.
 //!
-//! O `novidia-runtime` pode usar [`ReminderTool`] para envolver as tools do
-//! [`novidia_agent::ToolRegistry`] e coletar o lembrete no metadata do
-//! resultado, sem alterar o crate `novidia-agent`.
+//! O `ivvo-runtime` pode usar [`ReminderTool`] para envolver as tools do
+//! [`ivvo_agent::ToolRegistry`] e coletar o lembrete no metadata do
+//! resultado, sem alterar o crate `ivvo-agent`.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_agent::ToolRegistry;
-use novidia_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
+use ivvo_agent::ToolRegistry;
+use ivvo_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
@@ -88,6 +88,14 @@ impl Tool for ReminderTool {
         };
         match result {
             Ok(mut output) => {
+                // O lembrete também vai como conteúdo visível ao modelo: apenas
+                // metadata é ignorado pelos provedores na serialização da
+                // próxima requisição, então o aviso nunca chegaria ao agente.
+                output
+                    .content
+                    .push(ivvo_agent::types::ContentBlock::text(
+                        reminder.text.clone(),
+                    ));
                 output.metadata.insert(
                     REMINDER_METADATA_KEY.to_owned(),
                     Value::String(reminder.text.clone()),
@@ -99,6 +107,8 @@ impl Tool for ReminderTool {
                 Ok(output)
             }
             Err(mut error) => {
+                error.message.push_str("\n\n");
+                error.message.push_str(&reminder.text);
                 error.metadata.insert(
                     REMINDER_METADATA_KEY.to_owned(),
                     Value::String(reminder.text.clone()),

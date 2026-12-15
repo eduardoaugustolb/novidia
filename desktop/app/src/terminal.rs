@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use novidia_terminal::{BackendPreference, TerminalConfig, TerminalOwner, TerminalSession};
+use ivvo_terminal::{BackendPreference, TerminalConfig, TerminalOwner, TerminalSession};
 use tokio::sync::watch;
 
 const MAX_VISIBLE_SCROLLBACK: usize = 400;

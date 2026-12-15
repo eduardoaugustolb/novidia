@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use novidia_lsp::{LspClient, LspClientOptions};
+use ivvo_lsp::{LspClient, LspClientOptions};
 use serde_json::Value;
 use tempfile::tempdir;
 

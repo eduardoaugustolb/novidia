@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use novidia_agent::{CancellationToken, Tool, ToolContext, ToolRegistry};
-use novidia_interaction_tools::{
+use ivvo_agent::{CancellationToken, Tool, ToolContext, ToolRegistry};
+use ivvo_interaction_tools::{
     Answer, AnswerItem, AskUserTool, ChannelQuestionSink, InteractionError, QuestionSink,
     ask_approval,
 };
-use novidia_team::interaction::{ApprovalOutcome, ApprovalRequest, InteractionMode};
+use ivvo_team::interaction::{ApprovalOutcome, ApprovalRequest, InteractionMode};
 use serde_json::{Value, json};
 
 fn context(token: CancellationToken) -> ToolContext {
@@ -87,7 +87,7 @@ async fn ask_user_asks_the_question_and_returns_the_answer() {
         .content
         .first()
         .and_then(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.clone()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.clone()),
             _ => None,
         })
         .expect("conteúdo textual");
@@ -167,7 +167,7 @@ async fn ask_user_propagates_sink_failure() {
     impl QuestionSink for FailingSink {
         async fn ask(
             &self,
-            _request: novidia_interaction_tools::QuestionRequest,
+            _request: ivvo_interaction_tools::QuestionRequest,
             _context: &ToolContext,
         ) -> Result<Answer, InteractionError> {
             Err(InteractionError::Sink("interface offline".to_string()))

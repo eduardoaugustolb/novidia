@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use novidia_agent::ToolRegistry;
+use ivvo_agent::ToolRegistry;
 
 use crate::error::DeliverableError;
 use crate::present::{DeliveryStore, PresentTool};

@@ -1,9 +1,9 @@
 [package]
-name = "novidia-mcp"
+name = "ivvo-mcp"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Model Context Protocol client (stdio, HTTP and SSE transports) for the Novidia desktop app."
+description = "Model Context Protocol client (stdio, HTTP and SSE transports) for the Ivvo desktop app."
 
 [dependencies]
 anyhow = "1"

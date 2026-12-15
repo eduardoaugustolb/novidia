@@ -4,7 +4,7 @@ mod common;
 
 use std::time::Duration;
 
-use novidia_telemetry::{RecorderConfig, TelemetryEvent, TelemetryRecorder};
+use ivvo_telemetry::{RecorderConfig, TelemetryEvent, TelemetryRecorder};
 
 fn event(index: u64) -> TelemetryEvent {
     TelemetryEvent::new(format!("sess-{index}"), "kimi-k3", "nvidia")
@@ -75,7 +75,7 @@ async fn rotates_files_and_keeps_limit() {
     assert!(files.len() >= 2, "esperava arquivo rotacionado: {files:?}");
     assert!(files.len() <= 2, "limite de arquivos excedido: {files:?}");
 
-    let events = novidia_telemetry::recorder::read_events(&config)
+    let events = ivvo_telemetry::recorder::read_events(&config)
         .await
         .expect("leitura de eventos");
     assert!(!events.is_empty());

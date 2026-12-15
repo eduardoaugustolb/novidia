@@ -1,10 +1,10 @@
 [package]
-name = "novidia-planner"
+name = "ivvo-planner"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
-description = "Task planning, todo lists and long-term goals for the Novidia desktop agent"
+description = "Task planning, todo lists and long-term goals for the Ivvo desktop agent"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

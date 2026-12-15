@@ -8,12 +8,25 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+### Adicionado
+
+- Hook git de coautoria (`.harness/hooks/prepare-commit-msg`, `.harness/hooks/commit-msg`, `.harness/coauthor.ts`) e atribuição integrada no `HarnessToolMiddleware` do runtime Ivvo para adicionar ou normalizar `Co-authored-by: Ivvo <ivvo@eduardoaugusto.work>` em commits git (configurável por `IVVO_COAUTHOR_NAME`, `IVVO_COAUTHOR_EMAIL`, `IVVO_COAUTHOR_MODE` e `IVVO_NO_COAUTHOR=1`).
+
+### Alterado
+
+- Rebrand completo de **Novidia** para **Ivvo** (`eduardoaugustolb/ivvo`, `@withivvo`): novos tokens e ativos vetoriais Pine & Mint (`brand/icon.svg`, `brand/ivvo-dark.svg`, `brand/ivvo-light.svg`), binários e identificadores atualizados (`ivvo`, `ivvo-backend`, `ivvo-app`) e fallback compatível para variáveis `NOVIDIA_*`, `~/.novidia/`, `novidia/backend/.playground` e cabeçalhos `x-novidia-*` legados.
+
 ### Corrigido
 
+- O adaptador OpenAI normaliza argumentos inválidos de chamadas de ferramenta ao reenviar o histórico, evitando que um erro antigo de ferramenta bloqueie novos turnos.
+- O harness de agente em Rust agora deriva o orçamento de contexto e os limites de saída do catálogo do modelo em vez de tetos fixos de 32k/4096, resume automaticamente o histórico acima do orçamento antes de mascarar resultados antigos, expõe lembretes de repetição como conteúdo visível, oculta aliases do workspace do modelo, limita as tools MCP por sessão a 64, mantém cache dos schemas por execução e encerra continuações forçadas só-texto em vez de queimar todo o orçamento de rodadas.
+
+- Na TUI, o `Esc` agora respeita a prioridade anunciada enquanto um turno roda: fecha o seletor ativo, remove a última imagem do rascunho ou volta ao fim de um transcript rolado antes de cair no cancelamento do turno. Antes o cancelamento vinha primeiro, então o `Esc` cancelava a stream mesmo com o hint **↓ Latest** prometendo voltar ao fim.
 - Corrigida a perda de eventos ao vivo na TUI quando o hub não conseguia reconectar ao host na primeira tentativa. Quadros SSE interrompidos são recuperados a partir do último evento completo.
 
 ### Adicionado
 
+- O T3 Code pode executar o harness Ivvo como provedor ACP local. Use `bun run t3:setup` para compilar e cadastrar o launcher com streaming, modelos, retomada de sessões, aprovações, perguntas por formulário e cancelamento.
 - Metas ativas podem estender um turno produtivo até quatro ciclos. O planner registra evidências por critério e rejeita conclusão com critérios ou métricas pendentes. A espera por subagente tem teto de 60 segundos e inclui o relatório parcial quando o filho esgota as iterações.
 - Na TUI, `Alt+A` abre o seletor de subagentes da sessão atual. Selecione um filho para acompanhar a atividade ao vivo, pressione `Ctrl+C` para interrompê-lo e use `Esc` para voltar.
 - Turnos interrompidos podem ser reenviados sem um novo prompt: após um cancelamento ou erro, `Ctrl+R` na TUI retoma a sessão a partir do histórico persistido pelo novo endpoint `POST /sessions/{id}/continue` do host (o hint do composer anuncia isso enquanto o reenvio está disponível). O `Esc` também cancela de forma confiável em terminais com protocolo kitty, onde a tecla não chega mais como byte ESC puro.
@@ -135,7 +148,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 - Instaladores separados para cada cliente (`install-cli.sh` e `install-desktop.sh`) que verificam automaticamente se o backend compartilhado (`~/.local/share/novidia/backend`) já está instalado e só o baixam quando necessário.
 - Suporte multi-projeto simultâneo no host Rust (`POST /workspaces`, `GET /workspaces` e `?root=`) sem reiniciar o host nem encerrar agentes ativos ao trocar de pasta.
 - Sistema de self-update no backend (`src/updater.ts`, `/api/update/*`, `NOVIDIA_AUTO_UPDATE`), na CLI (`novidia update`, `/update`) e no AppImage desktop (`desktop/app/src/updater.rs`), além de workflow de release automática na `main` (`.github/workflows/release.yml`, sempre `v0.MINOR.PATCH`).
-- Backend local unificado em `http://127.0.0.1:8788` (`bun run backend` / `bun run novidia`), descoberta atômica em `~/.novidia/backend.json`, barramento em tempo real via SSE (`GET /api/events` com `Last-Event-ID`) e WebSocket (`WS /api/ws`), além de gerenciamento de pastas de projeto (`/api/projects`).
+- Backend local unificado em `http://127.0.0.1:8788` (`bun run backend` / script legado `novidia`, hoje `bun run ivvo`), descoberta atômica em `~/.novidia/backend.json`, barramento em tempo real via SSE (`GET /api/events` com `Last-Event-ID`) e WebSocket (`WS /api/ws`), além de gerenciamento de pastas de projeto (`/api/projects`).
 - Orquestrador **Garçom Inteligente** (`"model": "orchestrator"`): classifica requisições em `planning` (`z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash`), `coding` (`thinkingmachines/inkling-2-small`) e `extreme` (`moonshotai/kimi-k3.1-pro`) por contexto, ferramentas recentes, palavras-chave e escalonamento automático em loops de erro, além de suporte ao modelo `mistralai/mistral-large-4-1t-a52b`.
 - CLI interativa TUI em TypeScript (`bun run cli`, inspirada no `MoonshotAI/kimi-code`) com editor multi-linha, seletor interativo de modelo (`Ctrl+M`), alternância de modo de aprovação (`Shift+Tab`), execução one-shot (`--prompt`), retomada (`--resume`) e comandos `/new`, `/sessions`, `/model`, `/mode`, `/btw`, `/plan`, `/compact`, `/diff`, `/backend`, `/help` e `/quit`.
 - Rebuild do app desktop nativo gpUI (`desktop/app`) e do harness Rust: barra lateral de pastas de projeto (`~/.novidia/projects.json` + `/api/projects`), aprovações com resumos em linguagem natural (`format_tool_natural_summary`), modos de aprovação sincronizados (`Normal`, `Accept Edits`, `YOLO`), terminal PTY integrado corrigido com streaming via WebSocket/host, heatmap de atividade no estilo GitHub (`53×7` com alternância Gerações/Tokens), `spill` de saídas > 16 KB, `DiffRecorder`, hooks (`pre_tool`, `post_tool`, `on_stop`), `/btw` e suporte ACP (`novidia acp`).

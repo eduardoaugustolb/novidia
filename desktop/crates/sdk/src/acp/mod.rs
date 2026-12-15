@@ -6,7 +6,7 @@
 //!
 //! ```no_run
 //! # async fn run() -> anyhow::Result<()> {
-//! use novidia_sdk::acp::{AcpClient, ChannelTransport, ContentBlock};
+//! use ivvo_sdk::acp::{AcpClient, ChannelTransport, ContentBlock};
 //!
 //! let (editor_side, _agent_side) = ChannelTransport::pair();
 //! let client = AcpClient::connect(std::sync::Arc::new(editor_side))?;

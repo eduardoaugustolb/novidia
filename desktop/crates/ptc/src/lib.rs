@@ -1,4 +1,4 @@
-//! `novidia-ptc`: program execution capability (PTC) of the NOVIDIA harness.
+//! `ivvo-ptc`: program execution capability (PTC) of the Ivvo harness.
 //!
 //! The crate ports the execution seam of the original TypeScript harness: one
 //! program runs against host-provided asynchronous functions and the service
@@ -24,11 +24,11 @@
 //! ```no_run
 //! use std::sync::Arc;
 //!
-//! use novidia_ptc::{FilePolicy, PtcRequest, PtcRuntime};
+//! use ivvo_ptc::{FilePolicy, PtcRequest, PtcRuntime};
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//! let runtime = novidia_ptc::InterpreterRuntime::new(
-//!     novidia_ptc::RuntimeConfig::new("/workspace"),
+//! let runtime = ivvo_ptc::InterpreterRuntime::new(
+//!     ivvo_ptc::RuntimeConfig::new("/workspace"),
 //! )
 //! .await?;
 //! let request = PtcRequest {

@@ -1,4 +1,4 @@
-//! Integração do crate `novidia-compaction` no runtime do harness.
+//! Integração do crate `ivvo-compaction` no runtime do harness.
 //!
 //! O módulo liga os três pontos descritos pelo próprio crate:
 //!
@@ -14,33 +14,54 @@
 //!    cópia enviada ao modelo, preservando o histórico persistido.
 //!
 //! Nenhuma API é inventada aqui: a poda, a compactação e o comando chegam
-//! prontos do crate `novidia-compaction`; o runtime só fornece o modelo
+//! prontos do crate `ivvo-compaction`; o runtime só fornece o modelo
 //! (resumo), a persistência e os eventos.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use novidia_agent::session::{SessionError, SessionSink};
-use novidia_agent::types::{ChatMessage, ContentBlock, SessionEvent};
-use novidia_agent::{CancellationToken, ChatProvider, ProviderSummarizer, ToolContext};
-use novidia_compaction::{
+use ivvo_agent::session::{SessionError, SessionSink};
+use ivvo_agent::types::{ChatMessage, ContentBlock, SessionEvent};
+use ivvo_agent::{CancellationToken, ChatProvider, ProviderSummarizer, ToolContext};
+use ivvo_compaction::{
     AgentSummarizer, CompactionConfig, CompactionError, CompactionResult, Compactor, ContextItem,
     ContextItemKind, FallbackSummarizer, PruneReport, Summarizer, TokenCounter,
     ToolResultPruneConfig, ToolResultPruner, chat_messages_from_session,
     compact_command_descriptor, handle_compact_command, session_message_from_chat,
 };
-use novidia_host::EventPublisher;
-use novidia_interaction_tools::{
+use ivvo_host::EventPublisher;
+use ivvo_interaction_tools::{
     BuiltinCommand, CommandRegistry, InteractionError, SessionCompactor, SlashCommand,
     SlashHandlerFuture,
 };
-use novidia_session::{CreateSessionOptions, SessionStore};
-use novidia_team::context::HeuristicTokenCounter;
+use ivvo_session::{CreateSessionOptions, SessionStore};
+use ivvo_team::context::HeuristicTokenCounter;
 use thiserror::Error;
 
 /// Alvo de tokens do histórico antes de mascarar observações antigas.
 pub const DEFAULT_MAX_CONTEXT_TOKENS: usize = 32_000;
+
+/// Orçamento de contexto derivado da janela real do modelo.
+///
+/// Sem modelo conhecido, mantém o fallback conservador histórico. Com a
+/// janela, reserva 15% (mínimo de 16k) abaixo do teto — a mesma política do
+/// OpenCode (`calculateCeiling`) — em vez de truncar sempre em 32k.
+#[must_use]
+pub fn context_budget_for_model(context_length: Option<u32>) -> usize {
+    let Some(context_length) = context_length.filter(|length| *length > 0) else {
+        return DEFAULT_MAX_CONTEXT_TOKENS;
+    };
+    let context = context_length as usize;
+    let reserve = (context * 15 / 100).max(16_000);
+    let budget = context.saturating_sub(reserve);
+    if budget == 0 {
+        (context / 2).max(1_024)
+    } else {
+        budget.max(1_024)
+    }
+}
 
 /// Quantidade padrão de resultados de ferramenta recentes preservados na íntegra
 /// durante o mascaramento determinístico de observações (The Complexity Trap).
@@ -57,7 +78,7 @@ pub const COMPACTED_EVENT: &str = "context.compacted";
 pub enum CompactionRuntimeError {
     /// Falha ao ler ou escrever a sessão persistida.
     #[error("falha na sessão persistida: {0}")]
-    Session(#[from] novidia_session::SessionError),
+    Session(#[from] ivvo_session::SessionError),
     /// Falha da compactação do histórico.
     #[error("falha na compactação: {0}")]
     Compaction(#[from] CompactionError),
@@ -144,7 +165,7 @@ impl Summarizer for FallbackFirstSummarizer {
 
 /// Cria o compactador do runtime sobre o modelo da sessão.
 ///
-/// O resumo usa o LLM da sessão (`ProviderSummarizer` do `novidia-agent`,
+/// O resumo usa o LLM da sessão (`ProviderSummarizer` do `ivvo-agent`,
 /// adaptador por `AgentSummarizer`) e cai para o resumo determinístico do
 /// crate quando o modelo não está disponível.
 #[must_use]
@@ -167,12 +188,18 @@ pub fn build_compactor(
 }
 
 /// Chave de cache de um bloco de mensagens.
+///
+/// Hash em vez do transcript inteiro: guardar o texto completo como chave
+/// duplicava o histórico em memória a cada resumo cacheado.
 fn block_key(messages: &[ChatMessage]) -> String {
-    messages
-        .iter()
-        .map(|message| format!("{:?}\n{}", message.role, message.text()))
-        .collect::<Vec<_>>()
-        .join("\n---\n")
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for message in messages {
+        format!("{:?}", message.role).hash(&mut hasher);
+        message.text().hash(&mut hasher);
+    }
+    format!("{:016x}:{}", hasher.finish(), messages.len())
 }
 
 /// Poda os resultados de ferramenta grandes do histórico.
@@ -186,10 +213,36 @@ pub fn prune_history(
     history: &[ChatMessage],
     pruner: &ToolResultPruner,
 ) -> (Vec<ChatMessage>, PruneReport) {
-    let (mut items, slots) = tool_result_items(history);
+    prune_history_owned(history.to_vec(), pruner)
+}
+
+/// Variante de [`prune_history`] que consome o histórico.
+///
+/// O sink chama isto a cada rodada do loop: quando nada é podado, devolve o
+/// `Vec` recebido sem cloná-lo (antes havia um clone profundo por rodada).
+#[must_use]
+pub fn prune_history_owned(
+    mut messages: Vec<ChatMessage>,
+    pruner: &ToolResultPruner,
+) -> (Vec<ChatMessage>, PruneReport) {
+    let (mut items, slots) = tool_result_items(&messages);
     let report = pruner.prune(&mut items);
 
-    let mut messages = history.to_vec();
+    if report.pruned.is_empty() {
+        return (messages, report);
+    }
+    apply_prune_report(&mut messages, &items, &slots, &report);
+
+    (messages, report)
+}
+
+/// Aplica os cortes de um [`PruneReport`] sobre mensagens já materializadas.
+fn apply_prune_report(
+    messages: &mut [ChatMessage],
+    items: &[ContextItem],
+    slots: &[ToolSlot],
+    report: &PruneReport,
+) {
     for pruned in &report.pruned {
         let Some(slot) = slots.get(pruned.index) else {
             continue;
@@ -213,8 +266,6 @@ pub fn prune_history(
             }
         }
     }
-
-    (messages, report)
 }
 
 /// Posição de um resultado de ferramenta dentro do histórico.
@@ -341,7 +392,7 @@ impl SessionCompactionService {
 
 /// Substitui as mensagens persistidas da sessão por um novo histórico.
 ///
-/// O `novidia-session` ainda não expõe uma operação de substituição de
+/// O `ivvo-session` ainda não expõe uma operação de substituição de
 /// mensagens; a troca é feita recriando a sessão com o mesmo identificador e
 /// preservando título, modelo, diretório de trabalho, estado e o log de
 /// eventos.
@@ -385,6 +436,11 @@ pub struct ContextCompactionSink {
     pruner: ToolResultPruner,
     service: Arc<SessionCompactionService>,
     max_context_tokens: usize,
+    auto_compact_attempted: AtomicBool,
+    /// Último histórico lido do persistido, atualizado pelos `append`s do
+    /// próprio sink: evita reler (e desserializar) a sessão a cada rodada.
+    /// Vida útil de um run; qualquer substituição fora dos appends invalida.
+    history_cache: Mutex<Option<Vec<ChatMessage>>>,
 }
 
 impl ContextCompactionSink {
@@ -400,6 +456,8 @@ impl ContextCompactionSink {
             pruner,
             service,
             max_context_tokens,
+            auto_compact_attempted: AtomicBool::new(false),
+            history_cache: Mutex::new(None),
         }
     }
 
@@ -438,6 +496,40 @@ impl ContextCompactionSink {
     #[must_use]
     pub fn over_budget(&self, history: &[ChatMessage]) -> bool {
         Self::estimate_tokens(history) > self.max_context_tokens
+    }
+
+    /// Tenta resumir o histórico persistido uma única vez por sink.
+    ///
+    /// Antes desta tentativa o caminho automático só **mascarava** resultados
+    /// antigos (perda destrutiva); o resumo com preservação de mensagens do
+    /// usuário e da cauda recente passa a ser a primeira resposta ao estouro,
+    /// e a máscara fica como fallback. Uma tentativa só evita resumir de
+    /// novo a cada rodada enquanto o histórico continuar grande.
+    async fn auto_compact_once(&self, working: Vec<ChatMessage>) -> Vec<ChatMessage> {
+        if self.auto_compact_attempted.swap(true, Ordering::SeqCst) {
+            return working;
+        }
+        let stored = match self.service.history().await {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::warn!(%error, "compactação automática falhou; usando mascaramento");
+                return working;
+            }
+        };
+        match self.service.compact_and_persist(&stored).await {
+            Ok(result) => {
+                // O persistido foi substituído fora dos appends do sink.
+                *self
+                    .history_cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                result.messages
+            }
+            Err(error) => {
+                tracing::warn!(%error, "compactação automática falhou; usando mascaramento");
+                working
+            }
+        }
     }
 
     /// Publica o relatório da poda como evento da sessão.
@@ -484,18 +576,58 @@ impl ContextCompactionSink {
 
 #[async_trait]
 impl SessionSink for ContextCompactionSink {
-    async fn history(&self) -> Result<Vec<ChatMessage>, SessionError> {
-        let stored = self.inner.history().await?;
-        let (mut working, report) = prune_history(&stored, &self.pruner);
+    async fn history(&self) -> Result<Arc<Vec<ChatMessage>>, SessionError> {
+        let stored = {
+            let cached = self
+                .history_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            match cached {
+                Some(messages) => messages,
+                None => {
+                    let fetched = self.inner.history().await?;
+                    let fetched_vec = Arc::unwrap_or_clone(fetched);
+                    *self
+                        .history_cache
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                        Some(fetched_vec.clone());
+                    fetched_vec
+                }
+            }
+        };
+        let (mut working, report) = prune_history_owned(stored, &self.pruner);
         if self.over_budget(&working) {
-            mask_older_tool_results(&mut working, DEFAULT_KEEP_RECENT_OBSERVATIONS);
+            working = self.auto_compact_once(working).await;
+            if self.over_budget(&working) {
+                mask_older_tool_results(&mut working, DEFAULT_KEEP_RECENT_OBSERVATIONS);
+            }
         }
         self.publish_pruned(&report).await;
-        Ok(working)
+        Ok(Arc::new(working))
     }
 
     async fn append(&self, message: ChatMessage) -> Result<(), SessionError> {
-        self.inner.append(message).await
+        let has_cache = self
+            .history_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some();
+        if has_cache {
+            self.inner.append(message.clone()).await?;
+            if let Some(cached) = self
+                .history_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_mut()
+            {
+                cached.push(message);
+            }
+            Ok(())
+        } else {
+            self.inner.append(message).await
+        }
     }
 
     async fn replace_range(
@@ -503,7 +635,12 @@ impl SessionSink for ContextCompactionSink {
         range: std::ops::Range<usize>,
         messages: Vec<ChatMessage>,
     ) -> Result<(), SessionError> {
-        self.inner.replace_range(range, messages).await
+        self.inner.replace_range(range, messages).await?;
+        *self
+            .history_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        Ok(())
     }
 
     async fn emit(&self, event: SessionEvent) -> Result<(), SessionError> {
@@ -578,7 +715,7 @@ impl CompactCommandRunner for CompactCommandHandler {
 /// Cria o registro de comandos de slash do runtime.
 ///
 /// O registro já traz o `/help` e recebe o `/compact`, com o nome e a
-/// descrição do crate `novidia-compaction` e o alias aceito pelo runtime.
+/// descrição do crate `ivvo-compaction` e o alias aceito pelo runtime.
 pub fn build_command_registry(
     handler: Arc<dyn CompactCommandRunner>,
 ) -> Result<CommandRegistry, InteractionError> {
@@ -661,4 +798,24 @@ pub fn mask_older_tool_results(messages: &mut [ChatMessage], keep_recent: usize)
         }
     }
     masked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::context_budget_for_model;
+
+    #[test]
+    fn orcamento_reserva_quinze_por_cento_da_janela() {
+        assert_eq!(context_budget_for_model(Some(200_000)), 170_000);
+        assert_eq!(context_budget_for_model(Some(128_000)), 108_800);
+        // Reserva mínima de 16k domina em janelas pequenas.
+        assert_eq!(context_budget_for_model(Some(32_000)), 16_000);
+        assert_eq!(context_budget_for_model(Some(8_000)), 4_000);
+    }
+
+    #[test]
+    fn sem_janela_conhecida_mantem_o_fallback() {
+        assert_eq!(context_budget_for_model(None), 32_000);
+        assert_eq!(context_budget_for_model(Some(0)), 32_000);
+    }
 }

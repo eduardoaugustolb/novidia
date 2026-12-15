@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use novidia_agent::{ChatProvider, ToolRegistry};
-use novidia_jobs::JobRegistry;
-use novidia_ptc::{InterpreterRuntime, RuntimeConfig as PtcRuntimeConfig};
-use novidia_runtime::mcp::McpRuntime;
-use novidia_runtime::session_extras::{
+use ivvo_agent::{ChatProvider, ToolRegistry};
+use ivvo_jobs::JobRegistry;
+use ivvo_ptc::{InterpreterRuntime, RuntimeConfig as PtcRuntimeConfig};
+use ivvo_runtime::mcp::McpRuntime;
+use ivvo_runtime::session_extras::{
     register_code_tools, register_delegation_tools, register_job_tools, register_mcp_tools,
     register_skill_tools,
 };
-use novidia_skill::{SkillCatalog, SkillScope, parse_skill_str};
+use ivvo_skill::{SkillCatalog, SkillScope, parse_skill_str};
 use serde_json::json;
 
 /// Provider falso que só responde o suficiente para registrar as tools.
@@ -22,13 +22,13 @@ impl ChatProvider for EchoProvider {
 
     async fn stream(
         &self,
-        _request: novidia_agent::ChatRequest,
+        _request: ivvo_agent::ChatRequest,
     ) -> Result<
         futures::stream::BoxStream<
             'static,
-            Result<novidia_agent::ProviderEvent, novidia_agent::ProviderError>,
+            Result<ivvo_agent::ProviderEvent, ivvo_agent::ProviderError>,
         >,
-        novidia_agent::ProviderError,
+        ivvo_agent::ProviderError,
     > {
         Ok(Box::pin(futures::stream::empty()))
     }
@@ -85,7 +85,7 @@ async fn a_sessao_recebe_as_tools_extras_do_harness() {
     let output = run_code
         .execute(
             json!({ "code": "print(\"ola\"); 1 + 1" }),
-            novidia_agent::ToolContext::new("call-1", novidia_agent::CancellationToken::new()),
+            ivvo_agent::ToolContext::new("call-1", ivvo_agent::CancellationToken::new()),
         )
         .await
         .expect("o programa roda");
@@ -93,7 +93,7 @@ async fn a_sessao_recebe_as_tools_extras_do_harness() {
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.clone()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.clone()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -108,20 +108,20 @@ async fn a_sessao_recebe_as_tools_extras_do_harness() {
     );
 }
 
-fn output_text(output: &novidia_agent::ToolOutput) -> String {
+fn output_text(output: &ivvo_agent::ToolOutput) -> String {
     output
         .content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.clone()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.clone()),
             _ => None,
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn context() -> novidia_agent::ToolContext {
-    novidia_agent::ToolContext::new("call-wait", novidia_agent::CancellationToken::new())
+fn context() -> ivvo_agent::ToolContext {
+    ivvo_agent::ToolContext::new("call-wait", ivvo_agent::CancellationToken::new())
 }
 
 #[tokio::test]
@@ -135,7 +135,7 @@ async fn wait_tool_covers_job_file_and_webhook_modes() {
 
     // mode=job: resolves when the background job settles.
     let job_id = jobs
-        .spawn(novidia_jobs::JobSpec {
+        .spawn(ivvo_jobs::JobSpec {
             command: "sh".to_owned(),
             args: vec!["-c".to_owned(), "sleep 0.2; echo done-marker".to_owned()],
             cwd: None,

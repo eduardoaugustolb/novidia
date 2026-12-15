@@ -1,14 +1,14 @@
 //! Testes de paridade comportamental Rust × TS (telas e comandos principais).
 
-use novidia_tui::backend_client::ApprovalMode;
-use novidia_tui::cli::{format_cli_help, parse_cli_args, read_cli_version};
-use novidia_tui::commands::{format_help_text, parse_slash_command};
-use novidia_tui::home::{
+use ivvo_tui::backend_client::ApprovalMode;
+use ivvo_tui::cli::{format_cli_help, parse_cli_args, read_cli_version};
+use ivvo_tui::commands::{format_help_text, parse_slash_command};
+use ivvo_tui::home::{
     render_composer_hints, render_home_screen, ComposerHintsOptions, HomeScreenState,
 };
-use novidia_tui::pi_tui::components::editor::{Editor, EditorOptions, EditorTheme};
-use novidia_tui::pi_tui::keybindings::KeybindingsManager;
-use novidia_tui::pi_tui::tui::{Component, InputContext};
+use ivvo_tui::pi_tui::components::editor::{Editor, EditorOptions, EditorTheme};
+use ivvo_tui::pi_tui::keybindings::KeybindingsManager;
+use ivvo_tui::pi_tui::tui::{Component, InputContext};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -20,7 +20,7 @@ fn test_ctx() -> InputContext {
 }
 
 fn test_editor(borderless: bool) -> Editor {
-    novidia_tui::pi_tui::keys::set_kitty_protocol_active(false);
+    ivvo_tui::pi_tui::keys::set_kitty_protocol_active(false);
     Editor::new(
         EditorTheme::default(),
         EditorOptions {
@@ -32,7 +32,7 @@ fn test_editor(borderless: bool) -> Editor {
 }
 
 #[test]
-fn home_screen_matches_ts_layout() {
+fn home_screen_shows_ivvo_monogram() {
     let state = HomeScreenState {
         cwd: "/home/u/proj".into(),
         git_branch: Some("main".into()),
@@ -43,11 +43,11 @@ fn home_screen_matches_ts_layout() {
     };
     let lines = render_home_screen(&state, 100, 30, false, None);
     assert_eq!(lines[0], "");
-    assert!(lines[1].contains("⠰⣶⣤⣤⣀⣀⡀"), "{lines:?}");
-    assert!(lines.iter().any(|l| l.contains("Novidia")));
+    assert!(lines[1].contains("⣀⣤⣤⣄⡀"), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("Ivvo")));
     assert!(lines
         .iter()
-        .any(|l| l.contains("A pocketknife for local AI.")));
+        .any(|l| l.contains("Your coding partner.")));
     assert!(lines
         .iter()
         .any(|l| l.contains("What should we build today?")));
@@ -58,7 +58,7 @@ fn home_screen_matches_ts_layout() {
     assert_eq!(lines.last().unwrap(), "");
     // reveal parcial: linhas além do reveal ficam vazias
     let partial = render_home_screen(&state, 100, 30, false, Some(2));
-    assert!(partial[1].contains("⠰"));
+    assert!(partial[1].contains("⣀⣤⣤⣄⡀"));
     assert_eq!(partial[3], "");
 }
 
@@ -150,14 +150,14 @@ fn cli_parse_help_and_version() {
 
 #[test]
 fn binary_help_and_version_smoke() {
-    let bin = env!("CARGO_BIN_EXE_novidia-tui");
+    let bin = env!("CARGO_BIN_EXE_ivvo-tui");
     let help = std::process::Command::new(bin)
         .arg("--help")
         .output()
         .unwrap();
     assert!(help.status.success());
     let text = String::from_utf8_lossy(&help.stdout);
-    assert!(text.contains("Novidia Interactive CLI"), "{text:?}");
+    assert!(text.contains("Ivvo Interactive CLI"), "{text:?}");
     let version = std::process::Command::new(bin)
         .arg("--version")
         .output()

@@ -1,10 +1,10 @@
-//! `novidia-compaction` — compactação do histórico da conversa e poda de
+//! `ivvo-compaction` — compactação do histórico da conversa e poda de
 //! resultados de ferramentas.
 //!
 //! Porta em Rust dos pacotes `compaction`, `compaction-basic`,
 //! `compaction-tool-result-pruner` e `command-compact` do harness original
 //! (TypeScript). O crate não fala com o runtime: ele expõe as duas operações
-//! como serviços que o `novidia-runtime` liga.
+//! como serviços que o `ivvo-runtime` liga.
 //!
 //! ## O que o crate oferece
 //!
@@ -18,18 +18,18 @@
 //! - [`compact_command_descriptor`] / [`handle_compact_command`] — registro
 //!   reutilizável do comando de slash `/compact`.
 //! - [`session_bridge`] — tradução entre as mensagens persistidas em
-//!   `novidia-session` e o histórico de conversa de `novidia-agent`.
+//!   `ivvo-session` e o histórico de conversa de `ivvo-agent`.
 //!
-//! ## Como o `novidia-runtime` liga o crate
+//! ## Como o `ivvo-runtime` liga o crate
 //!
 //! 1. **Poda antes de cada requisição.** Monte o contexto do modelo como
-//!    `Vec<ContextItem>` (`novidia_team::context`), aplique
+//!    `Vec<ContextItem>` (`ivvo_team::context`), aplique
 //!    [`ToolResultPruner::prune`] e use o [`PruneReport`] para registrar os
 //!    bytes economizados. A poda nunca toca prompts de sistema, instruções
 //!    de projeto nem mensagens do usuário.
 //! 2. **Compactação explita (`/compact`).** Crie um [`Compactor`] com um
 //!    [`Summarizer`] que chame o LLM da sessão (por exemplo, via
-//!    [`AgentSummarizer`] sobre um `novidia_agent::ProviderSummarizer`) e
+//!    [`AgentSummarizer`] sobre um `ivvo_agent::ProviderSummarizer`) e
 //!    registre [`compact_command_descriptor`] no registro de comandos de
 //!    slash do runtime, usando [`handle_compact_command`] como handler. O
 //!    histórico devolvido em [`CompactionResult::messages`] substitui o
@@ -38,10 +38,10 @@
 //!    chame [`Compactor::compact`] quando o orçamento de contexto estourar e
 //!    persista o histórico resultante. O
 //!    [`Compactor::context_hook`] oferece a variante síncrona para o
-//!    `ContextBuilder` de `novidia-team`: ela resume os itens de contexto do
+//!    `ContextBuilder` de `ivvo-team`: ela resume os itens de contexto do
 //!    tipo `History` além da cauda recente e mantém os demais tipos intactos.
 //!
-//! O crate não depende do `novidia-runtime`, e o `novidia-runtime` não
+//! O crate não depende do `ivvo-runtime`, e o `ivvo-runtime` não
 //! precisa ser alterado para que estas peças existam: a ligação acontece
 //! apenas por composição das APIs públicas abaixo.
 
@@ -69,4 +69,4 @@ pub use session_bridge::{
 };
 
 /// Reexporta o vocabulário de itens de contexto usado pela poda.
-pub use novidia_team::context::{ContextItem, ContextItemKind, TokenCounter};
+pub use ivvo_team::context::{ContextItem, ContextItemKind, TokenCounter};

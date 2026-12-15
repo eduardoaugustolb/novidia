@@ -1,33 +1,37 @@
-# Novidia
+# Ivvo
 
 <sub><a href="README.md">English</a> · <b>Português (BR)</b></sub>
 
-*A pocketknife for local AI.*
+*Seu companheiro de código. Qualquer modelo.*
 
-Novidia é uma bancada local para conectar modelos, administrar contas e acompanhar operações. Use **Novidia** em títulos e interfaces e `novidia` em comandos e identificadores.
+Ivvo é um companheiro de programação e bancada local para conectar modelos, administrar contas e acompanhar operações. Use **Ivvo** em títulos e interfaces, `ivvo` em comandos e identificadores e `@withivvo` / `ivvo@eduardoaugusto.work` na coautoria.
 
 ## Ativos
 
 | Arquivo | Aplicação |
 | --- | --- |
-| [engraving.png](engraving.png) | Gravura oficial do canivete em PNG transparente (RGBA, sem fundo) para app desktop, dashboard e documentação. |
-| [engraving-light.png](engraving-light.png) | Variante em tinta escura para fundos claros (usada no hero do README). |
-| [engraving-dark.png](engraving-dark.png) | Variante em branco suave para fundos escuros (usada no hero do README). |
+| [icon.svg](icon.svg) | Monograma oficial do `i` inclinado sobre o quadrado menta (`#A3EAD3` / `#093E39`) para favicons, avatares e marcas compactas. |
+| [icon-512.png](icon-512.png) | Exportação PNG 512×512 do monograma oficial para o AppImage desktop, atalho `.desktop` e avatar de `@withivvo`. |
+| [ivvo-light.svg](ivvo-light.svg) | Wordmark completo + monograma com tinta pinho profundo (`#093E39`) para fundos claros (usado no hero do README). |
+| [ivvo-dark.svg](ivvo-dark.svg) | Wordmark completo + monograma com tinta menta (`#A3EAD3`) para fundos escuros (usado no hero do README e no dashboard web). |
 
 ## Paleta
 
 | Papel | Valor |
 | --- | --- |
-| Fundo carvão | `#171717` |
-| Superfície | `#202020` |
-| Texto e gravura em branco suave | `#F2F2F2` |
-| Texto secundário | `#ABABAB` |
-| Foco e destaque em cinza claro | `#C6C6C6` |
-| Texto sobre cinza claro | `#1A1A1A` |
+| Fundo pinho profundo (escuro) | `#0B1918` |
+| Barra lateral (rail) | `#081513` |
+| Superfície de painel | `#102320` |
+| Controle interativo / superfície elevada | `#19312E` |
+| Destaque menta | `#A3EAD3` |
+| Tinta pinho profundo (sobre menta e fundo claro) | `#093E39` |
+| Texto principal e fundo claro (frost) | `#F3FAF7` |
+| Texto secundário sálvia | `#B3CCC3` |
 
 ## Diretrizes rápidas
 
-- Preserve a silhueta diagonal do canivete com margem livre ao redor e use a versão transparente diretamente sobre fundos escuros ou neutros, sem caixas opacas.
-- Combine as variantes clara e escura da gravura com `<picture>` e `prefers-color-scheme` em Markdown para a marca continuar visível nos dois temas.
-- Use fonte de sistema na interface e fonte monoespaçada para comandos, métricas e identificadores.
-- Respeite a preferência de movimento reduzido e mantenha estados de foco visíveis e acessíveis.
+- Preserve o monograma do `i` inclinado e seu quadrado menta arredondado (`rx="24"` em `viewBox="0 0 100 100"`) com margem livre ao redor.
+- Mantenha o wordmark `Ivvo` com os caminhos vetoriais de [ivvo-dark.svg](ivvo-dark.svg) e [ivvo-light.svg](ivvo-light.svg) (espaçamento entre os dois `v` para não se confundirem com `w`).
+- Combine as variantes clara e escura com `<picture>` e `prefers-color-scheme` em Markdown para que a marca permaneça legível nos dois temas.
+- Use `system-ui, sans-serif` na interface e fonte monoespaçada para comandos, métricas e identificadores.
+- Respeite a preferência de movimento reduzido (`NO_MOTION=1` na TUI, `prefers-reduced-motion` no dashboard) e mantenha estados de foco visíveis e acessíveis.

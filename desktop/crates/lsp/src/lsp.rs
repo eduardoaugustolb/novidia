@@ -157,7 +157,7 @@ impl LspClient {
                     .to_owned(),
             }]),
             client_info: Some(lsp_types::ClientInfo {
-                name: "novidia-harness".into(),
+                name: "ivvo-harness".into(),
                 version: Some(env!("CARGO_PKG_VERSION").into()),
             }),
             locale: Some("pt-BR".into()),
@@ -445,7 +445,7 @@ async fn read_loop(inner: Inner, stdout: tokio::process::ChildStdout) {
         let message = match read_message(&mut reader).await {
             Ok(message) => message,
             Err(error) => {
-                tracing::warn!(target: "novidia-lsp", "language server reader stopped: {error}");
+                tracing::warn!(target: "ivvo-lsp", "language server reader stopped: {error}");
                 break;
             }
         };
@@ -476,7 +476,7 @@ async fn read_loop(inner: Inner, stdout: tokio::process::ChildStdout) {
                         let _ = inner.diagnostics.send(params);
                     }
                     Err(error) => {
-                        tracing::warn!(target: "novidia-lsp", "invalid publishDiagnostics payload: {error}")
+                        tracing::warn!(target: "ivvo-lsp", "invalid publishDiagnostics payload: {error}")
                     }
                 }
             }
@@ -493,7 +493,7 @@ async fn read_loop(inner: Inner, stdout: tokio::process::ChildStdout) {
 async fn capture_stderr(stderr: tokio::process::ChildStderr) {
     let mut lines = tokio::io::BufReader::new(stderr).lines();
     while let Ok(Some(line)) = lines.next_line().await {
-        tracing::warn!(target: "novidia-lsp", "language server stderr: {line}");
+        tracing::warn!(target: "ivvo-lsp", "language server stderr: {line}");
     }
 }
 

@@ -5,7 +5,7 @@
 //! - [`AgentExecutor`] — executa um turno de agente com um contexto pronto;
 //! - [`SubagentRunner`] — executa uma tarefa isolada, com contexto próprio.
 //!
-//! O host implementa esses traits; o `novidia-team` cuida do ciclo de vida,
+//! O host implementa esses traits; o `ivvo-team` cuida do ciclo de vida,
 //! do cancelamento, do isolamento de contexto e da saída estruturada.
 
 use std::collections::BTreeMap;
@@ -88,7 +88,7 @@ pub struct AgentOutput {
 /// Executor de um turno de agente.
 ///
 /// O host implementa este trait (normalmente delegando ao runtime de agente);
-/// o `novidia-team` apenas orquestra.
+/// o `ivvo-team` apenas orquestra.
 #[async_trait]
 pub trait AgentExecutor: Send + Sync {
     /// Executa um turno e devolve a saída do agente.

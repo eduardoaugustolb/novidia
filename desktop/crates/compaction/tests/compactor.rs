@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_agent::{ChatMessage, Role};
-use novidia_compaction::{
+use ivvo_agent::{ChatMessage, Role};
+use ivvo_compaction::{
     CompactionConfig, CompactionError, Compactor, FallbackSummarizer, Summarizer,
 };
-use novidia_team::{ContextItem, ContextItemKind};
+use ivvo_team::{ContextItem, ContextItemKind};
 
 /// Summarizer falso que devolve um texto fixo.
 struct FakeSummarizer {
@@ -120,7 +120,7 @@ async fn falha_do_summarizer_e_propagada() {
 
 #[tokio::test]
 async fn fallback_configuravel_limita_o_tamanho_por_mensagem() {
-    let summarizer = FallbackSummarizer::new(novidia_compaction::FallbackConfig {
+    let summarizer = FallbackSummarizer::new(ivvo_compaction::FallbackConfig {
         head_messages: 1,
         tail_messages: 1,
         max_chars_per_message: 5,

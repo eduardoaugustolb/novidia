@@ -1,4 +1,4 @@
-//! `novidia-guard-tools` — guardas de loop do agente.
+//! `ivvo-guard-tools` — guardas de loop do agente.
 //!
 //! Este crate hospeda o porte Rust do plugin `guard/repeat-tool-reminder` do
 //! harness original: um detector consultivo que identifica quando o modelo
@@ -6,7 +6,7 @@
 //! contexto para quebrar o loop. O guarda nunca bloqueia nem reescreve a
 //! chamada; ele apenas enriquece o resultado com um aviso para o modelo.
 //!
-//! # Integração com o `novidia-runtime`
+//! # Integração com o `ivvo-runtime`
 //!
 //! O runtime cria **uma instância de [`RepeatToolReminder`] por agente** (a
 //! cadeia de repetições é local à instância, equivalente ao `WeakMap<Agent,
@@ -14,7 +14,7 @@
 //!
 //! ## Caminho 1 — hook direto no loop do agente (recomendado)
 //!
-//! O `novidia-runtime` implementa o hook onde a tool call é executada
+//! O `ivvo-runtime` implementa o hook onde a tool call é executada
 //! (`AgentLoop::execute_tool_call`/`resolve_tool`):
 //!
 //! 1. após a execução da tool, chama
@@ -26,15 +26,15 @@
 //!    [`RepeatToolReminder::reset`], para que uma instrução nova nunca seja
 //!    tratada como continuação de um loop anterior.
 //!
-//! O reminder é apenas um texto: o crate não depende do `novidia-session` nem
-//! do `novidia-llm`, e portanto não toca no formato das mensagens — o runtime
+//! O reminder é apenas um texto: o crate não depende do `ivvo-session` nem
+//! do `ivvo-llm`, e portanto não toca no formato das mensagens — o runtime
 //! decide onde injetar o texto.
 //!
 //! ## Caminho 2 — envolver as tools do registro
 //!
 //! O crate também oferece [`integration::ReminderTool`], que implementa o
-//! trait [`novidia_agent::Tool`] e delega a execução para a tool original.
-//! O runtime pode envolver cada tool do [`novidia_agent::ToolRegistry`] com
+//! trait [`ivvo_agent::Tool`] e delega a execução para a tool original.
+//! O runtime pode envolver cada tool do [`ivvo_agent::ToolRegistry`] com
 //! [`integration::wrap`] — ou com [`integration::install_on_registry`], que
 //! substitui todos os registros de uma vez — e ler o lembrete no metadata do
 //! resultado, na chave [`integration::REMINDER_METADATA_KEY`]. Nesse caminho o

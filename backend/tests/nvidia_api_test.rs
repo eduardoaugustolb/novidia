@@ -1,8 +1,8 @@
 use futures::StreamExt;
-use novidia_backend::models::ModelId;
-use novidia_backend::proxy::signal::AbortSignal;
-use novidia_backend::proxy::transports::nvidia_api::*;
-use novidia_backend::proxy::types::Step;
+use ivvo_backend::models::ModelId;
+use ivvo_backend::proxy::signal::AbortSignal;
+use ivvo_backend::proxy::transports::nvidia_api::*;
+use ivvo_backend::proxy::types::Step;
 use serde_json::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -47,7 +47,7 @@ async fn catalogo_e_stream_sse() {
     assert_eq!(sources[0].models, vec![ModelId::Kimi, ModelId::Glm]);
     assert!(!sources[0].fingerprint().is_empty());
 
-    let settings = |_: novidia_backend::proxy::config::LiveSetting| None;
+    let settings = |_: ivvo_backend::proxy::config::LiveSetting| None;
     let mut stream = sources[0]
         .predict(json!({"model": "moonshotai/kimi-k3.1-pro", "messages": [], "stream": true}), AbortSignal::new(), &settings, &env)
         .await;
@@ -72,7 +72,7 @@ async fn json_nao_stream() {
     let body = json!({"id": "c1", "created": 7, "model": "m", "choices": [{"message": {"content": "resposta"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 2}}).to_string();
     let base = serve_once(vec![(200, "application/json", body)]);
     let source = NvidiaApiSource::with_base("NVIDIA_API_KEY".into(), "nvapi-json-key".into(), vec![ModelId::Kimi], base);
-    let settings = |_: novidia_backend::proxy::config::LiveSetting| None;
+    let settings = |_: ivvo_backend::proxy::config::LiveSetting| None;
     let mut stream = source
         .predict(json!({"messages": [], "stream": false}), AbortSignal::new(), &settings, &env(&[]))
         .await;
@@ -91,7 +91,7 @@ async fn json_nao_stream() {
 async fn erro_http_e_limite_local() {
     let base = serve_once(vec![(401, "application/json", "{}".to_string())]);
     let source = NvidiaApiSource::with_base("NVIDIA_API_KEY".into(), "nvapi-401-key".into(), vec![ModelId::Kimi], base);
-    let settings = |_: novidia_backend::proxy::config::LiveSetting| None;
+    let settings = |_: ivvo_backend::proxy::config::LiveSetting| None;
     let mut stream = source
         .predict(json!({"messages": []}), AbortSignal::new(), &settings, &env(&[]))
         .await;

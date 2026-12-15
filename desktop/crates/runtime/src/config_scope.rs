@@ -1,18 +1,18 @@
 use std::path::{Component, Path, PathBuf};
 
-use novidia_skill::{SkillCatalog, SkillManager, SkillManagerConfig, SkillRoot, SkillScope};
+use ivvo_skill::{SkillCatalog, SkillManager, SkillManagerConfig, SkillRoot, SkillScope};
 
 pub(crate) fn roots(home: &Path, workspace: &Path) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(user_home) = standard_user_home(home) {
-        roots.extend([user_home.join(".agents"), user_home.join(".novidia")]);
+        roots.extend([user_home.join(".agents"), ivvo_paths::dot_dir(&user_home)]);
     } else {
         roots.push(home.with_file_name(".agents"));
     }
     roots.extend([
         home.to_path_buf(),
         workspace.join(".agents"),
-        workspace.join(".novidia"),
+        ivvo_paths::dot_dir(workspace),
     ]);
     let mut seen = std::collections::HashSet::new();
     roots.retain(|root| seen.insert(root.clone()));
@@ -24,10 +24,10 @@ fn standard_user_home(home: &Path) -> Option<PathBuf> {
     let state_home = std::env::var_os("XDG_STATE_HOME")
         .filter(|path| !path.is_empty())
         .map_or_else(|| user_home.join(".local/state"), PathBuf::from);
-    (home == user_home.join(".novidia") || home == state_home.join("novidia")).then_some(user_home)
+    (home == ivvo_paths::dot_dir(&user_home) || home == ivvo_paths::state_dir(&state_home)).then_some(user_home)
 }
 
-pub(crate) async fn skills(home: &Path, workspace: &Path) -> novidia_skill::Result<SkillCatalog> {
+pub(crate) async fn skills(home: &Path, workspace: &Path) -> ivvo_skill::Result<SkillCatalog> {
     let mut directories = Vec::new();
     if let Some(user_home) = standard_user_home(home) {
         directories.push(SkillRoot {
@@ -35,7 +35,7 @@ pub(crate) async fn skills(home: &Path, workspace: &Path) -> novidia_skill::Resu
             scope: SkillScope::Global,
         });
     }
-    let project_roots = [workspace.join(".agents"), workspace.join(".novidia")];
+    let project_roots = [workspace.join(".agents"), ivvo_paths::dot_dir(workspace)];
     let (project, global): (Vec<_>, Vec<_>) = roots(home, workspace)
         .into_iter()
         .partition(|root| project_roots.contains(root));

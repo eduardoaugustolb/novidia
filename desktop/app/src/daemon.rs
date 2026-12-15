@@ -1,14 +1,14 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use novidia_runtime::{EndpointFile, Harness, HarnessBuilder};
+use ivvo_runtime::{EndpointFile, Harness, HarnessBuilder};
 use serde::{Deserialize, Serialize};
 
-/// Flag passada ao próprio binário `novidia-app` para executar o host isolado.
+/// Flag passada ao próprio binário `ivvo-app` para executar o host isolado.
 pub const INTERNAL_HOST_FLAG: &str = "--internal-host";
 
 /// Prefixo emitido em uma linha de stdout quando o host está pronto para conexões.
-pub const READY_LINE_PREFIX: &str = "NOVIDIA_HOST_READY:";
+pub const READY_LINE_PREFIX: &str = "IVVO_HOST_READY:";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct BootstrapPayload {
@@ -31,7 +31,7 @@ struct DaemonArgs {
 impl Default for DaemonArgs {
     fn default() -> Self {
         let workspace = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let home = default_novidia_home(&workspace);
+        let home = default_ivvo_home(&workspace);
         Self {
             home,
             profile: "default".to_string(),
@@ -46,18 +46,18 @@ impl Default for DaemonArgs {
     }
 }
 
-/// Diretório de estado padrão do NOVIDIA (`$NOVIDIA_HOME`, `$XDG_STATE_HOME/novidia` ou `~/.local/state/novidia`).
-pub fn default_novidia_home(workspace_fallback: &Path) -> PathBuf {
-    if let Some(home) = std::env::var_os("NOVIDIA_HOME").filter(|v| !v.is_empty()) {
+/// Diretório de estado padrão do Ivvo (`$IVVO_HOME`, `$XDG_STATE_HOME/ivvo` ou `~/.local/state/ivvo`).
+pub fn default_ivvo_home(workspace_fallback: &Path) -> PathBuf {
+    if let Some(home) = ivvo_paths::var_os("IVVO_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(home);
     }
     if let Some(state) = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(state).join("novidia");
+        return ivvo_paths::state_dir(PathBuf::from(state));
     }
     if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(home).join(".local/state").join("novidia");
+        return ivvo_paths::state_dir(PathBuf::from(home).join(".local/state"));
     }
-    workspace_fallback.join(".novidia")
+    ivvo_paths::dot_dir(workspace_fallback)
 }
 
 fn parse_args(args: &[String]) -> Result<DaemonArgs, String> {
@@ -107,12 +107,12 @@ fn parse_args(args: &[String]) -> Result<DaemonArgs, String> {
     Ok(parsed)
 }
 
-/// Ponto de entrada do modo `--internal-host` dentro do binário único `novidia-app`.
+/// Ponto de entrada do modo `--internal-host` dentro do binário único `ivvo-app`.
 pub fn run_internal_host(args: &[String]) -> i32 {
     let parsed = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(error) => {
-            eprintln!("novidia-app --internal-host: {error}");
+            eprintln!("ivvo-app --internal-host: {error}");
             return 2;
         }
     };
@@ -210,7 +210,7 @@ pub fn run_internal_host(args: &[String]) -> i32 {
                 token: harness.credential().unwrap_or_default().to_owned(),
                 pid: std::process::id(),
                 instance_id: harness.instance_id().unwrap_or_default().to_owned(),
-                protocol_version: novidia_host::HOST_PROTOCOL_VERSION,
+                protocol_version: ivvo_host::HOST_PROTOCOL_VERSION,
                 started_at: harness.started_at().unwrap_or_default().to_owned(),
             }
         };

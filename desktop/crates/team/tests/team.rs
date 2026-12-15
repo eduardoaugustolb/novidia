@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_team::{
+use ivvo_team::{
     AccessScope, AgentExecutor, AgentId, AgentOutput, AgentRequest, AgentSpec, TaskRequest,
     TaskStatus, Team,
 };
@@ -10,7 +10,7 @@ struct EchoExecutor;
 
 #[async_trait]
 impl AgentExecutor for EchoExecutor {
-    async fn execute(&self, request: AgentRequest) -> Result<AgentOutput, novidia_team::TeamError> {
+    async fn execute(&self, request: AgentRequest) -> Result<AgentOutput, ivvo_team::TeamError> {
         Ok(AgentOutput {
             text: format!("{}:{}", request.role, request.task),
             structured: None,
@@ -79,7 +79,7 @@ fn distribution_respects_access_scope() {
     ];
 
     let error = team.distribute(&tasks).expect_err("escopo insuficiente");
-    assert!(matches!(error, novidia_team::TeamError::ScopeDenied { .. }));
+    assert!(matches!(error, ivvo_team::TeamError::ScopeDenied { .. }));
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn distribution_rejects_unknown_role() {
     let error = team.distribute(&tasks).expect_err("sem agente");
     assert!(matches!(
         error,
-        novidia_team::TeamError::NoAgentAvailable { .. }
+        ivvo_team::TeamError::NoAgentAvailable { .. }
     ));
 }
 
@@ -99,13 +99,13 @@ fn duplicate_agents_are_rejected() {
     let error = team
         .add_agent(AgentSpec::new(AgentId::new("ana"), "Outra Ana", "reviewer"))
         .expect_err("duplicado");
-    assert!(matches!(error, novidia_team::TeamError::DuplicateAgent(_)));
+    assert!(matches!(error, ivvo_team::TeamError::DuplicateAgent(_)));
 }
 
 #[test]
 fn task_revision_is_checked() {
     let mut team = build_team();
-    let mut task = novidia_team::TeamTask::new("t1", "assunto", "descrição");
+    let mut task = ivvo_team::TeamTask::new("t1", "assunto", "descrição");
     task.revision = 3;
     team.add_task(task).expect("tarefa");
 
@@ -114,7 +114,7 @@ fn task_revision_is_checked() {
         .expect_err("revisão divergente");
     assert!(matches!(
         error,
-        novidia_team::TeamError::TaskRevisionMismatch { .. }
+        ivvo_team::TeamError::TaskRevisionMismatch { .. }
     ));
 
     team.complete_task("t1", 3, TaskStatus::Completed)
@@ -128,9 +128,9 @@ fn task_revision_is_checked() {
 #[test]
 fn blocked_tasks_are_not_ready() {
     let mut team = build_team();
-    team.add_task(novidia_team::TeamTask::new("t1", "primeira", ""))
+    team.add_task(ivvo_team::TeamTask::new("t1", "primeira", ""))
         .expect("t1");
-    let mut second = novidia_team::TeamTask::new("t2", "segunda", "");
+    let mut second = ivvo_team::TeamTask::new("t2", "segunda", "");
     second.blocked_by = vec!["t1".into()];
     team.add_task(second).expect("t2");
 

@@ -211,13 +211,50 @@ pub fn playground_state_dir() -> PathBuf {
     let mut dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     loop {
         if dir.join("backend").join("Cargo.toml").exists()
-            || dir.join("bin").join("novidia-backend").exists()
+            || dir.join("bin").join("ivvo-backend").exists()
         {
-            return dir.join(".playground");
+            let data = std::env::var_os("XDG_DATA_HOME")
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+            return backend_state_dir(&dir, data.as_deref());
         }
         if !dir.pop() {
             break;
         }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join(".playground")
+}
+
+fn backend_state_dir(root: &std::path::Path, data: Option<&std::path::Path>) -> PathBuf {
+    let state = root.join(".playground");
+    if let Some(data) = data {
+        if root == data.join("ivvo/backend") && !state.exists() {
+            let legacy = data.join("novidia/backend/.playground");
+            if legacy.is_dir() {
+                return legacy;
+            }
+        }
+    }
+    state
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installed_backend_reuses_legacy_accounts_only_for_default_install() -> std::io::Result<()> {
+        let data = std::env::temp_dir().join(format!("ivvo-install-{}", std::process::id()));
+        std::fs::create_dir(&data)?;
+        let root = data.join("ivvo/backend");
+        let old = data.join("novidia/backend/.playground");
+        std::fs::create_dir_all(&old)?;
+        std::fs::write(old.join("storage-state.json"), b"{}")?;
+        assert_eq!(backend_state_dir(&root, Some(&data)), old);
+        assert_eq!(backend_state_dir(&data, Some(&data)), data.join(".playground"));
+        std::fs::create_dir_all(root.join(".playground"))?;
+        assert_eq!(backend_state_dir(&root, Some(&data)), root.join(".playground"));
+        std::fs::remove_dir_all(data)
+    }
 }

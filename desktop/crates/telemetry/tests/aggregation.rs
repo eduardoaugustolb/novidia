@@ -1,6 +1,6 @@
 //! Agregação por modelo, provider, dia e ferramenta.
 
-use novidia_telemetry::{Aggregator, Dimension, TelemetryEvent};
+use ivvo_telemetry::{Aggregator, Dimension, TelemetryEvent};
 
 fn event(
     session: &str,

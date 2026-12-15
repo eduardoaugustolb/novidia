@@ -57,7 +57,7 @@ impl Default for FetchLimits {
             timeout: Duration::from_secs(30),
             max_bytes: 8 * 1024 * 1024,
             max_redirects: 5,
-            user_agent: "novidia-browser/0.1 (+https://localhost)".into(),
+            user_agent: "ivvo-browser/0.1 (+https://localhost)".into(),
             max_markdown_chars: 200_000,
         }
     }

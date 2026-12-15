@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec bun .harness/coauthor.ts "$1" "${2:-}"

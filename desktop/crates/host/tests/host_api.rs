@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use novidia_host::{CREDENTIAL_HEADER, Host, HostConfig, HostDependencies};
+use ivvo_host::{CREDENTIAL_HEADER, Host, HostConfig, HostDependencies};
 use serde_json::Value;
 
 #[derive(Clone)]
@@ -41,7 +41,7 @@ impl TestHost {
 }
 
 fn temp_dir(prefix: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("novidia-host-{prefix}-{}", uuid::Uuid::new_v4()));
+    let path = std::env::temp_dir().join(format!("ivvo-host-{prefix}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&path).expect("diretório temporário");
     path
 }

@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_agent::{ChatMessage, ContentBlock, Role};
-use novidia_team::context::{CompactionHook, ContextItem, ContextItemKind, TokenCounter};
+use ivvo_agent::{ChatMessage, ContentBlock, Role};
+use ivvo_team::context::{CompactionHook, ContextItem, ContextItemKind, TokenCounter};
 use thiserror::Error;
 
 use crate::fallback::FallbackSummarizer;
@@ -43,15 +43,15 @@ pub trait Summarizer: Send + Sync {
     async fn summarize(&self, messages: &[ChatMessage]) -> Result<String, CompactionError>;
 }
 
-/// Adaptador que expõe um [`novidia_agent::Summarizer`] como [`Summarizer`].
+/// Adaptador que expõe um [`ivvo_agent::Summarizer`] como [`Summarizer`].
 pub struct AgentSummarizer {
-    inner: Arc<dyn novidia_agent::Summarizer>,
+    inner: Arc<dyn ivvo_agent::Summarizer>,
 }
 
 impl AgentSummarizer {
-    /// Cria o adaptador sobre um summarizer do crate `novidia-agent`.
+    /// Cria o adaptador sobre um summarizer do crate `ivvo-agent`.
     #[must_use]
-    pub fn new(inner: Arc<dyn novidia_agent::Summarizer>) -> Self {
+    pub fn new(inner: Arc<dyn ivvo_agent::Summarizer>) -> Self {
         Self { inner }
     }
 }
@@ -118,7 +118,7 @@ impl Compactor {
         Self {
             config,
             summarizer,
-            counter: Arc::new(novidia_team::context::HeuristicTokenCounter),
+            counter: Arc::new(ivvo_team::context::HeuristicTokenCounter),
         }
     }
 
@@ -204,7 +204,7 @@ impl Compactor {
         Ok(summary)
     }
 
-    /// Adapta o compactador a um [`CompactionHook`] do crate `novidia-team`.
+    /// Adapta o compactador a um [`CompactionHook`] do crate `ivvo-team`.
     ///
     /// O hook é síncrono, então usa o resumo determinístico de fallback; o
     /// runtime pode usar o hook para fichas de contexto e o [`Compactor`]

@@ -17,7 +17,7 @@ use crate::util::{
 
 fn temp_dir(label: &str) -> PathBuf {
     let path =
-        std::env::temp_dir().join(format!("novidia-storage-{label}-{}", uuid::Uuid::new_v4()));
+        std::env::temp_dir().join(format!("ivvo-storage-{label}-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&path).expect("create temporary test directory");
     path
 }

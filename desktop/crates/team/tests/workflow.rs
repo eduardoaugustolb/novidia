@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use novidia_team::{
+use ivvo_team::{
     BranchCase, Condition, StepKind, StepOutput, StepStatus, Workflow, WorkflowExecutor,
     WorkflowStatus, WorkflowStep,
 };
@@ -17,11 +17,11 @@ impl WorkflowExecutor for FakeExecutor {
     async fn execute_step(
         &self,
         step: &WorkflowStep,
-        _context: &novidia_team::WorkflowContext,
-    ) -> Result<StepOutput, novidia_team::TeamError> {
+        _context: &ivvo_team::WorkflowContext,
+    ) -> Result<StepOutput, ivvo_team::TeamError> {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
         if attempt <= self.fail_times {
-            return Err(novidia_team::TeamError::Execution(format!(
+            return Err(ivvo_team::TeamError::Execution(format!(
                 "falha simulada em {}",
                 step.id
             )));
@@ -100,7 +100,7 @@ fn cycle_is_detected() {
     workflow.steps[0].depends_on.push("b".into());
 
     let error = workflow.topological_order().expect_err("ciclo esperado");
-    assert!(matches!(error, novidia_team::TeamError::WorkflowCycle(_)));
+    assert!(matches!(error, ivvo_team::TeamError::WorkflowCycle(_)));
 }
 
 #[tokio::test]
@@ -167,8 +167,8 @@ impl WorkflowExecutor for BranchExecutor {
     async fn execute_step(
         &self,
         step: &WorkflowStep,
-        _context: &novidia_team::WorkflowContext,
-    ) -> Result<StepOutput, novidia_team::TeamError> {
+        _context: &ivvo_team::WorkflowContext,
+    ) -> Result<StepOutput, ivvo_team::TeamError> {
         match &step.kind {
             StepKind::Branch { .. } => Ok(StepOutput::branch("yes")),
             _ => Ok(StepOutput::value(serde_json::json!("done"))),

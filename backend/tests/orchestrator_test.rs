@@ -1,6 +1,6 @@
-use novidia_backend::dashboard_state::OrchestratorOutcomeRecord;
-use novidia_backend::models::ModelId;
-use novidia_backend::proxy::orchestrator::*;
+use ivvo_backend::dashboard_state::OrchestratorOutcomeRecord;
+use ivvo_backend::models::ModelId;
+use ivvo_backend::proxy::orchestrator::*;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
@@ -108,9 +108,11 @@ fn classifica_tarefas_do_garcom() {
     assert_eq!((r.task, r.reason.as_str(), r.has_images), (WaiterTaskKind::Planning, "planning_intent", true));
     let r = classify(
         json!({"messages": [{"role": "user", "content": "oi"}]}),
-        &[("X-Novidia-Task-Kind".into(), "extreme".into())],
+        &[("X-Ivvo-Task-Kind".into(), "extreme".into())],
     );
-    assert_eq!((r.task, r.reason.as_str()), (WaiterTaskKind::Extreme, "header:x-novidia-task-kind"));
+    assert_eq!((r.task, r.reason.as_str()), (WaiterTaskKind::Extreme, "header:x-ivvo-task-kind"));
+    let old = classify(json!({}), &[("x-novidia-task-kind".into(), "extreme".into())]);
+    assert_eq!(old.task, WaiterTaskKind::Extreme);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use novidia_backend::proxy::sse::SseParser;
+use ivvo_backend::proxy::sse::SseParser;
 use serde_json::json;
 
 #[test]

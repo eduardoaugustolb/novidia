@@ -5,7 +5,7 @@
 //!Adapta [`CompactCommandDescriptor`] ao seu próprio registro e usa
 //! [`handle_compact_command`] como handler.
 
-use novidia_agent::ChatMessage;
+use ivvo_agent::ChatMessage;
 
 use crate::compactor::{CompactionError, Compactor};
 

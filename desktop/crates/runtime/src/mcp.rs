@@ -8,13 +8,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use novidia_agent::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
-use novidia_mcp::hash::public_tool_name;
-use novidia_mcp::{ConnectionState, McpConfigFile, McpError, McpRegistry, ServerConfig};
+use ivvo_agent::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
+use ivvo_mcp::hash::public_tool_name;
+use ivvo_mcp::{ConnectionState, McpConfigFile, McpError, McpRegistry, ServerConfig};
 use serde::Serialize;
 
 /// Deadline given to a MCP server to answer the first connection attempt.
 const STARTUP_TIMEOUT_SECONDS: u64 = 3;
+
+/// Teto de tools MCP expostas ao modelo por sessão.
+///
+/// Um servidor pode anunciar centenas de tools; sem teto, os schemas
+/// dominam o prompt e modelos menores se perdem entre nomes parecidos.
+pub const MAX_MCP_TOOLS_PER_SESSION: usize = 64;
 
 /// Static description of one configured MCP server.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -161,19 +167,38 @@ impl McpRuntime {
     /// Returns the number of tools registered. A server that is disconnected
     /// simply contributes no tool.
     pub async fn register_tools(&self, registry: &ToolRegistry) -> usize {
+        // Lista as tools de todos os servidores em paralelo: antes era um
+        // round-trip sequencial por servidor a cada spawn de sessão. O
+        // registro continua na ordem configurada (determinístico).
+        let listings = futures::future::join_all(self.servers.iter().filter_map(|server| {
+            let connection = self.registry.connection(&server.name)?;
+            Some(async move { (server.name.as_str(), connection.list_tools().await) })
+        }))
+        .await;
+
         let mut registered = 0;
-        for server in self.servers.iter() {
-            let Some(connection) = self.registry.connection(&server.name) else {
+        for (server_name, listing) in listings {
+            let Some(server) = self.servers.iter().find(|s| s.name == server_name) else {
                 continue;
             };
-            let tools = match connection.list_tools().await {
+            let mut tools = match listing {
                 Ok(tools) => tools,
                 Err(error) => {
                     tracing::warn!(server = %server.name, %error, "não foi possível listar as tools MCP");
                     continue;
                 }
             };
+            tools.sort_by(|left, right| left.name.cmp(&right.name));
             for tool in tools {
+                if registered >= MAX_MCP_TOOLS_PER_SESSION {
+                    tracing::warn!(
+                        server = %server.name,
+                        registered,
+                        cap = MAX_MCP_TOOLS_PER_SESSION,
+                        "limite de tools MCP por sessão atingido; tools restantes ignoradas"
+                    );
+                    return registered;
+                }
                 let bridge = McpTool::new(
                     Arc::clone(&self.registry),
                     server.name.clone(),
@@ -250,8 +275,8 @@ fn descriptor(name: &str, config: &ServerConfig) -> ServerDescriptor {
         ServerConfig::Http(config) => ServerDescriptor {
             name: name.to_owned(),
             transport: match config.mode {
-                novidia_mcp::HttpTransportMode::Streamable => "http".to_owned(),
-                novidia_mcp::HttpTransportMode::Sse => "sse".to_owned(),
+                ivvo_mcp::HttpTransportMode::Streamable => "http".to_owned(),
+                ivvo_mcp::HttpTransportMode::Sse => "sse".to_owned(),
             },
             command: None,
             url: Some(config.url.clone()),

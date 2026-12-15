@@ -1,5 +1,5 @@
-use novidia_backend::proxy::context::*;
-use serde_json::{json, Value};
+use ivvo_backend::proxy::context::*;
+use serde_json::{Value, json};
 
 fn msgs(v: Value) -> Vec<Value> {
     v.as_array().unwrap().clone()
@@ -56,7 +56,11 @@ fn abaixo_do_soft_nao_toca_nada() {
     let report = optimize_context_messages(
         &messages,
         &OptimizeOptions {
-            policy: Some(ContextPolicy { soft_budget_tokens: 1000, hard_budget_tokens: 2000, ..Default::default() }),
+            policy: Some(ContextPolicy {
+                soft_budget_tokens: 1000,
+                hard_budget_tokens: 2000,
+                ..Default::default()
+            }),
             ..Default::default()
         },
     );
@@ -94,9 +98,20 @@ fn masking_preserva_recentes_e_spill() {
     assert!(report.compacted);
     assert_eq!(report.stage, OptimizationStage::ObservationMasking);
     assert_eq!(report.masked_observations, 2);
-    assert!(report.messages[3]["content"].as_str().unwrap().contains("Observação anterior omitida"));
-    assert_eq!(report.messages[5]["content"], json!("... [output spilled: 9000 bytes saved to /tmp/output.txt] ..."));
-    assert_eq!(report.messages[7]["content"], json!("resultado recente intacto"));
+    assert!(
+        report.messages[3]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Observação anterior omitida")
+    );
+    assert_eq!(
+        report.messages[5]["content"],
+        json!("... [output spilled: 9000 bytes saved to /tmp/output.txt] ...")
+    );
+    assert_eq!(
+        report.messages[7]["content"],
+        json!("resultado recente intacto")
+    );
     assert!(report.tokens_after < report.tokens_before);
 }
 
@@ -113,7 +128,12 @@ fn omite_imagens_antigas() {
     let report = optimize_context_messages(
         &messages,
         &OptimizeOptions {
-            policy: Some(ContextPolicy { soft_budget_tokens: 10, hard_budget_tokens: 50_000, max_recent_images: 1, ..Default::default() }),
+            policy: Some(ContextPolicy {
+                soft_budget_tokens: 10,
+                hard_budget_tokens: 50_000,
+                max_recent_images: 1,
+                ..Default::default()
+            }),
             ..Default::default()
         },
     );
@@ -149,14 +169,33 @@ fn janela_deslizante_sem_tool_orfa_na_cauda() {
     );
     assert!(report.compacted);
     assert_eq!(report.stage, OptimizationStage::SlidingWindow);
-    let tool_idx = report.messages.iter().position(|m| m["role"] == json!("tool")).unwrap();
+    let tool_idx = report
+        .messages
+        .iter()
+        .position(|m| m["role"] == json!("tool"))
+        .unwrap();
     assert!(tool_idx > 0);
     assert_eq!(report.messages[tool_idx - 1]["role"], json!("assistant"));
 }
 
 #[test]
 fn policy_reserva_saida() {
-    assert_eq!(policy_for_model(Some(200_000), Some(8_000)).hard_budget_tokens, 192_000);
+    assert_eq!(
+        policy_for_model(Some(200_000), Some(8_000)).hard_budget_tokens,
+        192_000
+    );
     assert_eq!(policy_for_model(None, None), ContextPolicy::default());
-    assert_eq!(policy_for_model(Some(40_000), Some(8_000)).hard_budget_tokens, 32_000);
+    assert_eq!(
+        policy_for_model(Some(40_000), Some(8_000)).hard_budget_tokens,
+        32_000
+    );
+    // Soft escala com a janela (reserva de 15%), não trava nos 32k default.
+    assert_eq!(
+        policy_for_model(Some(200_000), Some(8_000)).soft_budget_tokens,
+        170_000
+    );
+    assert_eq!(
+        policy_for_model(Some(128_000), None).soft_budget_tokens,
+        108_800
+    );
 }

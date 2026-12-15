@@ -2,7 +2,7 @@
 
 mod common;
 
-use novidia_telemetry::ProxyTelemetryClient;
+use ivvo_telemetry::ProxyTelemetryClient;
 
 const PAYLOAD: &str = r#"{
     "totals": { "events": 2, "input_tokens": 30, "output_tokens": 5, "total_tokens": 35 },

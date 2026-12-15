@@ -71,7 +71,7 @@ pub fn host_headers(
     let mut headers = reqwest::header::HeaderMap::new();
     if let Some(token) = token.as_ref().filter(|t| !t.is_empty()) {
         if let Ok(v) = reqwest::header::HeaderValue::from_str(token) {
-            headers.insert("x-novidia-host-token", v);
+            headers.insert("x-ivvo-host-token", v);
         }
         if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")) {
             headers.insert("authorization", v);
@@ -99,7 +99,7 @@ fn forward_headers(request: &HttpRequest, token: &Option<String>) -> reqwest::he
     }
     if let Some(token) = token.as_ref().filter(|t| !t.is_empty()) {
         if let Ok(v) = reqwest::header::HeaderValue::from_str(token) {
-            headers.insert("x-novidia-host-token", v);
+            headers.insert("x-ivvo-host-token", v);
         }
         if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")) {
             headers.insert("authorization", v);
@@ -110,7 +110,7 @@ fn forward_headers(request: &HttpRequest, token: &Option<String>) -> reqwest::he
 
 pub fn find_host_binary(override_: Option<&str>) -> Option<(PathBuf, &'static str)> {
     let label = |path: &Path| -> &'static str {
-        if path.file_name().map(|n| n == "novidia").unwrap_or(false) {
+        if path.file_name().map(|n| n == "ivvo").unwrap_or(false) {
             "cli"
         } else {
             "app"
@@ -131,13 +131,13 @@ pub fn find_host_binary(override_: Option<&str>) -> Option<(PathBuf, &'static st
     let repo_root = updater::repo_root_from_cwd();
     let env = crate::identity::process_env();
     let candidates: Vec<(Option<PathBuf>, &'static str)> = vec![
-        (env.get("NOVIDIA_HOST_BIN").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).map(PathBuf::from), "app"),
-        (Some(repo_root.join("desktop/target/release/novidia-app")), "app"),
-        (Some(repo_root.join("desktop/target/debug/novidia-app")), "app"),
-        (Some(repo_root.join("desktop/target/release/novidia")), "cli"),
-        (Some(repo_root.join("desktop/target/debug/novidia")), "cli"),
-        (which_in_path(&env, "novidia-app"), "app"),
-        (which_in_path(&env, "novidia"), "cli"),
+        (env.get("IVVO_HOST_BIN").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).map(PathBuf::from), "app"),
+        (Some(repo_root.join("desktop/target/release/ivvo-app")), "app"),
+        (Some(repo_root.join("desktop/target/debug/ivvo-app")), "app"),
+        (Some(repo_root.join("desktop/target/release/ivvo")), "cli"),
+        (Some(repo_root.join("desktop/target/debug/ivvo")), "cli"),
+        (which_in_path(&env, "ivvo-app"), "app"),
+        (which_in_path(&env, "ivvo"), "cli"),
     ];
     for (path, kind) in candidates.into_iter().filter_map(|(p, k)| p.map(|p| (p, k))) {
         if path.exists() {
@@ -190,10 +190,10 @@ fn candidate_host_files(hub: &BackendHub) -> Vec<PathBuf> {
     if let Some(p) = &hub.options.host_file_path {
         files.push(PathBuf::from(p));
     }
-    files.push(hub.novidia_home.join("host.json"));
-    if hub.options.novidia_home.is_none() && hub.options.host_file_path.is_none() {
+    files.push(hub.ivvo_home.join("host.json"));
+    if hub.options.ivvo_home.is_none() && hub.options.host_file_path.is_none() {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let dot = home.join(".novidia").join("host.json");
+        let dot = ivvo_paths::dot_dir(&home).join("host.json");
         if !files.contains(&dot) {
             files.push(dot);
         }
@@ -204,7 +204,7 @@ fn candidate_host_files(hub: &BackendHub) -> Vec<PathBuf> {
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".local").join("state"));
-        let xdg = state_root.join("novidia").join("host.json");
+        let xdg = ivvo_paths::state_dir(&state_root).join("host.json");
         if !files.contains(&xdg) {
             files.push(xdg);
         }
@@ -311,11 +311,11 @@ impl BackendHub {
 
     async fn spawn_rust_host(&self) -> Option<(String, String)> {
         let (binary, kind) = find_host_binary(self.options.host_binary_path.as_deref())?;
-        let _ = std::fs::create_dir_all(&self.novidia_home);
+        let _ = std::fs::create_dir_all(&self.ivvo_home);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&self.novidia_home, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::set_permissions(&self.ivvo_home, std::fs::Permissions::from_mode(0o700));
         }
         let workspace = self
             .options
@@ -331,7 +331,7 @@ impl BackendHub {
                 .args([
                     "--internal-host",
                     "--home",
-                    &self.novidia_home.to_string_lossy(),
+                    &self.ivvo_home.to_string_lossy(),
                     "--workspace",
                     &workspace,
                     "--base-url",
@@ -369,7 +369,7 @@ impl BackendHub {
         let mut command = Command::new(&binary);
         command
             .args(["serve", "--port", "0", "--json"])
-            .env("NOVIDIA_HOME", &self.novidia_home)
+            .env("IVVO_HOME", &self.ivvo_home)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -453,7 +453,7 @@ impl BackendHub {
                 .header("accept", "text/event-stream");
             if let Some(token) = &host_token {
                 if !token.is_empty() {
-                    req = req.header("x-novidia-host-token", token.clone());
+                    req = req.header("x-ivvo-host-token", token.clone());
                     req = req.header("authorization", format!("Bearer {token}"));
                 }
             }
@@ -669,7 +669,7 @@ async fn read_host_ready_app(child: &mut tokio::process::Child) -> Option<(Strin
     loop {
         let owned = match tokio::time::timeout(std::time::Duration::from_secs(10), lines.next_line()).await { Ok(Ok(Some(line))) => line, _ => return None, };
         let line = owned.trim().to_string();
-        if let Some(rest) = line.strip_prefix("NOVIDIA_HOST_READY:") {
+        if let Some(rest) = line.strip_prefix("IVVO_HOST_READY:") {
             if let Ok(parsed) = serde_json::from_str::<Value>(rest) {
                 if let Some(url) = parsed.get("url").and_then(|u| u.as_str()) {
                     if is_loopback_url(url) {

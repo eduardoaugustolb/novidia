@@ -152,9 +152,16 @@ fn state() -> &'static Mutex<IdentityState> {
 }
 
 pub fn process_env() -> HashMap<String, String> {
-    std::env::vars_os()
-        .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
-        .collect()
+    let mut env = HashMap::new();
+    for (key, value) in std::env::vars_os() {
+        let key = key.to_string_lossy().into_owned();
+        let value = value.to_string_lossy().into_owned();
+        if let Some(suffix) = key.strip_prefix("NOVIDIA_") {
+            env.entry(format!("IVVO_{suffix}")).or_insert_with(|| value.clone());
+        }
+        env.insert(key, value);
+    }
+    env
 }
 
 fn env_trim(env: &HashMap<String, String>, key: &str) -> String {

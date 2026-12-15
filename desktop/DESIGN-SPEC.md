@@ -1,59 +1,59 @@
-# Especificação de design — `novidia-app` (Warm Obsidian & Warm Cream)
+# Especificação de design — `ivvo-app` (Deep Pine & Mint)
 
 Referência obrigatória de estilo para `desktop/app`, combinando a estrutura de
-telas do harness com a estética **Warm Obsidian (`#11100F`) & Warm Cream
-(`#F2E4CB`)**, ícones vetoriais desenhados nativamente via `gpui::canvas` +
-`PathBuilder` (`ui/icons.rs`), superfícies delineadas por hairlines quentes e
-telemetria em tempo real.
+telas do harness com a estética **Deep Pine (`#0B1918`) & Mint (`#A3EAD3`)**
+(e tema claro **Frost & Deep Pine**), ícones vetoriais desenhados nativamente via
+`gpui::canvas` + `PathBuilder` (`ui/icons.rs`), superfícies delineadas por
+hairlines translúcidas e telemetria em tempo real.
 
-## 1. Paleta (tema dark Warm Obsidian é o padrão; light Warm Parchment também implementado)
+## 1. Paleta (tema dark Deep Pine & Mint é o padrão; light Frost & Deep Pine também implementado)
 
-### Dark (padrão — Warm Obsidian & Warm Cream)
-
-| Alias | Valor |
-| --- | --- |
-| bg-base | `#11100F` |
-| specific-sidebar-fill | `#0E0D0C` |
-| bg-layer-1 / 2 / 3 | `#151412` / `#1A1815` / `#24211D` |
-| bg-overlay | `#2B2722` |
-| card-fill / hover | `#151412` / `#1C1A17` |
-| border-l1 / l2 / l3 / l4 | `rgba(242,228,203,.08 / .15 / .25 / .40)` |
-| border-selected | `#F2E4CB` |
-| brand-primary / button-info-fill (Warm Cream) | `#F2E4CB` |
-| button-primary-hover / button-info-hover | `#FAF0DC` |
-| label-on-color / send-icon | `#141311` |
-| session-active-bg / hover (taupe areia) | `#9D907E` / `#A89B89` |
-| session-active-fg / meta / dot | `#141311` / `#2E2A24` / `#FAF3E6` |
-| button-ghost-active / hover | `#2A2723` / `#332F2A` |
-| button-elevated-fill / hover | `#1C1A17` / `#26231F` |
-| label-primary / secondary / tertiary / caption | `#F5EFE6` / `#C9C0B1` / `#9B9284` / `#787064` |
-| interactive-bg-hover / active | `rgba(242,228,203,.07)` / `.13` |
-| state-business-primary | `#F2E4CB` |
-| specific-bubble (cápsula delineada do usuário) | `#151412` |
-| specific-input-major (composer) | `#141311` |
-| sidebar-nav-item-active | `rgba(242,228,203,.09)` |
-| specific-selector | `#161513` |
-| markdown-code-block | `#141311` |
-| tooltip-bg | `#26231F` |
-| state-success / warn / error / done | `#4ADE80` / `#F59E0B` / `#F25A5A` / `#D8B480` |
-
-### Light (Warm Parchment & Espresso)
+### Dark (padrão — Deep Pine & Mint)
 
 | Alias | Valor |
 | --- | --- |
-| bg-base / specific-sidebar-fill | `#FAF7F2` / `#F2EDE4` |
-| bg-layer-1 / 2 / 3 | `#F5F0E6` / `#ECE5D8` / `#E2D9C9` |
-| card-fill / hover | `#FFFFFF` / `#F7F3EC` |
-| border-l1..l4 | `rgba(28,25,22,.06 / .12 / .20 / .29)` |
-| brand-primary / button-info-fill | `#1C1916` |
-| label-on-color / send-icon | `#FAF7F2` |
-| state-business-primary | `#7A6348` |
-| session-active-bg / fg | `#E3DACB` / `#161412` |
-| label-primary / secondary / tertiary / caption | `#161412` / `#4F483E` / `#756C5F` / `#958B7D` |
-| specific-bubble / specific-selector | `#F4EFE6` |
+| bg-base | `#0B1918` |
+| specific-sidebar-fill | `#081513` |
+| bg-layer-1 / 2 / 3 | `#102320` / `#19312E` / `#23413B` |
+| bg-overlay | `#305049` |
+| card-fill / hover | `#102320` / `#19312E` |
+| border-l1 / l2 / l3 / l4 | `rgba(243,250,247,.06 / .09 / .12 / .18)` |
+| border-selected | `#A3EAD3` |
+| brand-primary / button-info-fill (Mint) | `#A3EAD3` |
+| button-primary-hover / button-info-hover | `#F3FAF7` |
+| label-on-color / send-icon | `#093E39` |
+| session-active-bg / hover | `#19312E` / `#23413B` |
+| session-active-fg / meta / dot | `#F3FAF7` / `#B3CCC3` / `#A3EAD3` |
+| button-ghost-active / hover | `#23413B` / `#19312E` |
+| button-elevated-fill / hover | `#102320` / `#19312E` |
+| label-primary / secondary / tertiary / caption | `#F3FAF7` / `#B3CCC3` / `#A6BEB6` / `#A6BEB6` |
+| interactive-bg-hover / active | `rgba(243,250,247,.05)` / `.09` |
+| state-business-primary | `#A3EAD3` |
+| specific-bubble (cápsula delineada do usuário) | `#19312E` |
+| specific-input-major (composer) | `#102320` |
+| sidebar-nav-item-active | `#19312E` |
+| specific-selector | `#102320` |
+| markdown-code-block | `#081513` |
+| tooltip-bg | `#19312E` |
+| state-success / warn / error / done | `#8BD8A7` / `#D9B478` / `#FDA29B` / `#8BD8A7` |
+
+### Light (Frost & Deep Pine)
+
+| Alias | Valor |
+| --- | --- |
+| bg-base / specific-sidebar-fill | `#F3FAF7` / `#E6F3EE` |
+| bg-layer-1 / 2 / 3 | `#EAF5F0` / `#DCEFE8` / `#CCE6DD` |
+| card-fill / hover | `#FFFFFF` / `#F3FAF7` |
+| border-l1..l4 | `rgba(9,62,57,.06 / .13 / .20 / .29)` |
+| brand-primary / button-info-fill | `#093E39` |
+| label-on-color / send-icon | `#F3FAF7` |
+| state-business-primary | `#136853` |
+| session-active-bg / hover / fg / dot | `#D0EDE2` / `#C2E6D9` / `#093E39` / `#136853` |
+| label-primary / secondary / tertiary / caption | `#093E39` / `#375850` / `#41635B` / `#45645D` |
+| specific-bubble / specific-selector | `#EAF5F0` |
 | specific-input-major | `#FFFFFF` |
-| markdown-code-block | `#F4EFE6` |
-| tooltip-bg | `#26231F` |
+| markdown-code-block | `#EAF5F0` |
+| tooltip-bg | `#102320` |
 
 ## 2. Tipografia
 
@@ -67,12 +67,12 @@ telemetria em tempo real.
 
 - Raios: xs 4 · sm 8 · md 12 · lg 16 · xl 20 · composer **18px**.
 - Conversa: largura máx até **1180px** com padding horizontal 20px (14px em telas estreitas); gap entre mensagens 4px (mesmo turno), 12px (resposta), **44px entre turnos**.
-- Header da conversa: min-height **84px**, borda inferior hairline (`border-l2`); pílula de status delineada com equalizador de 5 barras; botão `Painel` com dot luminoso; tabs com ícone vetorial + barra ativa `2px` em warm cream com glow suave.
-- Bolha do usuário: alinhada à direita, cápsula delineada (`border-l3`, raio `16px`, fundo `#151412`) com ícone `InfoHex`.
-- Atividade do turno e execução ao vivo: card tabular agrupado (`Atividade do turno (N chamadas)`) com ícone vetorial por ferramenta e nome monospace fixo; barra de execução ao vivo com spinner radial de 8 pontos, **barra inclinada de 12 paralelogramos** e telemetria tabular (`56,0s · ~29 tok · 1 tok/s · TTFT 37,4s`); texto em streaming com filete vertical warm cream de `2px` e 3 quadrados pulsantes.
-- Composer: card raio **18px**, fundo `specific-input-major`, stroke `border-l3` (`border-l4` em foco); `+` quadrado `30×30` (raio `8px`), pílulas `Automático` e `Plano` (`30px` alto, raio `9px`), equalizador `18px`, `ContextMeter` (`62 / 128k · 6%`) e botão enviar squircle **36×32px** em warm cream `#F2E4CB` com avião de papel escuro `#141311`.
-- Sidebar: botão `+ Nova sessão` sólido warm cream (`40px`, raio `12px`) com `shadow_cream_glow`; busca `34px`; sessão ativa em taupe quente `#9D907E` com texto escuro `#141311`; rodapé com `Atalhos` e `Configurações`.
-- **Nenhuma cor azul de acento**: toda a identidade visual utiliza Warm Obsidian (`#11100F`) e Warm Cream (`#F2E4CB`).
+- Header da conversa: min-height **84px**, borda inferior hairline (`border-l2`); pílula de status delineada com equalizador de 5 barras; botão `Painel` com dot luminoso; tabs com ícone vetorial + barra ativa `2px` em menta `#A3EAD3` com glow suave.
+- Bolha do usuário: alinhada à direita, cápsula delineada (`border-l3`, raio `16px`, fundo `#19312E`) com ícone `InfoHex`.
+- Atividade do turno e execução ao vivo: card tabular agrupado (`Atividade do turno (N chamadas)`) com ícone vetorial por ferramenta e nome monospace fixo; barra de execução ao vivo com spinner radial de 8 pontos, **barra inclinada de 12 paralelogramos** e telemetria tabular (`56,0s · ~29 tok · 1 tok/s · TTFT 37,4s`); texto em streaming com filete vertical menta de `2px` e 3 quadrados pulsantes.
+- Composer: card raio **18px**, fundo `specific-input-major`, stroke `border-l3` (`border-l4` em foco); `+` quadrado `30×30` (raio `8px`), pílulas `Automático` e `Plano` (`30px` alto, raio `9px`), equalizador `18px`, `ContextMeter` (`62 / 128k · 6%`) e botão enviar squircle **36×32px** em menta `#A3EAD3` com avião de papel em pinho `#093E39`.
+- Sidebar: botão `+ Nova sessão` sólido menta (`40px`, raio `12px`) com `shadow_accent_glow`; busca `34px`; sessão ativa em `#19312E` com texto `#F3FAF7` e dot `#A3EAD3`; rodapé com `Atalhos` e `Configurações`.
+- **Nenhuma cor azul de acento**: toda a identidade visual utiliza Deep Pine (`#0B1918`) e Mint (`#A3EAD3`).
 
 ## 4. Estrutura de telas
 

@@ -1,4 +1,4 @@
-//! Novidia backend em Rust — port de `backend/` (TypeScript).
+//! Ivvo backend em Rust — port de `backend/` (TypeScript).
 //!
 //! Estrutura hexagonal espelhando os módulos TS, um arquivo por
 //! responsabilidade. Esta pasta NÃO é o padrão de produção até ser

@@ -148,10 +148,8 @@ fn balance_delimiters(input: &str) -> String {
             '"' => in_string = true,
             '{' => stack.push('}'),
             '[' => stack.push(']'),
-            '}' | ']' => {
-                if stack.last().copied() == Some(ch) {
-                    stack.pop();
-                }
+            '}' | ']' if stack.last().copied() == Some(ch) => {
+                stack.pop();
             }
             _ => {}
         }
@@ -193,11 +191,7 @@ pub fn compact_schema_hint(schema: &Value) -> String {
             format!("{name} ({ty})")
         };
         if let Some(Value::Array(allowed)) = prop_schema.get("enum") {
-            let options: Vec<String> = allowed
-                .iter()
-                .take(6)
-                .map(|v| v.to_string())
-                .collect();
+            let options: Vec<String> = allowed.iter().take(6).map(|v| v.to_string()).collect();
             if !options.is_empty() {
                 desc.push_str(&format!(" [opções: {}]", options.join(", ")));
             }
@@ -219,13 +213,15 @@ pub fn suggest_tool_name(requested: &str, available: &[String]) -> Option<String
     }
 
     // Exact case-insensitive or substring match first.
-    if let Some(exact) = available.iter().find(|name| name.to_ascii_lowercase() == req) {
+    if let Some(exact) = available
+        .iter()
+        .find(|name| name.to_ascii_lowercase() == req)
+    {
         return Some(exact.clone());
     }
-    if let Some(sub) = available
-        .iter()
-        .find(|name| name.to_ascii_lowercase().contains(&req) || req.contains(&name.to_ascii_lowercase()))
-    {
+    if let Some(sub) = available.iter().find(|name| {
+        name.to_ascii_lowercase().contains(&req) || req.contains(&name.to_ascii_lowercase())
+    }) {
         return Some(sub.clone());
     }
 
@@ -249,9 +245,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
         curr[0] = i + 1;
         for (j, &cb) in b_chars.iter().enumerate() {
             let cost = usize::from(ca != cb);
-            curr[j + 1] = (prev[j + 1] + 1)
-                .min(curr[j] + 1)
-                .min(prev[j] + cost);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
         std::mem::swap(&mut prev, &mut curr);
     }

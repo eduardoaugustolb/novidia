@@ -1,13 +1,13 @@
 //! Host bindings exposed to a PTC program.
 //!
-//! The bindings reuse the workspace tools of `novidia-tools`, so path
+//! The bindings reuse the workspace tools of `ivvo-tools`, so path
 //! confinement, size limits and diagnostics behave like the rest of the
 //! harness. The file policy of the request is enforced here, before the host
 //! tool runs: a violation becomes a diagnostic failure, never a panic.
 
 use std::collections::HashMap;
 
-use novidia_tools::{
+use ivvo_tools::{
     ListDirectoryTool, ReadFileTool, RunCommandTool, Tool, ToolContext, WriteFileTool,
 };
 use serde_json::json;

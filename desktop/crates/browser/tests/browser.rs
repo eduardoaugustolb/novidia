@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use novidia_browser::{AgentTool, BrowserTool, ComputerTool, DomainPolicy, WebFetcher, WebTool};
+use ivvo_browser::{AgentTool, BrowserTool, ComputerTool, DomainPolicy, WebFetcher, WebTool};
 
 const FIXTURE: &str = include_str!("fixtures/page.html");
 
 #[test]
 fn extracts_title_text_and_markdown_from_fixture() {
-    let extracted = novidia_browser::extract_html(FIXTURE, 100_000);
+    let extracted = ivvo_browser::extract_html(FIXTURE, 100_000);
     assert_eq!(extracted.title.as_deref(), Some("Documento de teste"));
     assert!(extracted.text.contains("Olá, mundo"));
     assert!(extracted.text.contains("Item B"));
@@ -17,7 +17,7 @@ fn extracts_title_text_and_markdown_from_fixture() {
 
 #[test]
 fn markdown_is_bounded() {
-    let extracted = novidia_browser::extract_html("<p>abcdefghij</p>", 4);
+    let extracted = ivvo_browser::extract_html("<p>abcdefghij</p>", 4);
     assert!(extracted.markdown.starts_with("abcd"));
     assert!(extracted.markdown.contains("content truncated"));
 }
@@ -31,7 +31,7 @@ async fn blocks_loopback_and_private_destinations_by_default() {
         .expect_err("loopback must be blocked");
     assert!(matches!(
         error,
-        novidia_browser::BrowserError::LocalDestination(_)
+        ivvo_browser::BrowserError::LocalDestination(_)
     ));
 
     let error = fetcher
@@ -40,7 +40,7 @@ async fn blocks_loopback_and_private_destinations_by_default() {
         .expect_err("IPv6 loopback must be blocked");
     assert!(matches!(
         error,
-        novidia_browser::BrowserError::LocalDestination(_)
+        ivvo_browser::BrowserError::LocalDestination(_)
     ));
 
     let error = fetcher
@@ -49,7 +49,7 @@ async fn blocks_loopback_and_private_destinations_by_default() {
         .expect_err("localhost must be blocked");
     assert!(matches!(
         error,
-        novidia_browser::BrowserError::LocalDestination(_)
+        ivvo_browser::BrowserError::LocalDestination(_)
     ));
 }
 
@@ -65,7 +65,7 @@ async fn blocks_denied_domain() {
         .expect_err("denied domain must be blocked");
     assert!(matches!(
         error,
-        novidia_browser::BrowserError::DomainNotAllowed(_)
+        ivvo_browser::BrowserError::DomainNotAllowed(_)
     ));
 }
 
@@ -78,7 +78,7 @@ async fn rejects_non_http_schemes_and_embedded_credentials() {
         .expect_err("file scheme must be blocked");
     assert!(matches!(
         error,
-        novidia_browser::BrowserError::InvalidUrl(_)
+        ivvo_browser::BrowserError::InvalidUrl(_)
     ));
 
     let error = fetcher
@@ -87,7 +87,7 @@ async fn rejects_non_http_schemes_and_embedded_credentials() {
         .expect_err("credentials must be blocked");
     assert!(matches!(
         error,
-        novidia_browser::BrowserError::BlockedUrl(_)
+        ivvo_browser::BrowserError::BlockedUrl(_)
     ));
 }
 
@@ -107,7 +107,7 @@ fn tool_schemas_are_valid_and_describe_actions() {
 
     // The browser and computer tools only need a session/backend to be constructed;
     // use the schema helpers through a session backed by an unavailable backend.
-    let browser_schema = novidia_browser::browser_tool_schema();
+    let browser_schema = ivvo_browser::browser_tool_schema();
     assert!(
         browser_schema["properties"]["action"]["enum"]
             .as_array()
@@ -115,7 +115,7 @@ fn tool_schemas_are_valid_and_describe_actions() {
             .iter()
             .any(|value| value == "screenshot")
     );
-    let computer_schema = novidia_browser::computer_tool_schema();
+    let computer_schema = ivvo_browser::computer_tool_schema();
     assert!(
         computer_schema["properties"]["action"]["enum"]
             .as_array()
@@ -192,7 +192,7 @@ async fn truncates_oversized_responses() {
     });
 
     let policy = DomainPolicy::new().allow_local_destinations(true);
-    let limits = novidia_browser::FetchLimits {
+    let limits = ivvo_browser::FetchLimits {
         max_bytes: 4,
         ..Default::default()
     };
@@ -209,7 +209,7 @@ async fn truncates_oversized_responses() {
 #[tokio::test]
 #[ignore = "requires a Chromium instance with --remote-debugging-port=9222"]
 async fn cdp_backend_controls_a_real_chromium() {
-    use novidia_browser::{BrowserBackend, CdpBackend};
+    use ivvo_browser::{BrowserBackend, CdpBackend};
 
     let backend = CdpBackend::with_defaults();
     let page = backend.open_page("about:blank").await.expect("open page");
@@ -232,14 +232,14 @@ async fn cdp_backend_controls_a_real_chromium() {
         .await
         .expect("click button");
     backend
-        .type_text(page.clone(), "#q", "novidia")
+        .type_text(page.clone(), "#q", "ivvo")
         .await
         .expect("type text");
     let value = backend
         .execute_script(page.clone(), "document.querySelector('#q').value")
         .await
         .expect("read value");
-    assert_eq!(value.as_str(), Some("novidia"));
+    assert_eq!(value.as_str(), Some("ivvo"));
     let png = backend.screenshot(page.clone()).await.expect("screenshot");
     assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
     backend.close_page(page).await.expect("close page");

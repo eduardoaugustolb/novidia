@@ -1,15 +1,15 @@
-# Arquitetura do Novidia
+# Arquitetura do Ivvo
 
 <sub><a href="architecture.md">English</a> · <b>Português (BR)</b></sub>
 
-O **Novidia** opera com uma arquitetura **local-first** e **zero nuvem própria**: todo o estado de sessões, perfis, telemetria, aprovações e terminais permanece na sua máquina, e apenas o tráfego de inferência é enviado aos transportes da NVIDIA autorizados por você (Playground via Chromium sobre CDP ou API oficial da NVIDIA).
+O **Ivvo** opera com uma arquitetura **local-first** e **zero nuvem própria**: todo o estado de sessões, perfis, telemetria, aprovações e terminais permanece na sua máquina, e apenas o tráfego de inferência é enviado aos transportes da NVIDIA autorizados por você (Playground via Chromium sobre CDP ou API oficial da NVIDIA).
 
 ## Visão geral
 
 ```text
   ┌─────────────────────┐   ┌─────────────────────┐   ┌─────────────────────┐
   │  Desktop Nativo     │   │  CLI Interativa TUI │   │  Dashboard Web SPA  │
-  │  gpUI (novidia-app) │   │  bun run cli        │   │  Vite / Browser     │
+  │  gpUI (ivvo-app) │   │  bun run cli        │   │  Vite / Browser     │
   └──────────┬──────────┘   └──────────┬──────────┘   └──────────┬──────────┘
              │ HTTP + SSE + WS         │ HTTP + SSE + WS         │ HTTP + SSE
              └─────────────────────────┼─────────────────────────┘
@@ -17,23 +17,23 @@ O **Novidia** opera com uma arquitetura **local-first** e **zero nuvem própria*
              ┌───────────────────────────────────────────────────┐
              │  Backend Local Unificado (http://127.0.0.1:8788)  │
              │  Supervisor + Núcleo Rust (backend + hub)    │
-             │  ~/.novidia/backend.json                          │
+             │  ~/.ivvo/backend.json                          │
              └───────────┬───────────────────────────┬───────────┘
                          │                           │
          ┌───────────────▼─────────────┐   ┌─────────▼─────────────────────┐
          │  Roteamento & Transportes   │   │  Harness Rust Compartilhado   │
-         │  - Garçom Inteligente       │   │  novidia-host / novidia-runtime│
-         │  - Vision Bridge            │   │  $NOVIDIA_HOME/host.json      │
+         │  - Garçom Inteligente       │   │  ivvo-host / ivvo-runtime│
+         │  - Vision Bridge            │   │  $IVVO_HOME/host.json      │
          │  - Chromium Pool / API Key  │   │  Sessões, Tools, MCP, PTY     │
          └─────────────────────────────┘   └───────────────────────────────┘
 ```
 
 ## Backend local unificado (`http://127.0.0.1:8788`)
 
-Ao iniciar `bun run backend` (ou `bun run playground serve` / `bun run novidia serve`), o Novidia sobe um supervisor local em `127.0.0.1:8788` à frente do núcleo HTTP e do hub de sincronização (`backend/src/backend_hub/`).
+Ao iniciar `bun run backend` (ou `bun run playground serve` / `bun run ivvo serve`), o Ivvo sobe um supervisor local em `127.0.0.1:8788` à frente do núcleo HTTP e do hub de sincronização (`backend/src/backend_hub/`).
 
 - **Zero nuvem própria:** o servidor escuta exclusivamente em loopback (`127.0.0.1`) e aplica validação de cabeçalho `Host`, `Origin` e `Sec-Fetch-Site` contra DNS rebinding e requisições cross-site.
-- **Descoberta local (`~/.novidia/backend.json`):** gravado atomicamente com permissão `0600` em `$NOVIDIA_HOME/backend.json` (padrão `~/.novidia/backend.json`). Contém `url`, `pid`, `host_url`, `host_connected`, `version` e `started_at`, permitindo que o app desktop gpUI, a CLI TUI e clientes externos descubram automaticamente a instância ativa.
+- **Descoberta local (`~/.ivvo/backend.json`):** gravado atomicamente com permissão `0600` em `$IVVO_HOME/backend.json` (padrão `~/.ivvo/backend.json`). Contém `url`, `pid`, `host_url`, `host_connected`, `version` e `started_at`, permitindo que o app desktop gpUI, a CLI TUI e clientes externos descubram automaticamente a instância ativa.
 - **Reinício sem queda (`restart`):** o supervisor valida os módulos e recompila o dashboard antes de tocar no tráfego. Com `bun run playground restart` (ou `SIGUSR2` / menu **Reiniciar**), ele drena requisições ativas, segura novas requisições na fila sem rejeitá-las, encerra o núcleo antigo (Chromium/SQLite) e entrega as conexões pendentes ao novo núcleo. Com `--dashboard-only`, apenas a interface web é recompilada e recarregada na hora.
 
 ## Sincronização em tempo real (SSE + WebSocket)
@@ -43,9 +43,9 @@ Inspirado na arquitetura de eventos em tempo real do OpenCode, o hub (`backend/s
 - **Barramento SSE (`GET /api/events`):** mantém um buffer circular de até `1024` eventos com replay na reconexão via `Last-Event-ID` (ou query `?lastEventId=` / `?last_event_id=`) e keepalive a cada `15s`. Emite snapshots diferenciais a cada `2s` (`backend.state`, `backend.resources`, `backend.telemetry`, `backend.orchestrator`, `backend.logs`), eventos de projetos (`project.changed`) e eventos repassados do harness Rust, como `agent.*`, `session.*`, `approval.*`, `question.*` e `schedule.*`. Quando o host identifica a conversa, o envelope inclui `sessionId` tanto em SSE quanto em WebSocket. O hub continua tentando redescobrir o host enquanto ele estiver indisponível e reconecta após 45 segundos sem dados no SSE de origem. O replay se limita aos eventos ainda em memória.
 - **WebSocket (`ws://127.0.0.1:8788/api/ws`):** recebe os mesmos snapshots em tempo real, responde `ping`/`pong` e gerencia sessões interativas de terminal PTY (`terminal.subscribe`, `terminal.unsubscribe`, `terminal.input`, `terminal.resize`, recebendo `terminal.output`, `terminal.ack` e `terminal.error`).
 
-## Harness Rust compartilhado (`novidia-host` / `novidia-runtime`)
+## Harness Rust compartilhado (`ivvo-host` / `ivvo-runtime`)
 
-CLI e Desktop são dois frontends do mesmo harness Novidia. A CLI renderiza a TUI, e o Desktop renderiza a interface gpUI. Ambos enviam mensagens e decisões ao mesmo host local, onde o runtime monta o contexto, executa o loop do agente, aplica as aprovações e grava as sessões. A CLI chega ao host pelo hub local. O Desktop pode usar o hub ou acessar diretamente o mesmo host descoberto no arquivo de endpoint.
+CLI e Desktop são dois frontends do mesmo harness Ivvo. A CLI renderiza a TUI, e o Desktop renderiza a interface gpUI. Ambos enviam mensagens e decisões ao mesmo host local, onde o runtime monta o contexto, executa o loop do agente, aplica as aprovações e grava as sessões. A CLI chega ao host pelo hub local. O Desktop pode usar o hub ou acessar diretamente o mesmo host descoberto no arquivo de endpoint.
 
 O Kimi Code é referência para a interface de terminal. Comportamentos de execução que precisem valer nas duas interfaces pertencem ao harness compartilhado.
 
@@ -53,9 +53,9 @@ O loop do agente permite até duas tentativas da mesma chamada de ferramenta por
 
 O motor de agente, sessões, ferramentas de workspace, aprovações, terminais PTY, MCP, compaction, skills e agendamentos vive no workspace Rust em [`desktop/`](../desktop/README.pt-BR.md) (veja detalhes dos crates em [`desktop/ARCHITECTURE.md`](../desktop/ARCHITECTURE.md)):
 
-- **`novidia-host` (`desktop/crates/host`):** servidor Axum em `127.0.0.1` com credencial aleatória gerada em memória por processo (enviada via `x-novidia-host-token` ou `Authorization: Bearer`).
-- **`novidia-runtime` (`desktop/crates/runtime`):** compõe os plugins `novidia-cordis`, `novidia-agent`, `novidia-llm`, `novidia-session`, `novidia-tools`, `novidia-mcp`, `novidia-terminal`, `novidia-ptc`, `novidia-deliverables`, `novidia-compaction` e `novidia-team`.
-- **Descoberta do host (`$NOVIDIA_HOME/host.json`):** quando o `backend-hub` precisa encaminhar rotas `/api/sessions*`, `/api/approvals*`, `/api/terminals*` ou `/api/workspace/*`, ele descobre um host saudável via `NOVIDIA_HOST_URL` / `host.json` ou inicia automaticamente `novidia-app --internal-host` (ou o binário `novidia`) com watchdog de `stdin` anti-órfão.
+- **`ivvo-host` (`desktop/crates/host`):** servidor Axum em `127.0.0.1` com credencial aleatória gerada em memória por processo (enviada via `x-ivvo-host-token` ou `Authorization: Bearer`).
+- **`ivvo-runtime` (`desktop/crates/runtime`):** compõe os plugins `ivvo-cordis`, `ivvo-agent`, `ivvo-llm`, `ivvo-session`, `ivvo-tools`, `ivvo-mcp`, `ivvo-terminal`, `ivvo-ptc`, `ivvo-deliverables`, `ivvo-compaction` e `ivvo-team`.
+- **Descoberta do host (`$IVVO_HOME/host.json`):** quando o `backend-hub` precisa encaminhar rotas `/api/sessions*`, `/api/approvals*`, `/api/terminals*` ou `/api/workspace/*`, ele descobre um host saudável via `IVVO_HOST_URL` / `host.json` ou inicia automaticamente `ivvo-app --internal-host` (ou o binário `ivvo`) com watchdog de `stdin` anti-órfão.
 
 ## Motor de navegador e transportes NVIDIA
 

@@ -1,6 +1,6 @@
 //! Testes da poda de resultados de ferramentas.
 
-use novidia_compaction::{
+use ivvo_compaction::{
     ContextItem, ContextItemKind, PRUNE_MARKER, PruneConfigError, ToolResultPruneConfig,
     ToolResultPruner,
 };

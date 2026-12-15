@@ -1,13 +1,13 @@
-//! Providers remotos: harness via `novidia-sdk` (HTTP/SSE) e via ACP.
+//! Providers remotos: harness via `ivvo-sdk` (HTTP/SSE) e via ACP.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
-use novidia_sdk::acp::{AcpClient, ContentBlock as AcpContentBlock};
-use novidia_sdk::sse::decode_session_event;
-use novidia_sdk::{CreateSessionRequest, Sdk};
+use ivvo_sdk::acp::{AcpClient, ContentBlock as AcpContentBlock};
+use ivvo_sdk::sse::decode_session_event;
+use ivvo_sdk::{CreateSessionRequest, Sdk};
 use tokio::sync::{Mutex, broadcast, mpsc};
 
 use crate::error::SubagentError;
@@ -27,7 +27,7 @@ pub struct SdkProviderConfig {
     pub title: Option<String>,
 }
 
-/// Provider remoto baseado no `novidia-sdk`.
+/// Provider remoto baseado no `ivvo-sdk`.
 ///
 /// O filho roda em uma sessão remota do host: o SDK expõe criação de sessão,
 /// envio de mensagem, cancelamento e o stream SSE de eventos, que é
@@ -115,7 +115,7 @@ impl SubagentProvider for SdkProvider {
 struct SdkInner {
     child_id: String,
     label: String,
-    session: novidia_sdk::SessionHandle,
+    session: ivvo_sdk::SessionHandle,
     inbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
     results: Mutex<mpsc::UnboundedReceiver<Result<SubagentResult, SubagentError>>>,
     cancelled: AtomicBool,
@@ -266,7 +266,7 @@ pub struct AcpProviderConfig {
 
 /// Provider remoto baseado no Agent Client Protocol.
 ///
-/// O `novidia-sdk` já expõe o cliente ACP (handshake, criação de sessão,
+/// O `ivvo-sdk` já expõe o cliente ACP (handshake, criação de sessão,
 /// prompt e cancelamento), então o provider apenas orquestra essas chamadas.
 pub struct AcpProvider {
     config: AcpProviderConfig,

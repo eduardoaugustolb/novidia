@@ -1,4 +1,4 @@
-use novidia_backend::updater::*;
+use ivvo_backend::updater::*;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -51,7 +51,7 @@ async fn fetch_honra_token_e_filtra_tag_invalida() {
         "html_url": "https://example.com/release",
         "body": "notas",
         "published_at": "2026-01-01T00:00:00Z",
-        "assets": [{"name": "novidia-app-x86_64.AppImage", "browser_download_url": "https://example.com/app"}]
+        "assets": [{"name": "ivvo-app-x86_64.AppImage", "browser_download_url": "https://example.com/app"}]
     })
     .to_string()
     .into_bytes();
@@ -67,8 +67,8 @@ async fn fetch_honra_token_e_filtra_tag_invalida() {
     assert_eq!(fetch.seen_auth.lock().unwrap().as_deref(), Some("Bearer test-token"));
     assert_eq!(release.tag, "v0.3.1");
     assert_eq!(release.version, "0.3.1");
-    assert_eq!(release.asset_urls["novidia-app-x86_64.AppImage"], "https://example.com/app");
-    assert_eq!(release.tarball_url, "https://github.com/eduardoaugustolb/novidia/archive/refs/tags/v0.3.1.tar.gz");
+    assert_eq!(release.asset_urls["ivvo-app-x86_64.AppImage"], "https://example.com/app");
+    assert_eq!(release.tarball_url, "https://github.com/eduardoaugustolb/ivvo/archive/refs/tags/v0.3.1.tar.gz");
 
     let bad = FakeFetch {
         status: 200,
@@ -90,7 +90,7 @@ async fn fetch_honra_token_e_filtra_tag_invalida() {
 
 #[tokio::test]
 async fn check_usa_cache_por_6h() {
-    let dir = std::env::temp_dir().join(format!("novidia-update-rs-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ivvo-update-rs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let body = serde_json::json!({"tag_name": "v0.2.1", "html_url": "https://x", "body": "", "assets": []})
@@ -102,7 +102,7 @@ async fn check_usa_cache_por_6h() {
     let opts = CheckOptions {
         repo: None,
         force: false,
-        novidia_home: Some(&home),
+        ivvo_home: Some(&home),
         current_version: Some("0.1.0"),
         token: None,
         now_ms: Some(now),
@@ -116,7 +116,7 @@ async fn check_usa_cache_por_6h() {
     let opts2 = CheckOptions {
         repo: None,
         force: false,
-        novidia_home: Some(&home),
+        ivvo_home: Some(&home),
         current_version: Some("0.1.0"),
         token: None,
         now_ms: Some(now + 3_600_000),
@@ -130,7 +130,7 @@ async fn check_usa_cache_por_6h() {
     let opts3 = CheckOptions {
         repo: None,
         force: false,
-        novidia_home: Some(&home),
+        ivvo_home: Some(&home),
         current_version: Some("0.1.0"),
         token: None,
         now_ms: Some(now + UPDATE_CACHE_TTL_MS + 1),
@@ -153,14 +153,14 @@ async fn apply_recusa_tag_invalida_e_checkout_git() {
     let bad = apply_backend_update(
         &fetch,
         &NoSpawn,
-        &ApplyOptions { tag: "v1.0.0", repo: None, backend_dir: Some("/tmp/qualquer"), novidia_home: None, current_version: Some("0.1.0"), token: None, now_ms: None },
+        &ApplyOptions { tag: "v1.0.0", repo: None, backend_dir: Some("/tmp/qualquer"), ivvo_home: None, current_version: Some("0.1.0"), token: None, now_ms: None },
         &env(&[]),
     )
     .await;
     assert!(!bad.ok);
     assert_eq!(bad.error.as_deref(), Some("Tag inválida: v1.0.0. Esperado formato v0.MINOR.PATCH."));
 
-    let dir = std::env::temp_dir().join(format!("novidia-apply-rs-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ivvo-apply-rs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(".git")).unwrap();
     std::fs::write(dir.join("package.json"), r#"{"version":"0.1.0"}"#).unwrap();
@@ -171,7 +171,7 @@ async fn apply_recusa_tag_invalida_e_checkout_git() {
             tag: "v0.2.0",
             repo: None,
             backend_dir: Some(dir.to_str().unwrap()),
-            novidia_home: None,
+            ivvo_home: None,
             current_version: None,
             token: None,
             now_ms: None,
@@ -186,13 +186,13 @@ async fn apply_recusa_tag_invalida_e_checkout_git() {
 
 #[tokio::test]
 async fn apply_baixa_asset_e_troca_o_backend_preservando_playground() {
-    // Monta um asset de release real: bin/novidia-backend + dashboard/dist.
-    let scratch = std::env::temp_dir().join(format!("novidia-apply-src-{}", std::process::id()));
+    // Monta um asset de release real: bin/ivvo-backend + dashboard/dist.
+    let scratch = std::env::temp_dir().join(format!("ivvo-apply-src-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     let root = scratch.join("pkg");
     std::fs::create_dir_all(root.join("bin")).unwrap();
     std::fs::create_dir_all(root.join("dashboard").join("dist")).unwrap();
-    std::fs::write(root.join("bin").join("novidia-backend"), b"fake-bin").unwrap();
+    std::fs::write(root.join("bin").join("ivvo-backend"), b"fake-bin").unwrap();
     std::fs::write(root.join("dashboard").join("dist").join("index.html"), "<html>novo</html>").unwrap();
     let tarball = scratch.join("asset.tar.gz");
     let status = std::process::Command::new("tar")
@@ -215,7 +215,7 @@ async fn apply_baixa_asset_e_troca_o_backend_preservando_playground() {
             tag: "v0.2.0",
             repo: None,
             backend_dir: Some(backend_dir.to_str().unwrap()),
-            novidia_home: None,
+            ivvo_home: None,
             current_version: Some("0.1.0"),
             token: None,
             now_ms: Some(1_767_225_600_000),
@@ -229,10 +229,10 @@ async fn apply_baixa_asset_e_troca_o_backend_preservando_playground() {
     assert!(result.restart_required);
     let seen = fetch.seen_url.lock().unwrap().clone().unwrap_or_default();
     assert!(
-        seen.ends_with("/releases/download/v0.2.0/novidia-backend-v0.2.0-x86_64.tar.gz"),
+        seen.ends_with("/releases/download/v0.2.0/ivvo-backend-v0.2.0-x86_64.tar.gz"),
         "url inesperada: {seen}"
     );
-    assert_eq!(std::fs::read(backend_dir.join("bin").join("novidia-backend")).unwrap(), b"fake-bin");
+    assert_eq!(std::fs::read(backend_dir.join("bin").join("ivvo-backend")).unwrap(), b"fake-bin");
     assert_eq!(
         std::fs::read_to_string(backend_dir.join("dashboard").join("dist").join("index.html")).unwrap(),
         "<html>novo</html>"
@@ -245,19 +245,19 @@ async fn apply_baixa_asset_e_troca_o_backend_preservando_playground() {
     let version: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(backend_dir.join("version.json")).unwrap()).unwrap();
     assert_eq!(version["version"], "0.2.0");
-    assert_eq!(backend_asset_name("v0.2.0"), "novidia-backend-v0.2.0-x86_64.tar.gz");
+    assert_eq!(backend_asset_name("v0.2.0"), "ivvo-backend-v0.2.0-x86_64.tar.gz");
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn versao_atual_le_arquivos_e_env() {
-    let dir = std::env::temp_dir().join(format!("novidia-ver-rs-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ivvo-ver-rs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     assert_eq!(read_current_version(&dir, &env(&[])), "0.1.0");
     std::fs::write(dir.join("version.json"), r#"{"version":" 0.9.9 "}"#).unwrap();
     assert_eq!(read_current_version(&dir, &env(&[])), "0.9.9");
     std::fs::write(dir.join("package.json"), r#"{"version":"0.2.0"}"#).unwrap();
-    assert_eq!(read_current_version(&dir, &env(&[("NOVIDIA_VERSION", "3.0.0")])), "0.2.0");
+    assert_eq!(read_current_version(&dir, &env(&[("IVVO_VERSION", "3.0.0")])), "0.2.0");
     let _ = std::fs::remove_dir_all(&dir);
 }

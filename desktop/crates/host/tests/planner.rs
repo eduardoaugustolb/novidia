@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use novidia_host::{
+use ivvo_host::{
     CREDENTIAL_HEADER, Host, HostCapabilities, HostConfig, HostDependencies, PlannerGoal,
     PlannerGoalMetric, PlannerPlan, PlannerPlanStep, PlannerPriority, PlannerProvider,
     PlannerStateResponse, PlannerStatus, PlannerTodo,
@@ -58,7 +58,7 @@ impl TestHost {
 }
 
 fn temp_dir(prefix: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("novidia-host-{prefix}-{}", uuid::Uuid::new_v4()));
+    let path = std::env::temp_dir().join(format!("ivvo-host-{prefix}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&path).expect("diretório temporário");
     path
 }

@@ -4,14 +4,14 @@
 //!
 //! ```no_run
 //! # async fn run() -> anyhow::Result<()> {
-//! use novidia_sdk::{CreateSessionRequest, Sdk};
+//! use ivvo_sdk::{CreateSessionRequest, Sdk};
 //!
 //! let sdk = Sdk::new("http://127.0.0.1:8787", "token-local")?;
 //! let session = sdk.open_session(CreateSessionRequest::default()).await?;
 //! session.send_message("Explique este repositorio", None).await?;
 //! let mut events = session.events(None).await?;
 //! while let Some(item) = events.next().await? {
-//!     if let Some(event) = novidia_sdk::sse::decode_session_event(&item)? {
+//!     if let Some(event) = ivvo_sdk::sse::decode_session_event(&item)? {
 //!         println!("{} {}", event.kind, event.data);
 //!     }
 //! }

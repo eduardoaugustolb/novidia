@@ -1,4 +1,4 @@
-//! `novidia-sessionquery`: consulta de sessões do workspace do NOVIDIA Harness.
+//! `ivvo-sessionquery`: consulta de sessões do workspace do Ivvo Harness.
 //!
 //! O crate porta as tools de leitura do harness original (`tool-session-list` do
 //! pacote `session-query`): `list_workspace`, que lista as sessões do
@@ -8,15 +8,15 @@
 //! # Camadas
 //!
 //! - [`SessionQueryProvider`] é o seam: ele sabe ler o corpus de sessões.
-//!   O `novidia-runtime` implementa esse trait com o storage e o registry de
+//!   O `ivvo-runtime` implementa esse trait com o storage e o registry de
 //!   workspaces que já possui.
 //! - [`SessionQueryRuntime`] registra as tools `list_workspace` e
-//!   `list_session` em um [`novidia_agent::ToolRegistry`].
+//!   `list_session` em um [`ivvo_agent::ToolRegistry`].
 //! - [`SessionStoreProvider`] é uma implementação de referência sobre o
-//!   [`novidia_session::SessionStore`], útil quando o workspace do runtime é o
+//!   [`ivvo_session::SessionStore`], útil quando o workspace do runtime é o
 //!   corpus inteiro do store.
 //!
-//! # Integração pelo `novidia-runtime`
+//! # Integração pelo `ivvo-runtime`
 //!
 //! O runtime deve:
 //!
@@ -39,8 +39,8 @@
 //!
 //! ```no_run
 //! # use std::sync::Arc;
-//! # use novidia_agent::ToolRegistry;
-//! # use novidia_sessionquery::{SessionQueryProvider, SessionQueryRuntime};
+//! # use ivvo_agent::ToolRegistry;
+//! # use ivvo_sessionquery::{SessionQueryProvider, SessionQueryRuntime};
 //! # async fn run(provider: Arc<dyn SessionQueryProvider>) -> Result<(), Box<dyn std::error::Error>> {
 //! let runtime = SessionQueryRuntime::new(provider);
 //! let registry = ToolRegistry::new();

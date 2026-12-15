@@ -425,12 +425,12 @@ pub fn restore_pending_images(mut images: Vec<PendingImage>) {
 }
 
 impl PendingImage {
-    pub fn attachment(&self) -> novidia_host::AttachmentInput {
-        novidia_host::AttachmentInput {
+    pub fn attachment(&self) -> ivvo_host::AttachmentInput {
+        ivvo_host::AttachmentInput {
             name: self.label.clone(),
             content: Some(STANDARD.encode(&self.image.bytes)),
             path: None,
-            encoding: novidia_host::AttachmentEncoding::Base64,
+            encoding: ivvo_host::AttachmentEncoding::Base64,
         }
     }
 }
@@ -2676,7 +2676,7 @@ mod tests {
             label: "imagem-1.png".to_string(),
         };
         let payload = serde_json::json!({"text": "", "attachments": [pending.attachment()]});
-        let request: novidia_host::SendMessageRequest = serde_json::from_value(payload).unwrap();
+        let request: ivvo_host::SendMessageRequest = serde_json::from_value(payload).unwrap();
         assert_eq!(request.attachments[0].name, "imagem-1.png");
         assert_eq!(request.attachments[0].content.as_deref(), Some("iVBORw=="));
         assert!(request.attachments[0].path.is_none());

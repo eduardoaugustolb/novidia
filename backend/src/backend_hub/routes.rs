@@ -20,7 +20,7 @@ async fn check_update_status(hub: &BackendHub, force: bool) -> Value {
     let opts = updater::CheckOptions {
         repo: None,
         force,
-        novidia_home: Some(&hub.novidia_home.to_string_lossy()),
+        ivvo_home: Some(&hub.ivvo_home.to_string_lossy()),
         current_version: Some(&version),
         token: None,
         now_ms: None,
@@ -207,7 +207,7 @@ impl BackendHub {
                     tag: &tag,
                     repo: None,
                     backend_dir: None,
-                    novidia_home: Some(&self.novidia_home.to_string_lossy()),
+                    ivvo_home: Some(&self.ivvo_home.to_string_lossy()),
                     current_version: Some(&version),
                     token: None,
                     now_ms: None,

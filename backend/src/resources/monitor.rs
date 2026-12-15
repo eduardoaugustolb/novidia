@@ -463,7 +463,7 @@ impl ResourceMonitor {
             ppid: 0,
             component: ComponentId::Proxy,
             role: "Proxy HTTP (Rust)".to_string(),
-            comm: "novidia-backend".to_string(),
+            comm: "ivvo-backend".to_string(),
             state: "R".to_string(),
             threads: 1,
             cpu_pct,

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::backend_client::{BackendError, NovidiaBackendClient};
+use crate::backend_client::{BackendError, IvvoBackendClient};
 use crate::palette;
 use crate::pi_tui::keybindings::KeybindingsManager;
 use crate::pi_tui::keys::matches_key;
@@ -98,7 +98,7 @@ impl Panel {
         &mut self,
         data: &str,
         kb: &KeybindingsManager,
-        client: &Arc<NovidiaBackendClient>,
+        client: &Arc<IvvoBackendClient>,
         session_id: &str,
     ) {
         if matches_key(data, "escape") {
@@ -145,9 +145,9 @@ impl Panel {
 
     fn send(
         &mut self,
-        client: &Arc<NovidiaBackendClient>,
+        client: &Arc<IvvoBackendClient>,
         session_id: &str,
-        request: impl FnOnce(&NovidiaBackendClient, &str) -> Result<Update, BackendError>
+        request: impl FnOnce(&IvvoBackendClient, &str) -> Result<Update, BackendError>
             + Send
             + 'static,
     ) {
@@ -163,7 +163,7 @@ impl Panel {
     pub(crate) fn refresh(
         &mut self,
         now: Instant,
-        client: &Arc<NovidiaBackendClient>,
+        client: &Arc<IvvoBackendClient>,
         session_id: &str,
     ) -> bool {
         if !self.open {
@@ -291,7 +291,7 @@ impl Panel {
             .interrupt_error
             .as_ref()
             .or(self.error.as_ref())
-            .map(|error| palette::fg("warm", &clean(error, false), color))
+            .map(|error| palette::fg("accent", &clean(error, false), color))
             .unwrap_or_default();
         body.truncate(visible);
         let mut lines = vec![palette::fg("accent", &title, color), notice];

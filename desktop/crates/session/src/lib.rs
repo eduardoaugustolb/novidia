@@ -1,4 +1,4 @@
-//! Modelo e persistência de sessões do NOVIDIA Harness.
+//! Modelo e persistência de sessões do Ivvo Harness.
 //!
 //! O crate oferece:
 //!

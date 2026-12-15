@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use novidia_agent::ToolContext;
+use ivvo_agent::ToolContext;
 
 use crate::error::InteractionError;
 

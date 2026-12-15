@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use novidia_agent::{
+use ivvo_agent::{
     CancellationToken, Tool, ToolContext, ToolError, ToolMetadata, ToolOutput, ToolRegistry,
     validate_tool_arguments,
 };

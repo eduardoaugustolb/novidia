@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use novidia_agent::approval::{
+use ivvo_agent::approval::{
     ApprovalError, ApprovalMode as AgentApprovalMode, ApprovalResolver, SharedApprovalMode,
     read_approval_mode, set_approval_mode, shared_approval_mode, tool_auto_approved_in_mode,
 };
-use novidia_agent::types::{ApprovalDecision, ApprovalRequest};
-use novidia_host::{
+use ivvo_agent::types::{ApprovalDecision, ApprovalRequest};
+use ivvo_host::{
     ApprovalMode as HostApprovalMode, ApprovalOutcome, ApproveToolRequest, EventPublisher,
     HostError, PendingApproval, format_tool_natural_summary,
 };
@@ -361,7 +361,7 @@ pub struct Approvals {
     pending: PendingApprovalRegistry,
     mode: SharedApprovalMode,
     allow_rules: SessionAllowRules,
-    settings: Option<Arc<novidia_host::SettingsStore>>,
+    settings: Option<Arc<ivvo_host::SettingsStore>>,
 }
 
 impl Approvals {
@@ -390,7 +390,7 @@ impl Approvals {
     /// Persists every mode change into the host settings document, so the
     /// approval mode chosen in one session survives host restarts instead
     /// of always falling back to Normal.
-    pub fn with_settings_store(mut self, settings: Arc<novidia_host::SettingsStore>) -> Self {
+    pub fn with_settings_store(mut self, settings: Arc<ivvo_host::SettingsStore>) -> Self {
         self.settings = Some(settings);
         self
     }
@@ -486,6 +486,7 @@ impl ApprovalResolver for SessionApprovalResolver {
                         "id": request.id,
                         "tool": request.tool_name,
                         "callId": request.call_id,
+                        "requestReady": true,
                         "arguments": args,
                         "humanTitle": summary.human_title,
                         "humanDescription": summary.human_description,
@@ -517,7 +518,7 @@ impl ApprovalResolver for SessionApprovalResolver {
 }
 
 #[async_trait]
-impl novidia_host::ApprovalProvider for Approvals {
+impl ivvo_host::ApprovalProvider for Approvals {
     async fn pending(&self) -> Vec<PendingApproval> {
         self.pending.pending_approvals()
     }

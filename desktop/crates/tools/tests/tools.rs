@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use novidia_tools::{
+use ivvo_tools::{
     ApprovalDecision, ApprovalHandler, ApprovalHandlerError, ApprovalPolicy, ApprovalRequest,
     EditFileTool, GlobTool, ReadFileTool, RunCommandTool, SearchTool, Tool, ToolContext, ToolError,
     ToolRegistry, WriteFileTool, register_standard_tools,
@@ -246,7 +246,7 @@ Untracked files:
   (use \"git add <file>...\" to include in what will be committed)
 \tnotes.txt
 ";
-    let res = novidia_tools::compress_command_output("git status", Some(0), raw);
+    let res = ivvo_tools::compress_command_output("git status", Some(0), raw);
     assert!(!res.text.contains("use \"git"));
     assert!(res.text.contains("Staged:"));
     assert!(res.text.contains("src/lib.rs"));
@@ -263,7 +263,7 @@ fn rtk_compresses_cargo_test_passes_and_preserves_failures() {
     }
     raw.push_str("test unit::broken ... FAILED\n\nfailures:\n\n---- unit::broken stdout ----\npanicked at 'boom'\n");
 
-    let res = novidia_tools::compress_command_output("cargo test", Some(101), &raw);
+    let res = ivvo_tools::compress_command_output("cargo test", Some(101), &raw);
     assert!(!res.text.contains("Compiling foo"));
     assert!(!res.text.contains("case_15 ... ok"));
     assert!(res.text.contains("failures:"));
@@ -277,7 +277,7 @@ fn rtk_groups_grep_matches_by_file_and_strips_ansi() {
     for i in 1..=30 {
         raw.push_str(&format!("\x1b[35msrc/app.rs\x1b[0m:\x1b[32m{i}\x1b[0m:let x = {i};\n"));
     }
-    let res = novidia_tools::compress_command_output("rg foo", Some(0), &raw);
+    let res = ivvo_tools::compress_command_output("rg foo", Some(0), &raw);
     assert!(!res.text.contains("\x1b["));
     assert!(res.text.contains("src/app.rs:"));
     assert!(res.text.contains("  1: let x = 1;"));
@@ -303,7 +303,7 @@ async fn run_command_applies_rtk_compression_while_preserving_raw_data() {
 #[tokio::test]
 async fn rtk_toggle_on_off_and_metrics_track_efficiency() {
     let root = TempDir::new().expect("temp root");
-    let tracker = Arc::new(novidia_tools::RtkTracker::new(true));
+    let tracker = Arc::new(ivvo_tools::RtkTracker::new(true));
     let ctx = context(&root, ApprovalPolicy::Always)
         .await
         .with_rtk(Arc::clone(&tracker));

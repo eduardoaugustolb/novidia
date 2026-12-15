@@ -8,21 +8,21 @@ UI_ONLY=0
 NO_BUILD=0
 PROXY_PORT="${PLAYGROUND_PORT:-8788}"
 PROXY_URL="${PROXY_URL:-http://127.0.0.1:$PROXY_PORT}"
-DEFAULT_MODEL="${NOVIDIA_MODEL:-moonshotai/kimi-k3.1-pro}"
-NOVIDIA_HOME="${NOVIDIA_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/novidia}"
+DEFAULT_MODEL="${IVVO_MODEL:-moonshotai/kimi-k3.1-pro}"
+IVVO_HOME="${IVVO_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/ivvo}"
 
 usage() {
   cat <<'EOF'
 Uso: ./run-app.sh [opções]
 
 Compila (se necessário), inicia o proxy NVIDIA caso não esteja em execução e
-abre a interface nativa gpUI (novidia-app), que inicia e supervisiona
+abre a interface nativa gpUI (ivvo-app), que inicia e supervisiona
 automaticamente o host local do harness em modo `--internal-host`.
 
 Opções:
   --ui-only          Abre apenas o app gpUI sem iniciar o proxy NVIDIA
   --no-build         Pula o `cargo build` quando o binário já existe
-  --model <modelo>   Modelo padrão repassado ao host gerenciado (NOVIDIA_MODEL)
+  --model <modelo>   Modelo padrão repassado ao host gerenciado (IVVO_MODEL)
   -h, --help         Exibe esta ajuda
 EOF
 }
@@ -93,33 +93,33 @@ wait_for_http() {
   return 1
 }
 
-APP_BIN="$DESKTOP_DIR/target/debug/novidia-app"
+APP_BIN="$DESKTOP_DIR/target/debug/ivvo-app"
 
 if [[ $NO_BUILD -eq 0 ]] || [[ ! -x "$APP_BIN" ]]; then
-  echo "Compilando novidia-app..."
-  cargo build --manifest-path "$DESKTOP_DIR/Cargo.toml" -p novidia-app --bin novidia-app
+  echo "Compilando ivvo-app..."
+  cargo build --manifest-path "$DESKTOP_DIR/Cargo.toml" -p ivvo-app --bin ivvo-app
 fi
 
-mkdir -p "$NOVIDIA_HOME"
+mkdir -p "$IVVO_HOME"
 
 if [[ $UI_ONLY -eq 0 ]]; then
   if ! http_ok "$PROXY_URL/v1/models"; then
-    BACKEND_BIN="$REPO_DIR/backend/target/debug/novidia-backend"
+    BACKEND_BIN="$REPO_DIR/backend/target/debug/ivvo-backend"
     if [[ ! -x "$BACKEND_BIN" ]]; then
       BACKEND_BIN=""
       if command -v cargo >/dev/null 2>&1; then
         echo "Compilando backend Rust (debug)..."
         if cargo build --manifest-path "$REPO_DIR/backend/Cargo.toml" >/dev/null 2>&1; then
-          BACKEND_BIN="$REPO_DIR/backend/target/debug/novidia-backend"
+          BACKEND_BIN="$REPO_DIR/backend/target/debug/ivvo-backend"
         fi
       fi
     fi
     if [[ -x "$BACKEND_BIN" ]]; then
-      echo "Iniciando proxy NVIDIA em $PROXY_URL (log: $NOVIDIA_HOME/proxy.log)..."
+      echo "Iniciando proxy NVIDIA em $PROXY_URL (log: $IVVO_HOME/proxy.log)..."
       (
         cd "$REPO_DIR"
         PLAYGROUND_PORT="$PROXY_PORT" "$BACKEND_BIN" serve
-      ) >"$NOVIDIA_HOME/proxy.log" 2>&1 &
+      ) >"$IVVO_HOME/proxy.log" 2>&1 &
       STARTED_PIDS+=($!)
       wait_for_http "$PROXY_URL/v1/models" "proxy NVIDIA" || true
     else
@@ -143,5 +143,5 @@ if [[ -z "${WAYLAND_DISPLAY:-}" ]] && [[ -d "$XDG_RUNTIME_DIR" ]]; then
   done
 fi
 
-echo "Abrindo novidia-app (auto-start integrado do host local)..."
-NOVIDIA_HOME="$NOVIDIA_HOME" NOVIDIA_MODEL="$DEFAULT_MODEL" PLAYGROUND_PORT="$PROXY_PORT" "$APP_BIN"
+echo "Abrindo ivvo-app (auto-start integrado do host local)..."
+IVVO_HOME="$IVVO_HOME" IVVO_MODEL="$DEFAULT_MODEL" PLAYGROUND_PORT="$PROXY_PORT" "$APP_BIN"

@@ -23,7 +23,7 @@ pub trait WorkflowProgressSink: Send + Sync + std::fmt::Debug {
 /// A tool `workflow` não sabe como o script roda: ela valida a chamada,
 /// forwards o pedido ao executor e formata o resultado. O runtime pluga
 /// aqui o executor real (por exemplo, [`crate::team_executor::TeamWorkflowExecutor`],
-/// que roda o grafo de etapas do `novidia-team`).
+/// que roda o grafo de etapas do `ivvo-team`).
 #[async_trait]
 pub trait WorkflowExecutor: Send + Sync {
     /// Contrato do dialeto de script aceito, mostrado ao modelo na descrição

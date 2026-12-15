@@ -1,4 +1,4 @@
-use novidia_backend::identity::*;
+use ivvo_backend::identity::*;
 use std::collections::HashMap;
 
 fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {

@@ -17,7 +17,7 @@ use crate::app::{Playground, RightbarTab, Section};
 use crate::backend::BackendState;
 use crate::host::HostSession;
 use crate::projects::normalize_workspace_path;
-use crate::theme::{engraving_image_source, palette, radius};
+use crate::theme::{brand_image_source, palette, radius};
 use crate::ui::icons::{self, IconKind};
 use crate::ui::layout::{HEADER_H, RightbarMode};
 use crate::ui::motion::{
@@ -238,7 +238,7 @@ fn top_bar(app: &Playground, cx: &mut Context<Playground>) -> Div {
                         cx.notify();
                     }))
                     .child(
-                        img(engraving_image_source())
+                        img(brand_image_source()).rounded(px(5.))
                             .size(px(20.))
                             .object_fit(ObjectFit::Contain),
                     ),
@@ -466,7 +466,7 @@ pub fn sidebar_rail(app: &Playground, cx: &mut Context<Playground>) -> Div {
                         cx.notify();
                     }))
                     .child(
-                        img(engraving_image_source())
+                        img(brand_image_source()).rounded(px(5.))
                             .size(px(20.))
                             .object_fit(ObjectFit::Contain),
                     ),

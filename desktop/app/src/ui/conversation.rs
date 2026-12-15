@@ -18,7 +18,7 @@ use crate::app::{Playground, RightbarTab, TurnStats, estimate_tokens};
 use crate::host::{HostEvent, HostMessage};
 #[cfg(test)]
 use crate::theme::color;
-use crate::theme::{engraving_image_source, palette, radius};
+use crate::theme::{brand_image_source, palette, radius};
 use crate::ui::icons::{self, IconKind};
 use crate::ui::layout::{HEADER_H, PAGE_PAD_X, RightbarMode};
 use crate::ui::motion::{
@@ -1050,7 +1050,7 @@ fn transcript(
 }
 
 fn collect_message_tools(message: &HostMessage) -> Vec<FriendlyToolCall> {
-    use novidia_host::MessageBlock;
+    use ivvo_host::MessageBlock;
     let mut results_by_id = std::collections::HashMap::new();
     for block in &message.blocks {
         if let MessageBlock::ToolResult {
@@ -1999,7 +1999,7 @@ fn empty_hero(
                 .justify_center()
                 .gap(px(18.))
                 .child(
-                    img(engraving_image_source())
+                    img(brand_image_source()).rounded(px(18.))
                         .size(px(74.))
                         .object_fit(ObjectFit::Contain)
                         .opacity(0.92),

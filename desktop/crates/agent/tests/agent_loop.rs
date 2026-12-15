@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::{FakeProvider, FixedResolver, NeverResolver, SilentProvider};
-use novidia_agent::{
+use ivvo_agent::{
     AgentLoop, AgentLoopConfig, ApprovalPolicy, ApprovalPolicy as Policy, ChatMessage,
     ContentBlock, FinishReason, FunctionTool, MemorySession, ProviderEvent, Role, SessionEvent,
     SessionSink, ToolCall, ToolOutput,
@@ -57,7 +57,7 @@ async fn stops_replayed_tool_calls_even_with_new_ids_and_interleaving() {
     ));
     let session = MemorySession::new();
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     for name in ["bash", "run_command"] {
         let executions = counter.clone();
         registry.register(Arc::new(FunctionTool::new(
@@ -120,7 +120,7 @@ async fn allows_the_same_check_again_after_a_successful_edit() {
         vec![ProviderEvent::ToolCall { call: ToolCall::new("4", "run_command", json!({"text": "verify"})) }],
         vec![ProviderEvent::TextDelta { text: "Verificado".to_owned() }],
     ]));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     let checks = Arc::new(AtomicUsize::new(0));
     for (name, counter) in [("run_command", checks.clone()), ("edit_file", Arc::default())] {
         registry.register(Arc::new(FunctionTool::new(
@@ -203,7 +203,7 @@ async fn loop_runs_llm_tool_call_and_final_answer() {
     ]));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(echo_tool(Arc::clone(&counter)))
         .expect("tool registered");
@@ -279,7 +279,7 @@ async fn granted_approval_runs_the_tool() {
     ]));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(Arc::new(FunctionTool::new(
             "danger",
@@ -334,7 +334,7 @@ async fn denied_approval_skips_the_tool() {
     ]));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(Arc::new(FunctionTool::new(
             "danger",
@@ -385,7 +385,7 @@ async fn approval_timeout_denies_the_call() {
     ]));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(Arc::new(FunctionTool::new(
             "danger",
@@ -426,7 +426,7 @@ async fn approval_timeout_denies_the_call() {
     assert!(session.events().iter().any(|event| matches!(
         event,
         SessionEvent::ApprovalResolved { decision, .. }
-            if matches!(decision, novidia_agent::ApprovalDecision::Denied { .. })
+            if matches!(decision, ivvo_agent::ApprovalDecision::Denied { .. })
     )));
 }
 
@@ -442,7 +442,7 @@ async fn tool_error_is_reported_to_the_model() {
         }],
     ]));
 
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(Arc::new(FunctionTool::new(
             "broken",
@@ -450,7 +450,7 @@ async fn tool_error_is_reported_to_the_model() {
             json!({ "type": "object" }),
             false,
             |_arguments, _context| async {
-                Err(novidia_agent::ToolError::new("ferramenta quebrada"))
+                Err(ivvo_agent::ToolError::new("ferramenta quebrada"))
             },
         )))
         .expect("tool registered");
@@ -485,7 +485,7 @@ async fn invalid_arguments_do_not_run_the_tool() {
     ]));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(echo_tool(Arc::clone(&counter)))
         .expect("tool registered");
@@ -510,8 +510,8 @@ async fn invalid_arguments_do_not_run_the_tool() {
 #[tokio::test]
 async fn cancellation_stops_the_run() {
     let session = MemorySession::new();
-    let provider: Arc<dyn novidia_agent::ChatProvider> = Arc::new(SilentProvider);
-    let registry = novidia_agent::ToolRegistry::new();
+    let provider: Arc<dyn ivvo_agent::ChatProvider> = Arc::new(SilentProvider);
+    let registry = ivvo_agent::ToolRegistry::new();
 
     let loop_instance = AgentLoop::new(
         Arc::new(session.clone()),
@@ -548,7 +548,7 @@ async fn max_iterations_stops_the_loop() {
     ]));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(echo_tool(Arc::clone(&counter)))
         .expect("tool registered");
@@ -615,7 +615,7 @@ async fn near_duplicate_probes_receive_loop_coaching_then_complete() {
     let provider = Arc::new(FakeProvider::new(responses));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(fake_shell(Arc::clone(&counter)))
         .expect("tool registered");
@@ -664,7 +664,7 @@ async fn max_iterations_ends_with_model_conclusion_not_harness_cut() {
     ]));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(echo_tool(Arc::clone(&counter)))
         .expect("tool registered");
@@ -711,7 +711,7 @@ async fn tool_loop_ends_with_model_conclusion_not_harness_cut() {
     let provider = Arc::new(FakeProvider::new(responses));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(fake_shell(Arc::clone(&counter)))
         .expect("tool registered");
@@ -750,7 +750,7 @@ async fn assistant_message_keeps_the_tool_call() {
     let loop_instance = AgentLoop::new(
         Arc::new(session.clone()),
         provider,
-        novidia_agent::ToolRegistry::new(),
+        ivvo_agent::ToolRegistry::new(),
         ApprovalPolicy::Auto,
     );
 
@@ -772,21 +772,21 @@ struct FlakyProvider {
 }
 
 #[async_trait::async_trait]
-impl novidia_agent::ChatProvider for FlakyProvider {
+impl ivvo_agent::ChatProvider for FlakyProvider {
     fn id(&self) -> &str {
         "flaky"
     }
 
     async fn stream(
         &self,
-        _request: novidia_agent::ChatRequest,
+        _request: ivvo_agent::ChatRequest,
     ) -> Result<
-        futures::stream::BoxStream<'static, Result<ProviderEvent, novidia_agent::ProviderError>>,
-        novidia_agent::ProviderError,
+        futures::stream::BoxStream<'static, Result<ProviderEvent, ivvo_agent::ProviderError>>,
+        ivvo_agent::ProviderError,
     > {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
         if attempt == 0 {
-            return Err(novidia_agent::ProviderError::Request(
+            return Err(ivvo_agent::ProviderError::Request(
                 "HTTP 429 rate limit exceeded".to_owned(),
             ));
         }
@@ -818,11 +818,11 @@ async fn transient_provider_error_retries_and_succeeds() {
     let loop_instance = AgentLoop::new(
         Arc::new(session),
         provider.clone(),
-        novidia_agent::ToolRegistry::new(),
+        ivvo_agent::ToolRegistry::new(),
         ApprovalPolicy::Auto,
     )
     .with_config(AgentLoopConfig {
-        retry: novidia_agent::RetryConfig {
+        retry: ivvo_agent::RetryConfig {
             initial_backoff: Duration::from_millis(1),
             max_backoff: Duration::from_millis(5),
             ..Default::default()
@@ -856,7 +856,7 @@ async fn repairs_fenced_json_and_trailing_comma_in_tool_arguments() {
     ]));
 
     let counter = Arc::new(AtomicUsize::new(0));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(echo_tool(Arc::clone(&counter)))
         .expect("register");
@@ -884,7 +884,7 @@ async fn unknown_tool_suggests_closest_registered_name() {
         }],
     ]));
 
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry
         .register(Arc::new(FunctionTool::new(
             "read_file",
@@ -917,7 +917,7 @@ async fn empty_replies_exhaust_retries_without_completing() {
     let session = MemorySession::new();
     let result = AgentLoop::new(Arc::new(session.clone()), provider.clone(), Default::default(), Policy::Auto)
         .with_config(AgentLoopConfig {
-            retry: novidia_agent::RetryConfig { initial_backoff: Duration::ZERO, ..Default::default() },
+            retry: ivvo_agent::RetryConfig { initial_backoff: Duration::ZERO, ..Default::default() },
             ..Default::default()
         }).run().await;
     assert!(result.unwrap_err().to_string().contains("sem texto"));
@@ -936,7 +936,7 @@ async fn acts_on_a_promise_and_requires_a_terminal_todo_status() {
             reply("Vou rodar os testes agora."), todo("1", "in_progress"),
             reply("Resumo intermediário."), todo("2", status), reply("Resultado final."),
         ]));
-        let registry = novidia_agent::ToolRegistry::new();
+        let registry = ivvo_agent::ToolRegistry::new();
         registry.register(Arc::new(FunctionTool::new(
             "update_todo", "Atualiza a tarefa", json!({"type":"object"}), false,
             |args, _| async move {
@@ -957,7 +957,7 @@ async fn shell_work_with_identical_output_allows_reverification() {
             call: ToolCall::new(i.to_string(), "bash", json!({"command":command})),
         }]).collect();
     rounds.push(vec![ProviderEvent::TextDelta { text: "Verificado.".into() }]);
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     let runs = Arc::new(AtomicUsize::new(0));
     let count = runs.clone();
     registry.register(Arc::new(FunctionTool::new(
@@ -975,10 +975,10 @@ async fn resumes_truncation_without_executing_incomplete_calls() {
     let provider = Arc::new(FakeProvider::scripted([
         vec![Ok(ProviderEvent::TextDelta { text: "Parcial.".into() }),
              Ok(ProviderEvent::ToolCall { call: ToolCall::new("x", "echo", json!({"text":"incompleto"})) }),
-             Err(novidia_agent::ProviderError::OutputLimit("length".into()))],
+             Err(ivvo_agent::ProviderError::OutputLimit("length".into()))],
         vec![Ok(ProviderEvent::TextDelta { text: "Conclusão.".into() }), Ok(ProviderEvent::Done)],
     ].into()));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     let calls = Arc::new(AtomicUsize::new(0));
     registry.register(echo_tool(calls.clone())).expect("register");
     let outcome = AgentLoop::new(Arc::new(MemorySession::new()), provider.clone(), registry, Policy::Auto)
@@ -996,7 +996,7 @@ async fn interrupted_partial_stream_is_never_replayed() {
     ].into()));
     let result = AgentLoop::new(Arc::new(MemorySession::new()), provider.clone(), Default::default(), Policy::Auto)
         .run().await;
-    assert!(matches!(result, Err(novidia_agent::AgentError::PartialStream(_))));
+    assert!(matches!(result, Err(ivvo_agent::AgentError::PartialStream(_))));
     assert_eq!(provider.request_count(), 1);
 }
 
@@ -1019,7 +1019,7 @@ async fn goal_recovery_keeps_tools_available_but_duplicates_blocked() {
         }]);
         let provider = Arc::new(FakeProvider::new(responses));
         let counter = Arc::new(AtomicUsize::new(0));
-        let registry = novidia_agent::ToolRegistry::new();
+        let registry = ivvo_agent::ToolRegistry::new();
         registry.register(fake_shell(counter.clone())).expect("shell");
         let outcome = AgentLoop::new(
             Arc::new(MemorySession::new()),
@@ -1066,10 +1066,10 @@ async fn overflow_preserves_request_goal_and_parallel_tool_results() {
             Ok(ProviderEvent::ToolCall { call: ToolCall::new("b", "echo", json!({"text":"B"})) }),
             Ok(ProviderEvent::Done),
         ],
-        vec![Err(novidia_agent::ProviderError::Request("context_length".into()))],
+        vec![Err(ivvo_agent::ProviderError::Request("context_length".into()))],
         vec![Ok(ProviderEvent::TextDelta { text: "A e B".into() }), Ok(ProviderEvent::Done)],
     ].into()));
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry.register(echo_tool(Arc::default())).expect("echo");
     AgentLoop::new(Arc::new(session), provider.clone(), registry, Policy::Auto)
         .with_config(AgentLoopConfig { goal: Some("Validar".into()), ..Default::default() })
@@ -1085,7 +1085,7 @@ async fn overflow_preserves_request_goal_and_parallel_tool_results() {
 
 #[tokio::test]
 async fn signal_metadata_marks_command_as_failed() {
-    let registry = novidia_agent::ToolRegistry::new();
+    let registry = ivvo_agent::ToolRegistry::new();
     registry.register(Arc::new(FunctionTool::new(
         "bash", "Shell", json!({"type":"object"}), false,
         |_, _| async {
@@ -1114,7 +1114,7 @@ async fn live_goal_extends_budget_only_after_productive_round() {
             }],
             vec![ProviderEvent::TextDelta { text: "Verificado.".to_owned() }],
         ]));
-        let registry = novidia_agent::ToolRegistry::new();
+        let registry = ivvo_agent::ToolRegistry::new();
         registry.register(fake_shell(Arc::new(AtomicUsize::new(0)))).expect("shell");
         let outcome = AgentLoop::new(
             Arc::new(MemorySession::new()), provider.clone(), registry, Policy::Auto,

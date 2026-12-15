@@ -1,4 +1,4 @@
-use novidia_backend::proxy::benchmarks::*;
+use ivvo_backend::proxy::benchmarks::*;
 
 fn row(id: i64, ok: i64, total: f64, tps: Option<f64>) -> RequestTimingRow {
     RequestTimingRow {

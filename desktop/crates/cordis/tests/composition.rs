@@ -1,6 +1,6 @@
 //! Composition of profiles, bundles and YAML patches.
 
-use novidia_cordis::{
+use ivvo_cordis::{
     Bundle, CordisError, Plugin, PluginEntry, PluginResolver, Profile, Registry, SetupContext,
     resolve,
 };
@@ -15,7 +15,7 @@ static COUNTER: AtomicUsize = AtomicUsize::new(0);
 fn temp_dir(name: &str) -> PathBuf {
     let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
-        "novidia-cordis-{name}-{}-{unique}",
+        "ivvo-cordis-{name}-{}-{unique}",
         std::process::id()
     ));
     std::fs::create_dir_all(&path).expect("temporary directory is created");
@@ -39,7 +39,7 @@ impl Plugin for Recorder {
         self.name
     }
 
-    fn setup(&self, _ctx: &mut SetupContext) -> novidia_cordis::Result<()> {
+    fn setup(&self, _ctx: &mut SetupContext) -> ivvo_cordis::Result<()> {
         self.order
             .lock()
             .expect("order mutex poisoned")
@@ -55,7 +55,7 @@ impl Plugin for Failing {
         "failing"
     }
 
-    fn setup(&self, _ctx: &mut SetupContext) -> novidia_cordis::Result<()> {
+    fn setup(&self, _ctx: &mut SetupContext) -> ivvo_cordis::Result<()> {
         Err(CordisError::custom(std::io::Error::other("boom")))
     }
 }
@@ -66,7 +66,7 @@ struct FactoryResolver {
 }
 
 impl PluginResolver for FactoryResolver {
-    fn resolve(&mut self, entry: &PluginEntry) -> novidia_cordis::Result<Option<Box<dyn Plugin>>> {
+    fn resolve(&mut self, entry: &PluginEntry) -> ivvo_cordis::Result<Option<Box<dyn Plugin>>> {
         match self.factories.get(&entry.name) {
             Some(factory) => Ok(Some(factory())),
             None => Ok(None),

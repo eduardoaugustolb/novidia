@@ -30,7 +30,7 @@ igual com diferenças listadas; “Ausente” = não portado (com motivo).
 | `backend-client.ts` | `src/backend_client.rs` | Idêntico em endpoints/payloads/SSE; HTTP bloqueante (ureq) em vez de fetch assíncrono |
 | `workspace-preferences.ts` | `src/workspace_preferences.rs` | Parcial: schema/valores/escrita atômica iguais; **nome do arquivo difere** (ver Desvios) |
 | `clipboard.ts` | `src/clipboard.rs` | Parcial: wl-paste/xclip iguais; fallback nativo do pi-tui não portado (retorna `None`) |
-| `update.ts` | `src/update.rs` | Parcial: status/apply do backend idênticos; check do GitHub idêntico; self-update baixa o asset `novidia-cli-<tag>-x86_64.tar.gz` e substitui o binário (sem cargo na máquina do usuário) |
+| `update.ts` | `src/update.rs` | Parcial: status/apply do backend idênticos; check do GitHub idêntico; self-update baixa o asset `ivvo-cli-<tag>-x86_64.tar.gz` e substitui o binário (sem cargo na máquina do usuário) |
 
 ## Biblioteca `pi-tui` (`tui/src/pi-tui/`)
 

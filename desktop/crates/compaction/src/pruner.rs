@@ -4,9 +4,9 @@
 //! ferramenta que ultrapassa o orçamento configurado é substituído por um
 //! marcador, preservando o início e o fim do conteúdo original. A mesma
 //!semântica do pacote `compaction-tool-result-pruner` do harness original,
-//!adaptada ao vocabulário de [`novidia_team::context::ContextItem`].
+//!adaptada ao vocabulário de [`ivvo_team::context::ContextItem`].
 
-use novidia_team::context::{ContextItem, ContextItemKind};
+use ivvo_team::context::{ContextItem, ContextItemKind};
 use serde_json::Value;
 use thiserror::Error;
 

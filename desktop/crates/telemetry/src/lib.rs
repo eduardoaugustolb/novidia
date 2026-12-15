@@ -1,4 +1,4 @@
-//! Telemetria e feedback do NOVIDIA Harness.
+//! Telemetria e feedback do Ivvo Harness.
 //!
 //! O crate cobre os pacotes `telemetry` e `feedback` do deepseek-harness:
 //! coleta de eventos de uso do harness, armazenamento local rotacionado em

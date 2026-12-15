@@ -91,7 +91,7 @@ pub async fn run_update(args: &super::UpdateArgs) -> Result<i32, String> {
         &updater::CheckOptions {
             repo: None,
             force: args.force,
-            novidia_home: None,
+            ivvo_home: None,
             current_version: None,
             token: None,
             now_ms: None,
@@ -112,17 +112,17 @@ pub async fn run_update(args: &super::UpdateArgs) -> Result<i32, String> {
                 println!("Release: {url}");
             }
         } else {
-            println!("Novidia backend já está atualizado (v{}).", status.current);
+            println!("Ivvo backend já está atualizado (v{}).", status.current);
         }
         return Ok(0);
     }
     let target_tag = args.requested_tag.clone().or_else(|| status.tag.clone());
     let Some(target_tag) = target_tag else {
-        println!("Novidia backend já está atualizado (v{}).", status.current);
+        println!("Ivvo backend já está atualizado (v{}).", status.current);
         return Ok(0);
     };
     if args.requested_tag.is_none() && !status.update_available {
-        println!("Novidia backend já está atualizado (v{}).", status.current);
+        println!("Ivvo backend já está atualizado (v{}).", status.current);
         return Ok(0);
     }
     println!("Aplicando atualização do backend para {target_tag}...");
@@ -134,7 +134,7 @@ pub async fn run_update(args: &super::UpdateArgs) -> Result<i32, String> {
             tag: &target_tag,
             repo: None,
             backend_dir: None,
-            novidia_home: None,
+            ivvo_home: None,
             current_version: None,
             token: None,
             now_ms: None,
@@ -148,7 +148,7 @@ pub async fn run_update(args: &super::UpdateArgs) -> Result<i32, String> {
     }
     println!("Atualizado de v{} para v{}.", result.from, result.to);
     if result.restart_required {
-        println!("Reinicie o proxy para carregar a nova versão (ex.: novidia-backend restart).");
+        println!("Reinicie o proxy para carregar a nova versão (ex.: ivvo-backend restart).");
     }
     Ok(0)
 }
@@ -171,7 +171,7 @@ pub async fn run_parsed(parsed: &super::ParsedArgs) -> Result<i32, String> {
         "logout" => {
             if parsed.selected_accounts.len() != 1 {
                 return Err(format!(
-                    "Informe uma conta com --account.\nConsulte novidia-backend logout --help."
+                    "Informe uma conta com --account.\nConsulte ivvo-backend logout --help."
                 ));
             }
             let name = parsed.selected_accounts[0].clone();
@@ -301,7 +301,7 @@ async fn run_ask(parsed: &super::ParsedArgs, root: &Path, db_path: &Path) -> Res
         let detail = if !available.is_empty() {
             format!("Use --account NOME para selecionar uma conta salva ({}).", available.join(", "))
         } else {
-            format!("Use novidia-backend login --account {} para autenticar.", parsed.account)
+            format!("Use ivvo-backend login --account {} para autenticar.", parsed.account)
         };
         return Err(format!("A conta \"{}\" não tem sessão local. {}", parsed.account, detail));
     }
@@ -355,7 +355,7 @@ async fn ask_with_browser(
         {
             if e.starts_with("Timeout") {
                 return Err(format!(
-                    "O Playground não confirmou a sessão de \"{}\". Use novidia-backend login --account {}.",
+                    "O Playground não confirmou a sessão de \"{}\". Use ivvo-backend login --account {}.",
                     parsed.account, parsed.account
                 ));
             }
@@ -379,7 +379,7 @@ async fn ask_with_browser(
 }
 
 async fn run_serve(parsed: &super::ParsedArgs, root: &Path, db_path: &Path) -> Result<i32, String> {
-    let help_hint = "Consulte novidia-backend serve --help.";
+    let help_hint = "Consulte ivvo-backend serve --help.";
     if parsed.all_accounts && !parsed.selected_accounts.is_empty() {
         return Err(format!("Use --all-accounts ou --account, uma opção por vez.\n{help_hint}"));
     }
@@ -406,7 +406,7 @@ fn require_local_accounts<'a>(
     let mut found = Vec::new();
     for name in names {
         if !has_local_account(root, name)? {
-            return Err(format!("Perfil não encontrado. Execute novidia-backend login --account {name}."));
+            return Err(format!("Perfil não encontrado. Execute ivvo-backend login --account {name}."));
         }
         if !found.iter().any(|existing| existing == name) {
             found.push(name.to_owned());
@@ -423,7 +423,7 @@ async fn run_core_serve(
 ) -> Result<i32, String> {
     let env = process_env();
     let auto_api = !crate::http::settings::env_flag_disabled(
-        env.get("NOVIDIA_BACKEND_NVIDIA_API").map(String::as_str),
+        env.get("IVVO_BACKEND_NVIDIA_API").map(String::as_str),
     );
     let api_sources = if parsed.nvidia_api || auto_api {
         crate::proxy::keys::load_key_sources(&env).await
@@ -620,7 +620,7 @@ async fn run_supervisor_serve(
 }
 
 fn remove_owned_backend_file() {
-    let home = crate::backend_hub::resolve_novidia_home(None);
+    let home = crate::backend_hub::resolve_ivvo_home(None);
     let file = home.join("backend.json");
     if let Ok(raw) = std::fs::read_to_string(&file) {
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {

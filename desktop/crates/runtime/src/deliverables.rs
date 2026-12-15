@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_deliverables::DeliverablesRuntime;
-use novidia_host::{DeliverableItem, DeliverableProvider, HostError};
+use ivvo_deliverables::DeliverablesRuntime;
+use ivvo_host::{DeliverableItem, DeliverableProvider, HostError};
 
 /// Provider dos entregáveis alimentado pelo `DeliveryStore` do runtime.
 pub struct RuntimeDeliverablesProvider {

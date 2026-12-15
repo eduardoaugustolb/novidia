@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use novidia_agent::{CancellationToken, ToolContext};
-use novidia_host::{EventPublisher, HostError, QuestionProvider, SessionEvent};
-use novidia_interaction_tools::{Question, QuestionOption, QuestionRequest, QuestionSink};
-use novidia_runtime::questions::{
+use ivvo_agent::{CancellationToken, ToolContext};
+use ivvo_host::{EventPublisher, HostError, QuestionProvider, SessionEvent};
+use ivvo_interaction_tools::{Question, QuestionOption, QuestionRequest, QuestionSink};
+use ivvo_runtime::questions::{
     QuestionBus, Questions, SessionQuestionSink, answer_from_payload,
 };
 use serde_json::{Value, json};
@@ -50,7 +50,7 @@ impl EventPublisher for FakePublisher {
 }
 
 /// Aguarda a pergunta ser registrada (sem `sleep`, só cedendo o controle).
-async fn wait_for_question(bus: &QuestionBus) -> novidia_host::PendingQuestion {
+async fn wait_for_question(bus: &QuestionBus) -> ivvo_host::PendingQuestion {
     for _ in 0..1000 {
         if let Some(pending) = bus.pending_questions().into_iter().next() {
             return pending;
@@ -96,7 +96,7 @@ async fn a_pergunta_publicada_espera_a_resposta_do_usuario() {
 
     bus.answer(
         &pending.id,
-        novidia_interaction_tools::Answer::new(vec![novidia_interaction_tools::AnswerItem {
+        ivvo_interaction_tools::Answer::new(vec![ivvo_interaction_tools::AnswerItem {
             id: "q1".to_owned(),
             selected: vec!["rápido".to_owned()],
             custom: None,
@@ -131,14 +131,14 @@ async fn uma_pergunta_ja_respondida_nao_fica_pendente() {
     let pending = wait_for_question(&bus).await;
     bus.answer(
         &pending.id,
-        novidia_interaction_tools::Answer::new(Vec::new()),
+        ivvo_interaction_tools::Answer::new(Vec::new()),
     )
     .expect("a primeira resposta é aceita");
     assert!(bus.pending_questions().is_empty());
     assert!(
         bus.answer(
             &pending.id,
-            novidia_interaction_tools::Answer::new(Vec::new())
+            ivvo_interaction_tools::Answer::new(Vec::new())
         )
         .is_err(),
         "a segunda resposta é recusada"
@@ -159,7 +159,7 @@ async fn o_cancelamento_impede_a_pergunta() {
         .expect_err("a pergunta cancelada falha");
     assert!(matches!(
         failure,
-        novidia_interaction_tools::InteractionError::Cancelled
+        ivvo_interaction_tools::InteractionError::Cancelled
     ));
     assert!(bus.pending_questions().is_empty());
 }
@@ -180,8 +180,8 @@ async fn o_provider_do_host_lista_e_responde_as_perguntas() {
     questions
         .answer(
             &pending.id,
-            novidia_host::AnswerQuestionRequest {
-                answers: vec![novidia_host::QuestionAnswer {
+            ivvo_host::AnswerQuestionRequest {
+                answers: vec![ivvo_host::QuestionAnswer {
                     id: "q1".to_owned(),
                     selected: vec!["rápido".to_owned()],
                     custom: None,
@@ -218,13 +218,13 @@ async fn a_pergunta_com_prazo_expira_e_sai_da_fila() {
         .expect_err("a pergunta expira");
     assert!(matches!(
         failure,
-        novidia_interaction_tools::InteractionError::Cancelled
+        ivvo_interaction_tools::InteractionError::Cancelled
     ));
     assert!(bus.pending_questions().is_empty());
     assert!(
         bus.answer(
             &pending.id,
-            novidia_interaction_tools::Answer::new(Vec::new())
+            ivvo_interaction_tools::Answer::new(Vec::new())
         )
         .is_err()
     );
@@ -250,7 +250,7 @@ async fn o_cancelamento_do_turno_interrompe_a_pergunta_bloqueante() {
         .expect_err("a pergunta é cancelada");
     assert!(matches!(
         failure,
-        novidia_interaction_tools::InteractionError::Cancelled
+        ivvo_interaction_tools::InteractionError::Cancelled
     ));
     assert!(bus.pending_questions().is_empty());
 }

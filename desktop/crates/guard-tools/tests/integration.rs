@@ -1,10 +1,10 @@
-//! Testes de integração do adaptador `ReminderTool` com o `novidia-agent`.
+//! Testes de integração do adaptador `ReminderTool` com o `ivvo-agent`.
 
 use std::sync::Arc;
 
-use novidia_agent::cancel::CancellationToken;
-use novidia_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
-use novidia_guard_tools::{
+use ivvo_agent::cancel::CancellationToken;
+use ivvo_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
+use ivvo_guard_tools::{
     Config, REMINDER_METADATA_KEY, ReminderKind, RepeatToolReminder, shared, wrap,
 };
 use serde_json::{Value, json};
@@ -60,6 +60,20 @@ async fn tool_envolta_publica_o_lembrete_no_metadata() {
         .and_then(Value::as_str)
         .expect("lembrete no metadata");
     assert!(text.contains("repetindo exatamente a mesma chamada"));
+    // O lembrete também precisa estar no conteúdo visível ao modelo; só
+    // metadata é descartado na serialização para o provedor.
+    let visible = output
+        .content
+        .iter()
+        .map(|block| match block {
+            ivvo_agent::types::ContentBlock::Text { text } => text.clone(),
+            _ => String::new(),
+        })
+        .collect::<String>();
+    assert!(
+        visible.contains("repetindo exatamente a mesma chamada"),
+        "lembrete ausente do conteúdo visível: {visible}"
+    );
     assert_eq!(
         output.metadata.get("repeat_tool_reminder_count"),
         Some(&json!(3))

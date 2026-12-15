@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use novidia_lsp::SpillStore;
+use ivvo_lsp::SpillStore;
 use tempfile::tempdir;
 
 #[tokio::test]

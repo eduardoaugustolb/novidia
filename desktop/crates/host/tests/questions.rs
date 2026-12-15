@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use novidia_host::{
+use ivvo_host::{
     AnswerQuestionRequest, CREDENTIAL_HEADER, Host, HostConfig, HostDependencies, HostError,
     PendingQuestion, QuestionProvider, QuestionSummary,
 };
@@ -92,7 +92,7 @@ impl TestHost {
 }
 
 fn temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("novidia-{prefix}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ivvo-{prefix}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("diretório temporário");
     dir
 }

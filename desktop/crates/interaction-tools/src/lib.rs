@@ -1,5 +1,5 @@
-//! `novidia-interaction-tools` — registro de comandos de slash e tool de
-//! pergunta ao usuário do NOVIDIA Harness.
+//! `ivvo-interaction-tools` — registro de comandos de slash e tool de
+//! pergunta ao usuário do Ivvo Harness.
 //!
 //! O crate porta dois plugins do harness original (TypeScript):
 //!
@@ -9,7 +9,7 @@
 //!   `packages/interaction/tool-ask-user`: perguntas estruturadas ao usuário e
 //!   a tool `ask_user`, que pausa a execução até a resposta chegar.
 //!
-//! ## Integração com o `novidia-runtime`
+//! ## Integração com o `ivvo-runtime`
 //!
 //! 1. Crie um [`CommandRegistry`] e registre os comandos que o runtime
 //!    suporta. Os comandos de primeira classe do harness original
@@ -20,27 +20,27 @@
 //!    nativa e devolva a [`Answer`]. A implementação [`ChannelQuestionSink`]
 //!    (canal em memória) serve para testes e executores headless.
 //! 3. Registre a tool com [`AskUserTool::register_tools`], que adiciona a tool
-//!    `ask_user` ao `novidia_agent::ToolRegistry` do agente.
+//!    `ask_user` ao `ivvo_agent::ToolRegistry` do agente.
 //! 4. No compositor da sessão, antes de enviar a mensagem ao modelo,
 //!    chame [`CommandRegistry::execute`]: uma linha que começa com `/` e
 //!    resolve para um comando é tratada pelo handler e não chega ao modelo;
 //!    `Ok(None)` devolve a linha ao fluxo normal.
 //!
-//! O cancelamento chega pelo [`novidia_agent::CancellationToken`] do
-//! [`novidia_agent::ToolContext`] e interrompe tanto o handler do comando
+//! O cancelamento chega pelo [`ivvo_agent::CancellationToken`] do
+//! [`ivvo_agent::ToolContext`] e interrompe tanto o handler do comando
 //! quanto a espera pela resposta do usuário.
 //!
 //! ```
-//! use novidia_interaction_tools::{CommandRegistry, InteractionError};
+//! use ivvo_interaction_tools::{CommandRegistry, InteractionError};
 //!
 //! let mut registry = CommandRegistry::with_help()?;
 //! registry.register(
-//!     novidia_interaction_tools::SlashCommand::new(
+//!     ivvo_interaction_tools::SlashCommand::new(
 //!         "status",
 //!         "Mostrar o status da sessão",
-//!         |_input: &str, _context: &novidia_agent::ToolContext| {
+//!         |_input: &str, _context: &ivvo_agent::ToolContext| {
 //!             Box::pin(async { Ok("sessão ativa".to_string()) })
-//!                 as novidia_interaction_tools::SlashHandlerFuture<'_>
+//!                 as ivvo_interaction_tools::SlashHandlerFuture<'_>
 //!         },
 //!     ),
 //! )?;

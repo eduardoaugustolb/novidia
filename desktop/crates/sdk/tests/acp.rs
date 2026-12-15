@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use novidia_sdk::acp::{
+use ivvo_sdk::acp::{
     AcpClient, AcpTransport, ChannelTransport, ContentBlock, PermissionDecision, PermissionHandler,
     PermissionRequest, SessionNotification,
 };

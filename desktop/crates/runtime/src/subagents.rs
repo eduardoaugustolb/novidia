@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use novidia_host::HostError;
-use novidia_subagent::SubagentManager;
+use ivvo_host::HostError;
+use ivvo_subagent::SubagentManager;
 use serde_json::{Value, json};
 use uuid::Uuid;
 

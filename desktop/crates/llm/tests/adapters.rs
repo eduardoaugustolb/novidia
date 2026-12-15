@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use futures::StreamExt;
-use novidia_llm::{
+use ivvo_llm::{
     AdapterConfig, AnthropicAdapter, ChatRequest, LlmAdapter, LlmError, Message,
     NvidiaPlaygroundAdapter, OpenAiAdapter, RetryPolicy, StreamEvent, ToolCall,
 };

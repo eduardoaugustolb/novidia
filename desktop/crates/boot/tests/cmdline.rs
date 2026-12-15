@@ -1,4 +1,4 @@
-use novidia_boot::cmdline::{Cmdline, Invocation, MarketAction, PluginAction};
+use ivvo_boot::cmdline::{Cmdline, Invocation, MarketAction, PluginAction};
 
 fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|value| value.to_string()).collect()

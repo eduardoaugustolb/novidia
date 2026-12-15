@@ -2,7 +2,7 @@
 
 <sub><a href="api-and-telemetry.md">English</a> · <b>Português (BR)</b></sub>
 
-O backend local unificado do Novidia escuta em `http://127.0.0.1:8788` (configurável por `PLAYGROUND_PORT`) e agrega as APIs de inferência compatíveis com OpenAI/Anthropic, o barramento em tempo real para múltiplos clientes, a ponte com o harness Rust e os endpoints de telemetria do dashboard.
+O backend local unificado do Ivvo escuta em `http://127.0.0.1:8788` (configurável por `PLAYGROUND_PORT`) e agrega as APIs de inferência compatíveis com OpenAI/Anthropic, o barramento em tempo real para múltiplos clientes, a ponte com o harness Rust e os endpoints de telemetria do dashboard.
 
 ## Endpoints de Inferência e Catálogo
 
@@ -51,7 +51,7 @@ curl http://127.0.0.1:8788/v1/messages \
 
 ### Rotas do Harness Rust repassadas pelo Hub (`/api/*`)
 
-Quando o `novidia-host` está conectado, o hub encaminha com autenticação loopback:
+Quando o `ivvo-host` está conectado, o hub encaminha com autenticação loopback:
 
 - **Sessões:** `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`, `GET /api/sessions/:id/events` (SSE), `POST /api/sessions/:id/messages`, `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/diffs`, `POST /api/sessions/:id/btw`.
 - **Subagentes.** `GET /api/sessions/:id/subagents` lista os filhos diretos. `GET /api/sessions/:id/subagents/:child_id` retorna o estado e a atividade recente do filho selecionado (até 24 KB de texto gerado e atividade de ferramentas). `POST /api/sessions/:id/subagents/:child_id/interrupt` solicita a interrupção. Use o ID retornado pela listagem. O host mantém o catálogo e a atividade em memória, e a TUI consulta esses dados pelo backend configurado enquanto o seletor ou a tela de atividade está aberta.
@@ -111,12 +111,12 @@ A aba **Recursos** (`GET /dashboard/resources`) detalha CPU (total e por núcleo
 - **`.playground/accounts/<nome>/login-flow.json`:** ações do login assistido (cliques, campos e valores digitados), regeneradas a cada `login --record` e usadas para reproduzir a renovação sem interação. Pode conter a senha digitada.
 - **`.playground/accounts/<nome>/account.json`:** email e organização derivados do cookie `__ngc_ui`, usados apenas para identificação na aba **Perfis**.
 - **`.playground/keys.env`:** chaves da API NVIDIA configuradas pelo usuário.
-- **`~/.novidia/` (`$NOVIDIA_HOME`):** arquivo de descoberta `backend.json`, `host.json`, `projects.json`, sessões SQLite do harness Rust, spills >16 KB (`spill/<sha256>.txt`), `settings.json` e `hooks.json`.
+- **`~/.ivvo/` (`$IVVO_HOME`):** arquivo de descoberta `backend.json`, `host.json`, `projects.json`, sessões SQLite do harness Rust, spills >16 KB (`spill/<sha256>.txt`), `settings.json` e `hooks.json`.
 - **`/dashboard/logs`:** mantido apenas em memória (até 150 entradas recentes) e **não** registra prompts, respostas nem valores de chaves.
 
 ### O que trafega pela rede externa (NVIDIA)
 
 - Prompts, definições e resultados de ferramentas, respostas e imagens (quando enviados a modelos de visão nativa ou ao Vision Bridge) trafegam diretamente pelos endpoints autorizados da NVIDIA escolhidos por você (`build.nvidia.com` no Playground ou `integrate.api.nvidia.com` / `ai.api.nvidia.com` via `NVIDIA_API_KEY*`).
-- O Novidia não possui servidor de nuvem próprio, não coleta telemetria externa e não deve ter sua porta local exposta à internet.
+- O Ivvo não possui servidor de nuvem próprio, não coleta telemetria externa e não deve ter sua porta local exposta à internet.
 
 Para relatar vulnerabilidades, consulte [SECURITY.md](../SECURITY.pt-BR.md).

@@ -1,4 +1,4 @@
-//! Erros compartilhados do crate `novidia-team`.
+//! Erros compartilhados do crate `ivvo-team`.
 //!
 //! Todos os módulos públicos devolvem [`TeamError`]; a biblioteca nunca usa
 //! `unwrap()`/`expect()` e sempre propaga a causa original.

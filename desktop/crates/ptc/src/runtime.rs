@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use novidia_tools::{ApprovalPolicy, ToolContext};
+use ivvo_tools::{ApprovalPolicy, ToolContext};
 
 use crate::bindings::HostBindings;
 use crate::evaluator::{EvalContext, eval_block};

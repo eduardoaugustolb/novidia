@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use novidia_skill::{
+use ivvo_skill::{
     SkillError, SkillManager, SkillManagerConfig, SkillScope, extract_catalog_block,
     extract_catalog_entries, interpolate_arguments, invocation_prompt, parse_skill_file,
     render_catalog_block, render_catalog_system_prompt,
@@ -24,7 +24,7 @@ impl TempDir {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "novidia-skill-{label}-{}-{unique}",
+            "ivvo-skill-{label}-{}-{unique}",
             std::process::id()
         ));
         std::fs::create_dir_all(&path).expect("create temp dir");
@@ -64,7 +64,7 @@ fn parses_yaml_frontmatter_and_ignores_unknown_fields() {
         "Demonstrates the skill frontmatter and progressive loading."
     );
     assert_eq!(skill.version.as_deref(), Some("1.2.0"));
-    assert_eq!(skill.author.as_deref(), Some("NOVIDIA"));
+    assert_eq!(skill.author.as_deref(), Some("Ivvo"));
     assert_eq!(skill.license.as_deref(), Some("MIT"));
     assert_eq!(skill.tags, vec!["demo", "docs"]);
     assert_eq!(skill.allowed_tools, vec!["read", "search"]);
@@ -150,7 +150,7 @@ async fn applies_global_project_and_explicit_precedence() {
         manager
             .reports()
             .iter()
-            .any(|report| report.kind == novidia_skill::SkillErrorKind::Duplicate),
+            .any(|report| report.kind == ivvo_skill::SkillErrorKind::Duplicate),
         "shadowed definitions should be reported"
     );
 }
@@ -194,7 +194,7 @@ async fn catalog_supports_lookup_search_tags_removal_and_refresh() {
         manager
             .reports()
             .iter()
-            .any(|report| report.kind == novidia_skill::SkillErrorKind::Validation)
+            .any(|report| report.kind == ivvo_skill::SkillErrorKind::Validation)
     );
 
     assert!(manager.remove("alpha-tool").is_some());
@@ -258,7 +258,7 @@ fn renders_catalog_and_extracts_it_from_a_system_prompt() {
     let extracted = extract_catalog_block(&prompt).expect("catalog block in prompt");
     assert_eq!(extracted, block);
     assert_eq!(
-        novidia_skill::extract_catalog_entries_from_prompt(&prompt).len(),
+        ivvo_skill::extract_catalog_entries_from_prompt(&prompt).len(),
         2
     );
 }

@@ -1,6 +1,6 @@
 use std::fs;
 
-use novidia_context_tools::{ContextInjector, ContextRuntime, InstructionConfig};
+use ivvo_context_tools::{ContextInjector, ContextRuntime, InstructionConfig};
 
 fn runtime(root: &std::path::Path) -> ContextRuntime {
     ContextRuntime::new(root.to_path_buf())

@@ -1,12 +1,12 @@
 use std::path::Path;
 
-use novidia_workspace::AttachmentStore;
-use novidia_workspace::DeliverableStore;
-use novidia_workspace::attachment::AttachmentOrigin;
-use novidia_workspace::deliverable::DeliverableStatus;
-use novidia_workspace::document::{Document, DocumentContent, SearchOptions};
-use novidia_workspace::error::WorkspaceError;
-use novidia_workspace::workspace::Workspace;
+use ivvo_workspace::AttachmentStore;
+use ivvo_workspace::DeliverableStore;
+use ivvo_workspace::attachment::AttachmentOrigin;
+use ivvo_workspace::deliverable::DeliverableStatus;
+use ivvo_workspace::document::{Document, DocumentContent, SearchOptions};
+use ivvo_workspace::error::WorkspaceError;
+use ivvo_workspace::workspace::Workspace;
 use serde_json::json;
 
 #[tokio::test]
@@ -458,7 +458,7 @@ async fn attachments_render_with_budget_and_enforce_quota() {
         .await
         .expect("save binary");
 
-    let budget = novidia_workspace::AttachmentBudget {
+    let budget = ivvo_workspace::AttachmentBudget {
         max_inline_chars: 100,
         preview_head_chars: 40,
         preview_tail_chars: 20,

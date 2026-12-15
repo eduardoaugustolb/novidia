@@ -850,7 +850,7 @@ impl SettingsPaths {
         }
     }
 
-    /// The default layout under the user's harness home (`~/.novidia`).
+    /// The default layout under the user's harness home (`~/.ivvo`).
     pub fn default_home() -> Result<Self> {
         let home = dirs::home_dir()
             .ok_or_else(|| {
@@ -858,9 +858,8 @@ impl SettingsPaths {
                     "settings.home",
                     "the user home directory could not be resolved",
                 )
-            })?
-            .join(".novidia");
-        Ok(Self::for_home(home))
+            })?;
+        Ok(Self::for_home(ivvo_paths::dot_dir(home)))
     }
 
     /// Sets the profile document.

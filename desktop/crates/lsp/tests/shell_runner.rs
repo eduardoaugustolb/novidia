@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use novidia_lsp::{ApprovalGate, ShellError, ShellRequest, ShellRunner};
+use ivvo_lsp::{ApprovalGate, ShellError, ShellRequest, ShellRunner};
 
 struct Deny;
 
@@ -16,12 +16,12 @@ impl ApprovalGate for Deny {
 
 #[tokio::test]
 async fn captures_stdout_stderr_environment_and_exit_code() {
-    let runner = ShellRunner::new(Arc::new(novidia_lsp::AllowAll));
+    let runner = ShellRunner::new(Arc::new(ivvo_lsp::AllowAll));
     let mut environment = HashMap::new();
-    environment.insert("NOVIDIA_TEST".into(), "present".into());
+    environment.insert("IVVO_TEST".into(), "present".into());
     let result = runner
         .execute(ShellRequest {
-            command: "printf '%s|%s' \"$NOVIDIA_TEST\" \"$2\"; printf error >&2; exit 7".into(),
+            command: "printf '%s|%s' \"$IVVO_TEST\" \"$2\"; printf error >&2; exit 7".into(),
             working_directory: None,
             environment,
             timeout: Duration::from_secs(2),
@@ -36,7 +36,7 @@ async fn captures_stdout_stderr_environment_and_exit_code() {
 
 #[tokio::test]
 async fn kills_commands_after_the_timeout() {
-    let runner = ShellRunner::new(Arc::new(novidia_lsp::AllowAll));
+    let runner = ShellRunner::new(Arc::new(ivvo_lsp::AllowAll));
     let result = runner
         .execute(ShellRequest {
             command: "printf started; sleep 30".into(),

@@ -1,7 +1,7 @@
-//! Executor padrão: roda o script no grafo de etapas do `novidia-team`.
+//! Executor padrão: roda o script no grafo de etapas do `ivvo-team`.
 //!
 //! O script do modelo é um documento JSON com fases e etapas. O documento é
-//! traduzido para [`novidia_team::workflow::Workflow`] e executado pelo
+//! traduzido para [`ivvo_team::workflow::Workflow`] e executado pelo
 //! executor de etapas do runtime; o resultado da execução vira o resultado
 //! estruturado da tool.
 
@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use novidia_agent::{CancellationToken, ToolContext, ToolRegistry};
-use novidia_team::cancel::CancelToken;
-use novidia_team::context::ContextItem;
-use novidia_team::subagent::{SubagentOutput, SubagentRequest, SubagentRunner};
-use novidia_team::workflow::{
+use ivvo_agent::{CancellationToken, ToolContext, ToolRegistry};
+use ivvo_team::cancel::CancelToken;
+use ivvo_team::context::ContextItem;
+use ivvo_team::subagent::{SubagentOutput, SubagentRequest, SubagentRunner};
+use ivvo_team::workflow::{
     StepKind, StepOutput, StepStatus as TeamStepStatus, Workflow, WorkflowContext,
     WorkflowExecutor as TeamStepExecutor, WorkflowStatus, WorkflowStep,
 };
@@ -97,7 +97,7 @@ struct ReturnSelection {
     step: String,
 }
 
-/// Executor que roda o script no grafo de etapas do `novidia-team`.
+/// Executor que roda o script no grafo de etapas do `ivvo-team`.
 pub struct TeamWorkflowExecutor {
     steps: Arc<dyn TeamStepExecutor>,
 }
@@ -192,7 +192,7 @@ fn parse_document(script: &str) -> Result<ScriptDocument, WorkflowError> {
     })
 }
 
-/// Traduz o documento para o grafo de etapas do `novidia-team`.
+/// Traduz o documento para o grafo de etapas do `ivvo-team`.
 ///
 /// O `args` da chamada entra como uma linha de contexto no prompt de cada
 /// etapa de agente, para que o script receba a entrada do modelo.
@@ -260,10 +260,10 @@ fn build_workflow(
     Ok(workflow)
 }
 
-/// Traduz o relatório do `novidia-team` para o resultado da tool.
+/// Traduz o relatório do `ivvo-team` para o resultado da tool.
 fn build_outcome(
     document: &ScriptDocument,
-    report: &novidia_team::workflow::WorkflowReport,
+    report: &ivvo_team::workflow::WorkflowReport,
 ) -> WorkflowOutcome {
     let mut agents_started = 0usize;
     let mut phases = Vec::new();
@@ -337,7 +337,7 @@ fn map_step_status(status: TeamStepStatus) -> StepStatus {
 
 fn select_value(
     document: &ScriptDocument,
-    report: &novidia_team::workflow::WorkflowReport,
+    report: &ivvo_team::workflow::WorkflowReport,
 ) -> Value {
     if let Some(selection) = &document.return_step
         && let Some(entry) = report.step(&selection.step)
@@ -355,7 +355,7 @@ fn select_value(
 }
 
 /// Executor de etapas que delega as etapas de agente a um
-/// [`novidia_team::SubagentRunner`] e as etapas de tool ao registro de tools
+/// [`ivvo_team::SubagentRunner`] e as etapas de tool ao registro de tools
 /// do agente.
 pub struct SubagentWorkflowExecutor {
     runner: Arc<dyn SubagentRunner>,
@@ -385,7 +385,7 @@ impl TeamStepExecutor for SubagentWorkflowExecutor {
         &self,
         step: &WorkflowStep,
         _context: &WorkflowContext,
-    ) -> Result<StepOutput, novidia_team::TeamError> {
+    ) -> Result<StepOutput, ivvo_team::TeamError> {
         match &step.kind {
             StepKind::Agent { role, prompt } => {
                 let request = SubagentRequest {
@@ -411,13 +411,13 @@ impl TeamStepExecutor for SubagentWorkflowExecutor {
                 arguments,
             } => {
                 let tool = self.tools.get(name).ok_or_else(|| {
-                    novidia_team::TeamError::Execution(format!("unknown tool \"{name}\""))
+                    ivvo_team::TeamError::Execution(format!("unknown tool \"{name}\""))
                 })?;
                 let context = ToolContext::new(step.id.clone(), CancellationToken::new());
                 let output = tool
                     .execute(arguments.clone(), context)
                     .await
-                    .map_err(|error| novidia_team::TeamError::Execution(error.message))?;
+                    .map_err(|error| ivvo_team::TeamError::Execution(error.message))?;
                 let value = if output.metadata.is_empty() {
                     json!(render_text(&output.content))
                 } else {
@@ -425,18 +425,18 @@ impl TeamStepExecutor for SubagentWorkflowExecutor {
                 };
                 Ok(StepOutput::value(value))
             }
-            StepKind::Branch { .. } => Err(novidia_team::TeamError::Execution(
+            StepKind::Branch { .. } => Err(ivvo_team::TeamError::Execution(
                 "branch steps are not supported by the subagent executor".to_owned(),
             )),
         }
     }
 }
 
-fn render_text(content: &[novidia_agent::ContentBlock]) -> String {
+fn render_text(content: &[ivvo_agent::ContentBlock]) -> String {
     content
         .iter()
         .filter_map(|block| match block {
-            novidia_agent::ContentBlock::Text { text } => Some(text.as_str()),
+            ivvo_agent::ContentBlock::Text { text } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()

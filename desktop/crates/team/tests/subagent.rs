@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use novidia_team::{
+use ivvo_team::{
     AgentId, CancelToken, ContextItem, ContextItemKind, Subagent, SubagentOutput, SubagentRegistry,
     SubagentRequest, SubagentRunner, SubagentSpec, SubagentStatus,
 };
@@ -15,7 +15,7 @@ impl SubagentRunner for RecordingRunner {
     async fn run(
         &self,
         request: SubagentRequest,
-    ) -> Result<SubagentOutput, novidia_team::TeamError> {
+    ) -> Result<SubagentOutput, ivvo_team::TeamError> {
         let name = request.name.clone();
         self.seen.lock().expect("lock").push(request);
         Ok(SubagentOutput {
@@ -33,9 +33,9 @@ impl SubagentRunner for WaitingRunner {
     async fn run(
         &self,
         request: SubagentRequest,
-    ) -> Result<SubagentOutput, novidia_team::TeamError> {
+    ) -> Result<SubagentOutput, ivvo_team::TeamError> {
         request.cancel.cancelled().await;
-        Err(novidia_team::TeamError::Cancelled)
+        Err(ivvo_team::TeamError::Cancelled)
     }
 }
 
@@ -46,7 +46,7 @@ impl SubagentRunner for StructuredRunner {
     async fn run(
         &self,
         _request: SubagentRequest,
-    ) -> Result<SubagentOutput, novidia_team::TeamError> {
+    ) -> Result<SubagentOutput, ivvo_team::TeamError> {
         Ok(SubagentOutput {
             text: "pronto".into(),
             structured: Some(serde_json::json!({"resposta": "ok"})),
@@ -134,7 +134,7 @@ async fn subagent_can_be_cancelled() {
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     subagent.cancel();
     let error = subagent.join().await.expect_err("execução cancelada");
-    assert!(matches!(error, novidia_team::TeamError::Cancelled));
+    assert!(matches!(error, ivvo_team::TeamError::Cancelled));
     assert_eq!(subagent.status(), SubagentStatus::Cancelled);
 }
 
@@ -176,7 +176,7 @@ async fn invalid_structured_output_is_rejected() {
     let error = subagent.join().await.expect_err("saída inválida");
     assert!(matches!(
         error,
-        novidia_team::TeamError::InvalidStructuredOutput(_)
+        ivvo_team::TeamError::InvalidStructuredOutput(_)
     ));
 }
 

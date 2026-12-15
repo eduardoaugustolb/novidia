@@ -1,5 +1,5 @@
-//! `novidia-context-tools` — contexto de tempo e instruções de workspace do
-//! NOVIDIA Harness.
+//! `ivvo-context-tools` — contexto de tempo e instruções de workspace do
+//! Ivvo Harness.
 //!
 //! Este crate porta dois plugins do harness original (TypeScript):
 //!
@@ -9,7 +9,7 @@
 //!   (`AGENTS.local.md`, `CLAUDE.local.md`) ao longo da árvore do workspace e
 //!   injeta essas instruções no prompt do modelo.
 //!
-//! ## Integração com o `novidia-runtime`
+//! ## Integração com o `ivvo-runtime`
 //!
 //! O runtime cria um [`ContextRuntime`] por sessão (ou por workspace) e o usa
 //! em dois pontos:
@@ -18,7 +18,7 @@
 //!    [`ContextRuntime::build_system_context`] (ou, separadamente,
 //!    [`ContextRuntime::time_context`] e
 //!    [`ContextRuntime::agent_instructions`]) e convertendo os blocos
-//!    resultantes em itens do `novidia-team` com
+//!    resultantes em itens do `ivvo-team` com
 //!    [`ContextBlock::into_context_item`];
 //! 2. antes de cada requisição ao modelo, chamando
 //!    [`ContextRuntime::time_context`] novamente, para que a leitura do
@@ -28,7 +28,7 @@
 //!
 //! ```no_run
 //! # use std::path::PathBuf;
-//! # use novidia_context_tools::ContextRuntime;
+//! # use ivvo_context_tools::ContextRuntime;
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let runtime = ContextRuntime::new(PathBuf::from("/workspace/projeto"));
 //! let blocks = runtime.build_system_context().await?;
@@ -40,15 +40,15 @@
 //! # }
 //! ```
 //!
-//! O crate não depende do `novidia-runtime` (que o usa), apenas de
-//! `novidia-agent` (tipos de mensagem) e `novidia-team` (montagem de
+//! O crate não depende do `ivvo-runtime` (que o usa), apenas de
+//! `ivvo-agent` (tipos de mensagem) e `ivvo-team` (montagem de
 //! contexto), o que mantém a direção de dependência correta.
 
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Local, Offset};
-use novidia_team::context::{ContextBuilder, ContextItem};
+use ivvo_team::context::{ContextBuilder, ContextItem};
 
 pub mod block;
 pub mod error;
@@ -63,7 +63,7 @@ pub use instructions::{
 };
 pub use time::{TimeContextConfig, format_duration, format_timestamp};
 
-/// Superfície assíncrona de contexto que o `novidia-runtime` pode consumir.
+/// Superfície assíncrona de contexto que o `ivvo-runtime` pode consumir.
 ///
 /// O runtime registra uma implementação própria (ou a fornecida por este
 /// crate) e a chama ao montar o prompt, sem conhecer o crate concreto.
@@ -157,7 +157,7 @@ impl ContextRuntime {
             duration
         );
 
-        ContextBlock::new(novidia_team::context::ContextItemKind::Other, content)
+        ContextBlock::new(ivvo_team::context::ContextItemKind::Other, content)
             .with_label("time-context")
             .with_metadata(serde_json::json!({
                 "timestamp": now.to_rfc3339(),
@@ -185,7 +185,7 @@ impl ContextRuntime {
                     instruction.display_path, instruction.content
                 );
                 ContextBlock::new(
-                    novidia_team::context::ContextItemKind::ProjectInstruction,
+                    ivvo_team::context::ContextItemKind::ProjectInstruction,
                     content,
                 )
                 .with_label(format!("instructions:{}", instruction.display_path))
@@ -208,7 +208,7 @@ impl ContextRuntime {
         Ok(blocks)
     }
 
-    /// Junta os blocos em um [`ContextBuilder`] do `novidia-team`.
+    /// Junta os blocos em um [`ContextBuilder`] do `ivvo-team`.
     ///
     /// O bloco de tempo entra como item comum; as instruções entram como
     /// `ProjectInstruction`, que o `ContextBuilder` preserva por prioridade.
@@ -221,7 +221,7 @@ impl ContextRuntime {
         builder
     }
 
-    /// Converte os blocos diretamente em itens do `novidia-team`.
+    /// Converte os blocos diretamente em itens do `ivvo-team`.
     #[must_use]
     pub fn blocks_into_items(blocks: Vec<ContextBlock>) -> Vec<ContextItem> {
         blocks

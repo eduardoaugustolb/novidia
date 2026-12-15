@@ -5,7 +5,7 @@
 //! mensagens, cada uma truncada, e a contagem do que foi omitido.
 
 use async_trait::async_trait;
-use novidia_agent::{ChatMessage, Role};
+use ivvo_agent::{ChatMessage, Role};
 
 use crate::compactor::{CompactionError, Summarizer};
 

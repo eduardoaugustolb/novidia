@@ -1,19 +1,20 @@
 [package]
-name = "novidia-backend"
+name = "ivvo-backend"
 version = "0.1.0"
 edition = "2021"
-description = "Backend Novidia em Rust (proxy NVIDIA Playground/OpenAI-compatible)"
+description = "Backend Ivvo em Rust (proxy NVIDIA Playground/OpenAI-compatible)"
 license = "MIT"
 
 [[bin]]
-name = "novidia-backend"
+name = "ivvo-backend"
 path = "src/main.rs"
 
 [lib]
-name = "novidia_backend"
+name = "ivvo_backend"
 path = "src/lib.rs"
 
 [dependencies]
+ivvo-paths = { path = "../desktop/crates/paths" }
 anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws", "macros"] }

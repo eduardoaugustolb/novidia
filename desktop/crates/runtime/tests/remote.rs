@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use novidia_jobs::JobRegistry;
-use novidia_remote::{RemoteRegistry, RemoteRequest};
-use novidia_runtime::remote::remote_registry;
-use novidia_runtime::session::{CancellationRegistry, StoreSessionProvider};
-use novidia_session::SessionStore;
+use ivvo_jobs::JobRegistry;
+use ivvo_remote::{RemoteRegistry, RemoteRequest};
+use ivvo_runtime::remote::remote_registry;
+use ivvo_runtime::session::{CancellationRegistry, StoreSessionProvider};
+use ivvo_session::SessionStore;
 use serde_json::json;
 
 #[tokio::test]

@@ -6,12 +6,12 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use novidia_host::{CREDENTIAL_HEADER, HOST_PROTOCOL_VERSION, HostIdentity};
-use novidia_runtime::EndpointFile;
+use ivvo_host::{CREDENTIAL_HEADER, HOST_PROTOCOL_VERSION, HostIdentity};
+use ivvo_runtime::EndpointFile;
 use serde::Serialize;
 
 use crate::api::{BackendInfo, discover_backend_info, discover_origin, is_loopback_http_url};
-use crate::daemon::{INTERNAL_HOST_FLAG, READY_LINE_PREFIX, default_novidia_home};
+use crate::daemon::{INTERNAL_HOST_FLAG, READY_LINE_PREFIX, default_ivvo_home};
 use crate::host::Endpoint;
 use crate::projects::ProjectRegistry;
 
@@ -23,7 +23,7 @@ const UNIFIED_STARTUP_TIMEOUT: Duration = Duration::from_secs(6);
 /// Origem da conexão com o backend local.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendOwnership {
-    /// Conectado a um host/backend pré-existente (ex.: backend unificado `127.0.0.1:8788`, `novidia serve` ou outra janela).
+    /// Conectado a um host/backend pré-existente (ex.: backend unificado `127.0.0.1:8788`, `ivvo serve` ou outra janela).
     Attached,
     /// Host iniciado e supervisionado diretamente por esta janela.
     Managed,
@@ -82,23 +82,24 @@ pub struct BackendConfig {
     pub model: Option<String>,
     pub host_bin: Option<PathBuf>,
     pub auto_start_unified: bool,
+    pub attach_unified: bool,
 }
 
 impl Default for BackendConfig {
     fn default() -> Self {
         let workspace = ProjectRegistry::load_default().active_workspace();
-        let home = default_novidia_home(&workspace);
-        let profile = std::env::var("NOVIDIA_PROFILE")
+        let home = default_ivvo_home(&workspace);
+        let profile = ivvo_paths::var("IVVO_PROFILE")
             .ok()
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| "default".to_string());
-        let model = std::env::var("NOVIDIA_MODEL")
+        let model = ivvo_paths::var("IVVO_MODEL")
             .ok()
             .filter(|v| !v.trim().is_empty());
-        let host_bin = std::env::var_os("NOVIDIA_HOST_BIN")
+        let host_bin = ivvo_paths::var_os("IVVO_HOST_BIN")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
-        let auto_start_disabled = std::env::var("NOVIDIA_AUTO_START_BACKEND")
+        let auto_start_disabled = ivvo_paths::var("IVVO_AUTO_START_BACKEND")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"));
         Self {
@@ -109,6 +110,7 @@ impl Default for BackendConfig {
             model,
             host_bin,
             auto_start_unified: !auto_start_disabled && find_unified_backend_binary().is_some(),
+            attach_unified: true,
         }
     }
 }
@@ -230,20 +232,20 @@ impl BackendManager {
     }
 
     /// Garante que há um host saudável disponível:
-    /// 1. `NOVIDIA_HOST_URL` explícito;
+    /// 1. `IVVO_HOST_URL` explícito;
     /// 2. Filho `--internal-host` já gerenciado vivo;
     /// 3. Backend unificado local (`127.0.0.1:8788` / `backend.json` / `supervisor.json`);
-    /// 4. Host local em `$NOVIDIA_HOME/host.json`;
-    /// 5. Auto-start do binário do backend Rust (`novidia-backend serve`, quando habilitado e disponível);
+    /// 4. Host local em `$IVVO_HOME/host.json`;
+    /// 5. Auto-start do binário do backend Rust (`ivvo-backend serve`, quando habilitado e disponível);
     /// 6. Fallback limpo para `--internal-host` gerenciado.
     pub fn ensure_connected(&self) -> Result<(Endpoint, BackendOwnership, HostIdentity), String> {
-        if let Ok(url) = std::env::var("NOVIDIA_HOST_URL")
+        if let Ok(url) = ivvo_paths::var("IVVO_HOST_URL")
             && !url.trim().is_empty()
         {
             self.set_unified_origin(None);
             let endpoint = Endpoint {
                 base: url.trim().to_string(),
-                token: std::env::var("NOVIDIA_HOST_TOKEN").ok(),
+                token: ivvo_paths::var("IVVO_HOST_TOKEN").ok(),
                 pid: None,
                 instance_id: None,
             };
@@ -356,7 +358,7 @@ impl BackendManager {
 
         if let Some(instance_id) = managed.endpoint.instance_id.as_deref() {
             let endpoint_path = self.config.home.join("host.json");
-            novidia_runtime::Harness::remove_endpoint_if_owned(&endpoint_path, instance_id);
+            ivvo_runtime::Harness::remove_endpoint_if_owned(&endpoint_path, instance_id);
         }
     }
 
@@ -386,6 +388,9 @@ impl BackendManager {
     }
 
     fn try_attach_unified_backend(&self) -> Option<(Endpoint, BackendOwnership, HostIdentity)> {
+        if !self.config.attach_unified {
+            return None;
+        }
         for origin in self.unified_candidates() {
             if let Some(connected) = self.probe_unified_origin(&origin) {
                 return Some(connected);
@@ -436,17 +441,17 @@ impl BackendManager {
         command.arg("serve");
         // O desktop deve usar todos os perfis locais e chaves de API já
         // configurados, como no backend de desenvolvimento. Pode ser desligado
-        // com NOVIDIA_BACKEND_ALL_ACCOUNTS=0 / NOVIDIA_BACKEND_NVIDIA_API=0.
-        if env_flag("NOVIDIA_BACKEND_ALL_ACCOUNTS", true) {
+        // com IVVO_BACKEND_ALL_ACCOUNTS=0 / IVVO_BACKEND_NVIDIA_API=0.
+        if env_flag("IVVO_BACKEND_ALL_ACCOUNTS", true) {
             command.arg("--all-accounts");
         }
-        if env_flag("NOVIDIA_BACKEND_NVIDIA_API", true) {
+        if env_flag("IVVO_BACKEND_NVIDIA_API", true) {
             command.arg("--nvidia-api");
         }
         command
             .current_dir(&repo_root)
-            .env("NOVIDIA_HOME", &self.config.home)
-            .env("NOVIDIA_BACKEND_DIR", &repo_root)
+            .env("IVVO_HOME", &self.config.home)
+            .env("IVVO_BACKEND_DIR", &repo_root)
             .stdin(Stdio::null());
         if let Some(out) = stdout_file {
             command.stdout(Stdio::from(out));
@@ -677,7 +682,7 @@ impl Drop for BackendManager {
 
 /// Lê um interruptor booleano do ambiente, com padrão quando ausente.
 fn env_flag(name: &str, default: bool) -> bool {
-    match std::env::var(name) {
+    match ivvo_paths::var(name) {
         Ok(value) => !matches!(
             value.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "off" | "no" | "nao" | "não"
@@ -687,19 +692,19 @@ fn env_flag(name: &str, default: bool) -> bool {
 }
 
 /// Binário do backend unificado (Rust) dentro de uma raiz conhecida:
-/// layout instalado (`bin/novidia-backend`) ou build local do repo
-/// (`backend/target/{debug,release}/novidia-backend`).
+/// layout instalado (`bin/ivvo-backend`) ou build local do repo
+/// (`backend/target/{debug,release}/ivvo-backend`).
 fn backend_binary_in(root: &Path) -> Option<PathBuf> {
     for candidate in [
-        root.join("bin").join("novidia-backend"),
+        root.join("bin").join("ivvo-backend"),
         root.join("backend")
             .join("target")
             .join("debug")
-            .join("novidia-backend"),
+            .join("ivvo-backend"),
         root.join("backend")
             .join("target")
             .join("release")
-            .join("novidia-backend"),
+            .join("ivvo-backend"),
     ] {
         if candidate.is_file() {
             return Some(candidate);
@@ -709,7 +714,7 @@ fn backend_binary_in(root: &Path) -> Option<PathBuf> {
 }
 
 fn find_unified_backend_binary() -> Option<(PathBuf, PathBuf)> {
-    if let Some(path) = std::env::var_os("NOVIDIA_BACKEND_BIN").filter(|v| !v.is_empty()) {
+    if let Some(path) = ivvo_paths::var_os("IVVO_BACKEND_BIN").filter(|v| !v.is_empty()) {
         let candidate = PathBuf::from(path);
         if candidate.is_file() {
             let workdir = backend_workdir_for(&candidate);
@@ -718,7 +723,7 @@ fn find_unified_backend_binary() -> Option<(PathBuf, PathBuf)> {
     }
 
     let mut roots = Vec::new();
-    if let Some(dir) = std::env::var_os("NOVIDIA_BACKEND_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = ivvo_paths::var_os("IVVO_BACKEND_DIR").filter(|v| !v.is_empty()) {
         roots.push(PathBuf::from(dir));
     }
     if let Ok(cwd) = std::env::current_dir() {
@@ -737,13 +742,13 @@ fn find_unified_backend_binary() -> Option<(PathBuf, PathBuf)> {
         }
     }
     if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        roots.push(PathBuf::from(xdg_data).join("novidia").join("backend"));
+        roots.push(PathBuf::from(xdg_data).join("ivvo").join("backend"));
     } else if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
         roots.push(
             PathBuf::from(home)
                 .join(".local")
                 .join("share")
-                .join("novidia")
+                .join("ivvo")
                 .join("backend"),
         );
     }
@@ -755,7 +760,7 @@ fn find_unified_backend_binary() -> Option<(PathBuf, PathBuf)> {
 
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            for name in ["novidia-backend", "novidia-backend"] {
+            for name in ["ivvo-backend", "ivvo-backend"] {
                 let candidate = dir.join(name);
                 if candidate.is_file() {
                     let workdir = backend_workdir_for(&candidate);
@@ -768,8 +773,8 @@ fn find_unified_backend_binary() -> Option<(PathBuf, PathBuf)> {
 }
 
 /// Diretório de trabalho do backend a partir do caminho do binário:
-/// `…/bin/novidia-backend` → `…`; `…/backend/target/<perfil>/…` → raiz
-/// do repo; demais casos → `NOVIDIA_BACKEND_DIR` ou o cwd atual.
+/// `…/bin/ivvo-backend` → `…`; `…/backend/target/<perfil>/…` → raiz
+/// do repo; demais casos → `IVVO_BACKEND_DIR` ou o cwd atual.
 fn backend_workdir_for(binary: &Path) -> PathBuf {
     if let Some(parent) = binary.parent() {
         if let Some(grandparent) = parent.parent() {
@@ -784,7 +789,7 @@ fn backend_workdir_for(binary: &Path) -> PathBuf {
             }
         }
     }
-    if let Some(dir) = std::env::var_os("NOVIDIA_BACKEND_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = ivvo_paths::var_os("IVVO_BACKEND_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir);
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
@@ -935,32 +940,32 @@ fn acquire_host_lock(home: &Path) -> Result<HostLockGuard, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use novidia_host::{Host, HostConfig, HostDependencies};
+    use ivvo_host::{Host, HostConfig, HostDependencies};
 
     #[test]
     fn descobre_binario_rust_no_layout_instalado_e_no_build_local() {
-        let dir = std::env::temp_dir().join(format!("novidia-backend-bin-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ivvo-backend-bin-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).expect("cria bin");
-        std::fs::write(dir.join("bin").join("novidia-backend"), b"fake").expect("escreve binário");
-        assert_eq!(backend_binary_in(&dir), Some(dir.join("bin").join("novidia-backend")));
-        assert_eq!(backend_workdir_for(&dir.join("bin").join("novidia-backend")), dir);
+        std::fs::write(dir.join("bin").join("ivvo-backend"), b"fake").expect("escreve binário");
+        assert_eq!(backend_binary_in(&dir), Some(dir.join("bin").join("ivvo-backend")));
+        assert_eq!(backend_workdir_for(&dir.join("bin").join("ivvo-backend")), dir);
 
         let repo = dir.join("repo");
         let debug = repo.join("backend").join("target").join("debug");
         std::fs::create_dir_all(&debug).expect("cria target debug");
-        std::fs::write(debug.join("novidia-backend"), b"fake").expect("escreve binário");
+        std::fs::write(debug.join("ivvo-backend"), b"fake").expect("escreve binário");
         assert_eq!(
             backend_binary_in(&repo),
-            Some(repo.join("backend").join("target").join("debug").join("novidia-backend"))
+            Some(repo.join("backend").join("target").join("debug").join("ivvo-backend"))
         );
-        assert_eq!(backend_workdir_for(&debug.join("novidia-backend")), repo);
+        assert_eq!(backend_workdir_for(&debug.join("ivvo-backend")), repo);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn parses_ready_line_with_full_endpoint_file() {
-        let raw = r#"NOVIDIA_HOST_READY:{"url":"http://127.0.0.1:8798","token":"abc","pid":1234,"instanceId":"inst-1","protocolVersion":1,"startedAt":"2026-12-07T00:00:00Z"}"#;
+        let raw = r#"IVVO_HOST_READY:{"url":"http://127.0.0.1:8798","token":"abc","pid":1234,"instanceId":"inst-1","protocolVersion":1,"startedAt":"2026-12-07T00:00:00Z"}"#;
         let parsed = parse_ready_line(raw).expect("deveria parsear ready line");
         assert_eq!(parsed.url, "http://127.0.0.1:8798");
         assert_eq!(parsed.token, "abc");
@@ -972,7 +977,7 @@ mod tests {
     #[test]
     fn attaches_to_live_host_from_endpoint_file_and_preserves_it_on_shutdown() {
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        let dir = std::env::temp_dir().join(format!("novidia-backend-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ivvo-backend-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("cria temp dir");
 
@@ -1010,6 +1015,7 @@ mod tests {
             model: None,
             host_bin: None,
             auto_start_unified: false,
+            attach_unified: false,
         });
 
         let (connected, ownership, identity) = manager
@@ -1034,7 +1040,7 @@ mod tests {
     #[test]
     fn rejects_stale_endpoint_file_cleanly() {
         let dir =
-            std::env::temp_dir().join(format!("novidia-backend-stale-{}", std::process::id()));
+            std::env::temp_dir().join(format!("ivvo-backend-stale-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("cria temp dir");
 
@@ -1060,6 +1066,7 @@ mod tests {
             model: None,
             host_bin: None,
             auto_start_unified: false,
+            attach_unified: false,
         });
         assert!(manager.try_attach_endpoint_file().is_none());
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,7 +1,7 @@
 use std::fs;
 
-use novidia_boot::market::PluginMarket;
-use novidia_boot::plugin::PluginManager;
+use ivvo_boot::market::PluginMarket;
+use ivvo_boot::plugin::PluginManager;
 use tempfile::TempDir;
 
 fn market(root: &TempDir) -> PluginMarket {

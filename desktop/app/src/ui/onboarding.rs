@@ -305,7 +305,7 @@ fn step_welcome() -> Div {
         (
             IconKind::Bolt,
             "Agente & Ferramentas",
-            "Converse com modelos NVIDIA, revise planos e aprove ações com segurança.",
+            "Converse com o Ivvo, revise planos e aprove ações no seu projeto.",
             0.0_f32,
         ),
         (
@@ -336,7 +336,7 @@ fn step_welcome() -> Div {
                         .text_xl()
                         .font_weight(FontWeight::BOLD)
                         .text_color(p.label_primary)
-                        .child("Bem-vindo ao NOVIDIA"),
+                        .child("Bem-vindo ao Ivvo"),
                 )
                 .child(
                     div()
@@ -773,7 +773,7 @@ fn step_model_and_connection(app: &Playground, cx: &mut Context<Playground>) -> 
     let mut choices = div().flex().flex_col().gap(px(6.)).child(choice_card(
         "onboarding-model-auto",
         "Automático (recomendado)",
-        "Usa o roteamento padrão do proxy NVIDIA",
+        "Usa o roteamento padrão do Ivvo",
         selected_id.is_none(),
         None,
         cx.listener(|app, _event, _window, cx| {
@@ -827,7 +827,7 @@ fn step_model_and_connection(app: &Playground, cx: &mut Context<Playground>) -> 
             div()
                 .flex()
                 .gap(px(10.))
-                .child(status_pill("Proxy NVIDIA", app.online))
+                .child(status_pill("Backend Ivvo", app.online))
                 .child(status_pill("Host do agente", app.host_online)),
         )
         .child(

@@ -1,4 +1,4 @@
-//! `novidia-subagent`: subsistema de subagentes do NOVIDIA Harness.
+//! `ivvo-subagent`: subsistema de subagentes do Ivvo Harness.
 //!
 //! O crate porta o seam de delegação do `deepseek-harness`: um manager que
 //! registra filhos por id, aplica o limite de profundidade, isola o contexto
@@ -11,8 +11,8 @@
 //! ```no_run
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! use std::sync::Arc;
-//! use novidia_agent::{ChatProvider, ToolRegistry};
-//! use novidia_subagent::{
+//! use ivvo_agent::{ChatProvider, ToolRegistry};
+//! use ivvo_subagent::{
 //!     InProcessProvider, SubagentManager, SubagentOptions, register_subagent_tools,
 //! };
 //!

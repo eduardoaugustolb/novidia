@@ -1,4 +1,4 @@
-use novidia_backend::models::*;
+use ivvo_backend::models::*;
 
 #[test]
 fn registra_adapter_do_glm_e_default() {

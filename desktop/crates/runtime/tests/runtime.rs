@@ -2,11 +2,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use novidia_agent::ChatProvider;
-use novidia_agent::provider::{ChatRequest as AgentChatRequest, ProviderEvent, ToolSchema};
-use novidia_agent::types::{ChatMessage, ContentBlock, Role};
-use novidia_llm::{ChatRequest, LlmAdapter, LlmResult, ModelInfo, StreamEvent};
-use novidia_runtime::{HarnessBuilder, LlmChatProvider};
+use ivvo_agent::ChatProvider;
+use ivvo_agent::provider::{ChatRequest as AgentChatRequest, ProviderEvent, ToolSchema};
+use ivvo_agent::types::{ChatMessage, ContentBlock, Role};
+use ivvo_llm::{ChatRequest, LlmAdapter, LlmResult, ModelInfo, StreamEvent};
+use ivvo_runtime::{HarnessBuilder, LlmChatProvider};
 use serde_json::Value;
 use tempfile::tempdir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,15 +27,15 @@ impl LlmAdapter for FakeAdapter {
     async fn stream(
         &self,
         _request: ChatRequest,
-    ) -> LlmResult<novidia_llm::BoxStream<'static, StreamEvent>> {
+    ) -> LlmResult<ivvo_llm::BoxStream<'static, StreamEvent>> {
         let events = vec![
             StreamEvent::TextDelta("hello".to_owned()),
-            StreamEvent::ToolCall(novidia_llm::ToolCall::new(
+            StreamEvent::ToolCall(ivvo_llm::ToolCall::new(
                 "call-1",
                 "read_file",
                 serde_json::json!({ "file_path": "a.txt" }),
             )),
-            StreamEvent::Usage(novidia_llm::Usage::new(3, 4)),
+            StreamEvent::Usage(ivvo_llm::Usage::new(3, 4)),
             StreamEvent::Done {
                 finish_reason: Some("stop".to_owned()),
             },
@@ -94,7 +94,7 @@ async fn unloads_plugins_and_releases_registered_tools() {
     assert!(
         harness
             .registry()
-            .get::<novidia_agent::ToolRegistry>()
+            .get::<ivvo_agent::ToolRegistry>()
             .is_some()
     );
     harness
@@ -105,7 +105,7 @@ async fn unloads_plugins_and_releases_registered_tools() {
     assert!(
         harness
             .registry()
-            .get::<novidia_agent::ToolRegistry>()
+            .get::<ivvo_agent::ToolRegistry>()
             .is_none()
     );
 }
@@ -209,7 +209,7 @@ async fn serves_real_agent_events_and_applies_interactive_skills() {
 
     let session: Value = client
         .post(format!("{base_url}/sessions"))
-        .header("x-novidia-host-token", &credential)
+        .header("x-ivvo-host-token", &credential)
         .json(&serde_json::json!({ "title": "Integration", "workspace": second }))
         .send()
         .await
@@ -223,7 +223,7 @@ async fn serves_real_agent_events_and_applies_interactive_skills() {
         let catalog: Value = client
             .get(format!("{base_url}/skills"))
             .query(&[("root", workspace.to_str().expect("workspace path"))])
-            .header("x-novidia-host-token", &credential)
+            .header("x-ivvo-host-token", &credential)
             .send()
             .await
             .expect("skill catalog")
@@ -241,13 +241,13 @@ async fn serves_real_agent_events_and_applies_interactive_skills() {
 
     let events = client
         .get(format!("{base_url}/sessions/{session_id}/events"))
-        .header("x-novidia-host-token", &credential)
+        .header("x-ivvo-host-token", &credential)
         .send()
         .await
         .expect("sse response");
     let send = client
         .post(format!("{base_url}/sessions/{session_id}/messages"))
-        .header("x-novidia-host-token", &credential)
+        .header("x-ivvo-host-token", &credential)
         .json(&serde_json::json!({ "text": r#"Use $review on @"notes with spaces.md""# }))
         .send()
         .await
@@ -268,7 +268,7 @@ async fn serves_real_agent_events_and_applies_interactive_skills() {
     assert!(!first.join("project-hook.marker").exists());
     let detail: Value = client
         .get(format!("{base_url}/sessions/{session_id}"))
-        .header("x-novidia-host-token", &credential)
+        .header("x-ivvo-host-token", &credential)
         .send()
         .await
         .expect("session detail")
@@ -352,7 +352,7 @@ async fn compact_command_is_handled_by_the_runtime() {
 
     let session: Value = client
         .post(format!("{base_url}/sessions"))
-        .header("x-novidia-host-token", &credential)
+        .header("x-ivvo-host-token", &credential)
         .json(&serde_json::json!({ "title": "Compactação" }))
         .send()
         .await
@@ -364,7 +364,7 @@ async fn compact_command_is_handled_by_the_runtime() {
 
     let events = client
         .get(format!("{base_url}/sessions/{session_id}/events"))
-        .header("x-novidia-host-token", &credential)
+        .header("x-ivvo-host-token", &credential)
         .send()
         .await
         .expect("sse response");
@@ -377,7 +377,7 @@ async fn compact_command_is_handled_by_the_runtime() {
     for index in 0..4 {
         let send = client
             .post(format!("{base_url}/sessions/{session_id}/messages"))
-            .header("x-novidia-host-token", &credential)
+            .header("x-ivvo-host-token", &credential)
             .json(&serde_json::json!({ "text": format!("hello {index}") }))
             .send()
             .await
@@ -388,7 +388,7 @@ async fn compact_command_is_handled_by_the_runtime() {
 
     let send = client
         .post(format!("{base_url}/sessions/{session_id}/messages"))
-        .header("x-novidia-host-token", &credential)
+        .header("x-ivvo-host-token", &credential)
         .json(&serde_json::json!({ "text": "/compact" }))
         .send()
         .await
@@ -398,7 +398,7 @@ async fn compact_command_is_handled_by_the_runtime() {
 
     let detail: Value = client
         .get(format!("{base_url}/sessions/{session_id}"))
-        .header("x-novidia-host-token", &credential)
+        .header("x-ivvo-host-token", &credential)
         .send()
         .await
         .expect("session detail")
@@ -457,13 +457,13 @@ async fn endpoint_file_is_written_atomically_with_private_permissions_and_owned_
         assert_eq!(mode, 0o600);
     }
 
-    assert!(!novidia_runtime::Harness::remove_endpoint_if_owned(
+    assert!(!ivvo_runtime::Harness::remove_endpoint_if_owned(
         &endpoint_path,
         "other-instance"
     ));
     assert!(endpoint_path.exists());
 
-    assert!(novidia_runtime::Harness::remove_endpoint_if_owned(
+    assert!(ivvo_runtime::Harness::remove_endpoint_if_owned(
         &endpoint_path,
         &endpoint.instance_id
     ));

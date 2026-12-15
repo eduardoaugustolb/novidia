@@ -1,6 +1,6 @@
 //! Testes das projeções de estado observável.
 
-use novidia_remote::projections::{JobProjection, ProjectionRegistry, SessionProjection};
+use ivvo_remote::projections::{JobProjection, ProjectionRegistry, SessionProjection};
 use serde_json::json;
 
 #[test]

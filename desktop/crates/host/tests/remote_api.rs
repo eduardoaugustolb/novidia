@@ -4,11 +4,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use novidia_host::{
+use ivvo_host::{
     CREDENTIAL_HEADER, Host, HostConfig, HostDependencies, HostError, RemoteEventProvider,
     RemoteEventStream,
 };
-use novidia_remote::{
+use ivvo_remote::{
     RemoteClient, RemoteError, RemoteEvent, RemoteMethod, RemoteRegistry, RemoteRequest,
     RemoteResponse, RemoteSchema, RemoteService,
 };

@@ -828,7 +828,7 @@ async fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
         })?
         .as_nanos();
     let temp = parent.join(format!(
-        ".novidia-tools-{}-{unique}.tmp",
+        ".ivvo-tools-{}-{unique}.tmp",
         std::process::id()
     ));
     let mut file = match tokio::fs::OpenOptions::new()

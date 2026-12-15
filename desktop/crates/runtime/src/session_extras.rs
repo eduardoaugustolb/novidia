@@ -6,15 +6,15 @@
 
 use std::sync::Arc;
 
-use novidia_agent::ToolRegistry;
-use novidia_deliverables::DeliverablesRuntime;
-use novidia_guard_tools::{RepeatToolReminder, install_on_registry, shared};
-use novidia_interaction_tools::{AskUserTool, QuestionSink};
-use novidia_jobs::JobRegistry;
-use novidia_ptc::PtcRuntime;
-use novidia_sessionquery::{SessionQueryProvider, SessionQueryRuntime};
-use novidia_skill::SkillCatalog;
-use novidia_subagent::register_subagent_tools;
+use ivvo_agent::ToolRegistry;
+use ivvo_deliverables::DeliverablesRuntime;
+use ivvo_guard_tools::{RepeatToolReminder, install_on_registry, shared};
+use ivvo_interaction_tools::{AskUserTool, QuestionSink};
+use ivvo_jobs::JobRegistry;
+use ivvo_ptc::PtcRuntime;
+use ivvo_sessionquery::{SessionQueryProvider, SessionQueryRuntime};
+use ivvo_skill::SkillCatalog;
+use ivvo_subagent::register_subagent_tools;
 
 use crate::mcp::McpRuntime;
 use crate::schedule::ScheduleRuntime;
@@ -24,19 +24,19 @@ use crate::skills::SkillTool;
 pub fn register_job_tools(
     tools: &ToolRegistry,
     jobs: Arc<JobRegistry>,
-) -> Result<(), novidia_agent::ToolRegistryError> {
+) -> Result<(), ivvo_agent::ToolRegistryError> {
     crate::jobs::register_job_tools(tools, jobs).map(|_| ())
 }
 
 /// Registra as tools de delegação na sessão e devolve o manager de subagentes.
 pub fn register_delegation_tools(
     tools: &ToolRegistry,
-    provider: Arc<dyn novidia_agent::ChatProvider>,
+    provider: Arc<dyn ivvo_agent::ChatProvider>,
     model: &str,
     session_id: &str,
-) -> Result<novidia_subagent::SubagentManager, String> {
-    let manager = novidia_subagent::SubagentManager::new();
-    let child_provider = novidia_subagent::InProcessProvider::new(provider)
+) -> Result<ivvo_subagent::SubagentManager, String> {
+    let manager = ivvo_subagent::SubagentManager::new();
+    let child_provider = ivvo_subagent::InProcessProvider::new(provider)
         .with_tools(tools.clone())
         .with_model(model.to_owned());
     manager
@@ -58,9 +58,9 @@ pub fn register_code_tools(
     tools: &ToolRegistry,
     runtime: Arc<dyn PtcRuntime>,
     session_id: &str,
-) -> Result<(), novidia_agent::ToolRegistryError> {
-    let tool = novidia_ptc::RunCodeTool::new(runtime).with_state_owner(Some(session_id.to_owned()));
-    novidia_ptc::register_ptc_tool_with(tools, tool).map(|_| ())
+) -> Result<(), ivvo_agent::ToolRegistryError> {
+    let tool = ivvo_ptc::RunCodeTool::new(runtime).with_state_owner(Some(session_id.to_owned()));
+    ivvo_ptc::register_ptc_tool_with(tools, tool).map(|_| ())
 }
 
 /// Registra as tools dos servidores MCP conectados na sessão.

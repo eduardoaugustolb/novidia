@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use novidia_agent::{CancellationToken, ToolContext, ToolRegistry};
-use novidia_deliverables::{DeliverablesRuntime, PresentedFile};
-use novidia_host::{DeliverableProvider, ScheduleProvider};
-use novidia_runtime::deliverables::RuntimeDeliverablesProvider;
-use novidia_runtime::schedule::{RuntimeScheduleProvider, ScheduleRuntime};
-use novidia_schedule_tools::CreateScheduleRequest;
-use novidia_team::schedule::ScheduleRule;
+use ivvo_agent::{CancellationToken, ToolContext, ToolRegistry};
+use ivvo_deliverables::{DeliverablesRuntime, PresentedFile};
+use ivvo_host::{DeliverableProvider, ScheduleProvider};
+use ivvo_runtime::deliverables::RuntimeDeliverablesProvider;
+use ivvo_runtime::schedule::{RuntimeScheduleProvider, ScheduleRuntime};
+use ivvo_schedule_tools::CreateScheduleRequest;
+use ivvo_team::schedule::ScheduleRule;
 use serde_json::json;
 
 #[tokio::test]
@@ -35,8 +35,8 @@ async fn o_provider_de_agendamentos_projeta_a_tarefa_criada_na_sessao() {
     assert_eq!(item.id, created.id);
     assert_eq!(item.title, "Revisar o deploy");
     assert_eq!(item.prompt, "Confira o deploy.");
-    assert_eq!(item.status, novidia_host::ScheduleStatus::Active);
-    assert_eq!(item.rule.kind, novidia_host::ScheduleRuleKind::After);
+    assert_eq!(item.status, ivvo_host::ScheduleStatus::Active);
+    assert_eq!(item.rule.kind, ivvo_host::ScheduleRuleKind::After);
     assert_eq!(item.rule.at, None);
     assert_eq!(item.rule.after_seconds, Some(10));
     assert_eq!(item.rule.every_seconds, None);
@@ -61,9 +61,9 @@ async fn o_provider_de_agendamentos_lista_a_tarefa_pausada() {
         .await
         .expect("a tarefa deve ser criada");
     service
-        .edit(novidia_schedule_tools::EditScheduleRequest {
+        .edit(ivvo_schedule_tools::EditScheduleRequest {
             id: created.id.clone(),
-            patch: novidia_schedule_tools::SchedulePatch {
+            patch: ivvo_schedule_tools::SchedulePatch {
                 active: Some(false),
                 ..Default::default()
             },
@@ -75,7 +75,7 @@ async fn o_provider_de_agendamentos_lista_a_tarefa_pausada() {
     let items = provider.list().await.expect("a listagem deve funcionar");
 
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].status, novidia_host::ScheduleStatus::Paused);
+    assert_eq!(items[0].status, ivvo_host::ScheduleStatus::Paused);
 }
 
 #[tokio::test]

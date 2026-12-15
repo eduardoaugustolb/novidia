@@ -45,7 +45,7 @@ pub type PermissionChecker = Arc<dyn Fn(&str, &Value) -> bool + Send + Sync>;
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Name reported to the server during `initialize`.
-pub const CLIENT_NAME: &str = "novidia-mcp";
+pub const CLIENT_NAME: &str = "ivvo-mcp";
 
 /// Version reported to the server during `initialize`.
 pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -181,7 +181,7 @@ impl McpClient {
         })?;
         if !SUPPORTED_PROTOCOL_VERSIONS.contains(&parsed.protocol_version.as_str()) {
             tracing::warn!(
-                target: "novidia_mcp::client",
+                target: "ivvo_mcp::client",
                 protocol_version = %parsed.protocol_version,
                 "the MCP server negotiated an unknown protocol version"
             );
@@ -196,7 +196,7 @@ impl McpClient {
         self.notify("notifications/initialized", None).await?;
         self.inner.handshake.write().await.connected = true;
         tracing::info!(
-            target: "novidia_mcp::client",
+            target: "ivvo_mcp::client",
             server = %parsed.server_info.name,
             version = %parsed.server_info.version,
             protocol_version = %parsed.protocol_version,
@@ -502,19 +502,19 @@ async fn reader_loop(inner: Arc<Inner>) {
             Ok(Some(message)) => {
                 if let Err(error) = dispatch(&inner, message).await {
                     tracing::warn!(
-                        target: "novidia_mcp::client",
+                        target: "ivvo_mcp::client",
                         error = %error,
                         "the MCP client could not handle an incoming message"
                     );
                 }
             }
             Ok(None) => {
-                tracing::debug!(target: "novidia_mcp::client", "the MCP transport closed");
+                tracing::debug!(target: "ivvo_mcp::client", "the MCP transport closed");
                 break;
             }
             Err(error) => {
                 tracing::warn!(
-                    target: "novidia_mcp::client",
+                    target: "ivvo_mcp::client",
                     error = %error,
                     "the MCP transport failed"
                 );
@@ -540,7 +540,7 @@ async fn dispatch(inner: &Arc<Inner>, message: Value) -> McpResult<()> {
         IncomingMessage::Response(response) => {
             let Some(id) = response.id.clone() else {
                 tracing::debug!(
-                    target: "novidia_mcp::client",
+                    target: "ivvo_mcp::client",
                     "ignoring a JSON-RPC response without an id"
                 );
                 return Ok(());
@@ -553,7 +553,7 @@ async fn dispatch(inner: &Arc<Inner>, message: Value) -> McpResult<()> {
                 }
                 None => {
                     tracing::debug!(
-                        target: "novidia_mcp::client",
+                        target: "ivvo_mcp::client",
                         id = %id,
                         "no request is waiting for this response"
                     );
@@ -563,7 +563,7 @@ async fn dispatch(inner: &Arc<Inner>, message: Value) -> McpResult<()> {
         }
         IncomingMessage::Request(request) => {
             tracing::debug!(
-                target: "novidia_mcp::client",
+                target: "ivvo_mcp::client",
                 method = %request.method,
                 "the MCP server sent a request"
             );
@@ -571,7 +571,7 @@ async fn dispatch(inner: &Arc<Inner>, message: Value) -> McpResult<()> {
         }
         IncomingMessage::Notification(notification) => {
             tracing::debug!(
-                target: "novidia_mcp::client",
+                target: "ivvo_mcp::client",
                 method = %notification.method,
                 "the MCP server sent a notification"
             );

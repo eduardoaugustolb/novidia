@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use novidia_session::{
+use ivvo_session::{
     CreateSessionOptions, Message, MessageBlock, MessageRole, SCHEMA_MIGRATIONS, SCHEMA_VERSION,
     SessionError, SessionEventKind, SessionState, TokenUsage, project,
 };
@@ -9,7 +9,7 @@ use tokio::task::JoinSet;
 fn temp_db(name: &str) -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!(
-        "novidia-session-{}-{}.db",
+        "ivvo-session-{}-{}.db",
         name,
         uuid::Uuid::new_v4()
     ));
@@ -28,7 +28,7 @@ fn text_message(id: &str, text: &str) -> Message {
 
 #[tokio::test]
 async fn creates_and_uses_a_session() {
-    let store = novidia_session::SessionStore::open_in_memory()
+    let store = ivvo_session::SessionStore::open_in_memory()
         .await
         .expect("open store");
     let session = store
@@ -164,7 +164,7 @@ async fn creates_and_uses_a_session() {
 #[tokio::test]
 async fn persists_sessions_across_reopen() {
     let path = temp_db("persist");
-    let store = novidia_session::SessionStore::open(&path)
+    let store = ivvo_session::SessionStore::open(&path)
         .await
         .expect("open store");
     let session = store
@@ -183,7 +183,7 @@ async fn persists_sessions_across_reopen() {
         .expect("append message");
     drop(store);
 
-    let reopened = novidia_session::SessionStore::open(&path)
+    let reopened = ivvo_session::SessionStore::open(&path)
         .await
         .expect("reopen store");
     let loaded = reopened
@@ -212,7 +212,7 @@ async fn migrates_older_schema() {
             .expect("stamp v1");
     }
 
-    let store = novidia_session::SessionStore::open(&path)
+    let store = ivvo_session::SessionStore::open(&path)
         .await
         .expect("open store");
     assert_eq!(
@@ -238,7 +238,7 @@ async fn migrates_older_schema() {
 
 #[tokio::test]
 async fn searches_message_content() {
-    let store = novidia_session::SessionStore::open_in_memory()
+    let store = ivvo_session::SessionStore::open_in_memory()
         .await
         .expect("open store");
     let session = store
@@ -272,7 +272,7 @@ async fn searches_message_content() {
 
 #[tokio::test]
 async fn supports_concurrent_access() {
-    let store = novidia_session::SessionStore::open_in_memory()
+    let store = ivvo_session::SessionStore::open_in_memory()
         .await
         .expect("open store");
     let session = store

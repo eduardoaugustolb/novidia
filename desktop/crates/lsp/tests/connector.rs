@@ -1,4 +1,4 @@
-use novidia_lsp::{Connector, ConnectorRequest, LocalFileConnector, Redactor};
+use ivvo_lsp::{Connector, ConnectorRequest, LocalFileConnector, Redactor};
 use serde_json::json;
 use tempfile::tempdir;
 

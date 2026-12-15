@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use novidia_agent::{
+use ivvo_agent::{
     ApprovalDecision, ApprovalError, ApprovalRequest, ApprovalResolver, ChatProvider, ChatRequest,
     ProviderError, ProviderEvent,
 };

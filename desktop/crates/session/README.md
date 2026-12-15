@@ -1,6 +1,6 @@
-# novidia-session
+# ivvo-session
 
-Modelo de sessão e persistência do NOVIDIA Harness (equivalente a
+Modelo de sessão e persistência do Ivvo Harness (equivalente a
 `packages/session` e `packages/session-query` do deepseek-harness).
 
 O crate é dono de:
@@ -22,10 +22,10 @@ O crate é dono de:
 ## Uso
 
 ```rust
-use novidia_session::{CreateSessionOptions, Message, MessageBlock, MessageRole, SessionStore};
+use ivvo_session::{CreateSessionOptions, Message, MessageBlock, MessageRole, SessionStore};
 
-# async fn example() -> novidia_session::Result<()> {
-let store = SessionStore::open("~/.novidia/sessions.db").await?;
+# async fn example() -> ivvo_session::Result<()> {
+let store = SessionStore::open("~/.ivvo/sessions.db").await?;
 let session = store
     .create_session(CreateSessionOptions {
         title: Some("Sessão".to_owned()),
@@ -119,8 +119,8 @@ Chave primária `(session_id, seq)`; índice `idx_events_session_time
 
 ```bash
 cd desktop
-cargo test -p novidia-session
-cargo clippy -p novidia-session
+cargo test -p ivvo-session
+cargo clippy -p ivvo-session
 ```
 
 Os testes cobrem criação e uso básico, persistência ao reabrir o banco,

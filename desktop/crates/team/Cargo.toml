@@ -1,10 +1,10 @@
 [package]
-name = "novidia-team"
+name = "ivvo-team"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
-description = "Orquestração de equipes, subagentes, workflows, agendamentos, guardas, contexto e interação do NOVIDIA Harness."
+description = "Orquestração de equipes, subagentes, workflows, agendamentos, guardas, contexto e interação do Ivvo Harness."
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

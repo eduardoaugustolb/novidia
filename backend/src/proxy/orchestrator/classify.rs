@@ -174,12 +174,12 @@ pub fn classify_request_task(
     let messages: Vec<Value> = body_obj.get("messages").and_then(|m| m.as_array()).cloned().unwrap_or_default();
     let has_images = detect_images(&messages);
 
-    if let Some(header_task) = header_ci(headers, "x-novidia-task-kind") {
+    if let Some(header_task) = header_ci(headers, "x-ivvo-task-kind").or_else(|| header_ci(headers, "x-novidia-task-kind")) {
         let normalized = header_task.trim().to_lowercase();
         if let Some(task) = WaiterTaskKind::from_str(&normalized) {
             return RequestTaskClassification {
                 task,
-                reason: "header:x-novidia-task-kind".to_string(),
+                reason: "header:x-ivvo-task-kind".to_string(),
                 has_images,
             };
         }

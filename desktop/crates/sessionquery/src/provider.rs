@@ -1,14 +1,14 @@
 //! Seam de consulta: o provider sabe ler o corpus de sessões.
 
 use async_trait::async_trait;
-use novidia_session::SessionStore;
+use ivvo_session::SessionStore;
 
 use crate::error::Result;
 use crate::types::{SessionDetail, SessionMessage, SessionSummary};
 
 /// Fonte de dados das tools de consulta de sessões.
 ///
-/// O trait é o seam entre o crate e o runtime: o `novidia-runtime` implementa
+/// O trait é o seam entre o crate e o runtime: o `ivvo-runtime` implementa
 /// o provider com o storage e o registry de workspaces que já possui, e o
 /// crate cuida das tools, dos filtros, da ordenação e da paginação.
 #[async_trait]
@@ -26,7 +26,7 @@ pub trait SessionQueryProvider: Send + Sync {
     async fn list_session(&self, id: &str) -> Result<SessionDetail>;
 }
 
-/// Provider sobre o [`SessionStore`] do `novidia-session`.
+/// Provider sobre o [`SessionStore`] do `ivvo-session`.
 ///
 /// Serve como implementação de referência e cobre o caso simples em que o
 /// workspace do runtime é o corpus inteiro do store. Sessões persistidas não

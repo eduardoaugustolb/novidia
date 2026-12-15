@@ -1,6 +1,6 @@
 use std::fs;
 
-use novidia_boot::bundle::{Bundle, hash_path, sha256_hex, verify_hash};
+use ivvo_boot::bundle::{Bundle, hash_path, sha256_hex, verify_hash};
 use tempfile::TempDir;
 
 fn write_bundle(root: &TempDir, manifest: &str) -> std::path::PathBuf {

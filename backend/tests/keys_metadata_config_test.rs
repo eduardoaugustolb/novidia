@@ -1,6 +1,6 @@
-use novidia_backend::model_metadata::*;
-use novidia_backend::proxy::config::*;
-use novidia_backend::proxy::keys::*;
+use ivvo_backend::model_metadata::*;
+use ivvo_backend::proxy::config::*;
+use ivvo_backend::proxy::keys::*;
 use std::collections::{BTreeMap, HashMap};
 
 #[test]

@@ -1,17 +1,18 @@
 //! Testes de integração da compactação no runtime: poda antes da requisição,
 //! comando de slash `/compact` e compactação automática por orçamento.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use novidia_agent::SessionSink;
-use novidia_agent::types::{ChatMessage, ContentBlock, ToolCallResult};
-use novidia_compaction::{CompactionConfig, Compactor};
-use novidia_host::{EventPublisher, HostError, SessionEvent as HostSessionEvent};
-use novidia_runtime::{
+use ivvo_agent::SessionSink;
+use ivvo_agent::types::{ChatMessage, ContentBlock, ToolCallResult};
+use ivvo_compaction::{CompactionConfig, Compactor};
+use ivvo_host::{EventPublisher, HostError, SessionEvent as HostSessionEvent};
+use ivvo_runtime::{
     COMPACTED_EVENT, ContextCompactionSink, PRUNED_EVENT, SessionCompactionService,
     build_session_command_registry, command_context, default_pruner,
 };
-use novidia_session::{CreateSessionOptions, MessageBlock, SessionStore};
+use ivvo_session::{CreateSessionOptions, MessageBlock, SessionStore};
 use serde_json::Value;
 
 #[derive(Default)]
@@ -82,7 +83,7 @@ async fn prunes_large_tool_results_before_the_model_request() {
     let (store, session_id) = session_with_store().await;
     let recorder = Arc::new(RecordingPublisher::default());
     let publisher: Arc<dyn EventPublisher> = recorder.clone();
-    let sink = Arc::new(novidia_runtime::StoreSessionSink::new(
+    let sink = Arc::new(ivvo_runtime::StoreSessionSink::new(
         session_id.clone(),
         store.clone(),
         publisher.clone(),
@@ -134,7 +135,7 @@ async fn small_tool_results_are_kept_untouched() {
     let (store, session_id) = session_with_store().await;
     let recorder = Arc::new(RecordingPublisher::default());
     let publisher: Arc<dyn EventPublisher> = recorder.clone();
-    let sink = Arc::new(novidia_runtime::StoreSessionSink::new(
+    let sink = Arc::new(ivvo_runtime::StoreSessionSink::new(
         session_id.clone(),
         store.clone(),
         publisher.clone(),
@@ -175,7 +176,7 @@ async fn compact_command_replaces_the_persisted_history() {
     let (store, session_id) = session_with_store().await;
     let recorder = Arc::new(RecordingPublisher::default());
     let publisher: Arc<dyn EventPublisher> = recorder.clone();
-    let sink = Arc::new(novidia_runtime::StoreSessionSink::new(
+    let sink = Arc::new(ivvo_runtime::StoreSessionSink::new(
         session_id.clone(),
         store.clone(),
         publisher.clone(),
@@ -235,7 +236,7 @@ async fn compact_command_rejects_arguments() {
     let (store, session_id) = session_with_store().await;
     let recorder = Arc::new(RecordingPublisher::default());
     let publisher: Arc<dyn EventPublisher> = recorder.clone();
-    let sink = Arc::new(novidia_runtime::StoreSessionSink::new(
+    let sink = Arc::new(ivvo_runtime::StoreSessionSink::new(
         session_id.clone(),
         store.clone(),
         publisher.clone(),
@@ -263,11 +264,11 @@ async fn compact_command_rejects_arguments() {
 }
 
 #[tokio::test]
-async fn budget_pressure_preserves_the_session_history_without_summarizing() {
+async fn budget_pressure_auto_compacts_instead_of_only_masking() {
     let (store, session_id) = session_with_store().await;
     let recorder = Arc::new(RecordingPublisher::default());
     let publisher: Arc<dyn EventPublisher> = recorder.clone();
-    let sink = Arc::new(novidia_runtime::StoreSessionSink::new(
+    let sink = Arc::new(ivvo_runtime::StoreSessionSink::new(
         session_id.clone(),
         store.clone(),
         publisher.clone(),
@@ -303,11 +304,24 @@ async fn budget_pressure_preserves_the_session_history_without_summarizing() {
     ));
 
     let history = sink.history().await.expect("history");
-    assert_eq!(history.len(), 8);
+    // system + user preservados, bloco do meio resumido, cauda recente literal.
+    assert!(
+        history.len() < 8,
+        "histórico deveria compactar: {}",
+        history.len()
+    );
+    let rendered = history
+        .iter()
+        .map(ChatMessage::text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("prompt do sistema"));
+    assert!(rendered.contains("primeira pergunta"));
+    assert!(rendered.contains("Resumo da conversa anterior:"));
 
     let persisted = store.open_session(&session_id).await.expect("session");
-    assert_eq!(persisted.messages.len(), 8);
-    assert!(!recorder.kinds().iter().any(|kind| kind == COMPACTED_EVENT));
+    assert_eq!(persisted.messages.len(), history.len());
+    assert!(recorder.kinds().iter().any(|kind| kind == COMPACTED_EVENT));
 }
 
 #[tokio::test]
@@ -315,7 +329,7 @@ async fn keeps_the_history_when_the_budget_fits() {
     let (store, session_id) = session_with_store().await;
     let recorder = Arc::new(RecordingPublisher::default());
     let publisher: Arc<dyn EventPublisher> = recorder.clone();
-    let sink = Arc::new(novidia_runtime::StoreSessionSink::new(
+    let sink = Arc::new(ivvo_runtime::StoreSessionSink::new(
         session_id.clone(),
         store.clone(),
         publisher.clone(),
@@ -346,4 +360,94 @@ async fn keeps_the_history_when_the_budget_fits() {
     let persisted = store.open_session(&session_id).await.expect("session");
     assert_eq!(persisted.messages.len(), 2);
     assert!(!recorder.kinds().iter().any(|kind| kind == COMPACTED_EVENT));
+}
+
+#[derive(Default)]
+struct CountingSink {
+    messages: Mutex<Vec<ChatMessage>>,
+    history_calls: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl SessionSink for CountingSink {
+    async fn history(
+        &self,
+    ) -> Result<std::sync::Arc<Vec<ChatMessage>>, ivvo_agent::session::SessionError> {
+        self.history_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(std::sync::Arc::new(
+            self.messages
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+        ))
+    }
+
+    async fn append(
+        &self,
+        message: ChatMessage,
+    ) -> Result<(), ivvo_agent::session::SessionError> {
+        self.messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(message);
+        Ok(())
+    }
+
+    async fn replace_range(
+        &self,
+        range: std::ops::Range<usize>,
+        messages: Vec<ChatMessage>,
+    ) -> Result<(), ivvo_agent::session::SessionError> {
+        self.messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .splice(range, messages);
+        Ok(())
+    }
+
+    async fn emit(
+        &self,
+        _event: ivvo_agent::types::SessionEvent,
+    ) -> Result<(), ivvo_agent::session::SessionError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn sink_reuses_cached_history_between_rounds() {
+    let (store, session_id) = session_with_store().await;
+    let counting = Arc::new(CountingSink::default());
+    let calls = Arc::clone(&counting.history_calls);
+    let inner: Arc<dyn SessionSink> = counting;
+
+    let compactor = Arc::new(Compactor::with_fallback(CompactionConfig::default()));
+    let service = Arc::new(SessionCompactionService::new(
+        store, session_id, compactor, None,
+    ));
+    let sink = ContextCompactionSink::new(inner, default_pruner(), service, 1_000_000);
+
+    sink.append(ChatMessage::user("oi")).await.expect("append");
+    let first = sink.history().await.expect("history");
+    assert_eq!(first.len(), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    sink.append(ChatMessage::assistant("olá"))
+        .await
+        .expect("append");
+    let second = sink.history().await.expect("history");
+    assert_eq!(second.len(), 2);
+    assert!(
+        second
+            .iter()
+            .map(ChatMessage::text)
+            .any(|text| text.contains("olá"))
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "segunda leitura deve usar o cache"
+    );
+
+    let _ = sink.history().await.expect("history");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

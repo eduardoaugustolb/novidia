@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use futures::StreamExt;
-use novidia_host::{CREDENTIAL_HEADER, Host, HostConfig, HostDependencies};
+use ivvo_host::{CREDENTIAL_HEADER, Host, HostConfig, HostDependencies};
 use serde_json::Value;
 
 #[derive(Clone)]
@@ -98,6 +98,9 @@ async fn health_responde_sem_credencial() {
 #[tokio::test]
 async fn rotas_internas_exigem_credencial() {
     let host = TestHost::start().await;
+    let legacy = host.client.get(format!("{}/sessions", host.base_url))
+        .header("x-novidia-host-token", &host.credential);
+    assert_eq!(legacy.send().await.expect("legacy credential").status(), 200);
     for (method, path) in [
         (reqwest::Method::GET, "/sessions"),
         (reqwest::Method::POST, "/sessions"),
@@ -261,11 +264,11 @@ async fn host_identity_exige_credencial_e_retorna_metadados() {
             .and_then(|v| v.to_str().ok()),
         Some("nosniff")
     );
-    let identity: novidia_host::HostIdentity = response.json().await.expect("JSON inválido");
+    let identity: ivvo_host::HostIdentity = response.json().await.expect("JSON inválido");
     assert!(!identity.instance_id.is_empty());
     assert_eq!(
         identity.protocol_version,
-        novidia_host::HOST_PROTOCOL_VERSION
+        ivvo_host::HOST_PROTOCOL_VERSION
     );
     assert_eq!(identity.pid, std::process::id());
 }

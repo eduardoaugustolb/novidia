@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::StreamExt;
-use novidia_remote::{RemoteError, RemoteEvent, RemoteRequest, RemoteResponse};
+use ivvo_remote::{RemoteError, RemoteEvent, RemoteRequest, RemoteResponse};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
@@ -42,7 +42,7 @@ use crate::terminal::{CreateTerminalRequest, TerminalRegistry};
 use crate::workspace::Workspace;
 
 /// Cabeçalho preferencial de credencial.
-pub const CREDENTIAL_HEADER: &str = "x-novidia-host-token";
+pub const CREDENTIAL_HEADER: &str = "x-ivvo-host-token";
 /// Cabeçalho alternativo aceito para compatibilidade com o shell original.
 pub const LEGACY_CREDENTIAL_HEADER: &str = "x-dsh-auth-token";
 
@@ -85,11 +85,11 @@ impl Default for HostConfig {
     }
 }
 
-/// Home padrão do host (`~/.novidia`).
+/// Home padrão do host (`~/.ivvo`).
 fn default_home(workspace_root: &std::path::Path) -> PathBuf {
     match std::env::var_os("HOME") {
-        Some(home) if !home.is_empty() => PathBuf::from(home).join(".novidia"),
-        _ => workspace_root.join(".novidia"),
+        Some(home) if !home.is_empty() => ivvo_paths::dot_dir(PathBuf::from(home)),
+        _ => ivvo_paths::dot_dir(&workspace_root),
     }
 }
 
@@ -660,6 +660,7 @@ fn generate_credential() -> Result<String, HostError> {
 fn presented_credential(headers: &HeaderMap) -> Option<&str> {
     if let Some(value) = headers
         .get(CREDENTIAL_HEADER)
+        .or_else(|| headers.get("x-novidia-host-token"))
         .and_then(|value| value.to_str().ok())
     {
         return Some(value.trim());
@@ -845,6 +846,7 @@ async fn send_message(
     let publisher = state.deps.publisher.clone();
     let session_id = id.clone();
     tokio::spawn(async move {
+        let failed_message_id = user_message.id.clone();
         if let Err(error) = agent.launch(&session_id, user_message).await {
             tracing::error!(session = %session_id, error = %error, "agent loop falhou");
             if let Some(publisher) = publisher {
@@ -852,7 +854,7 @@ async fn send_message(
                     .publish(
                         &session_id,
                         "agent.error",
-                        serde_json::json!({ "message": error.to_string() }),
+                        serde_json::json!({ "message": error.to_string(), "messageId": failed_message_id }),
                     )
                     .await;
             }

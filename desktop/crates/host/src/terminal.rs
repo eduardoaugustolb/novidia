@@ -1,7 +1,7 @@
 //! Registro de terminais do host.
 //!
 //! As sessões terminais vivem em memória: cada uma guarda o processo
-//! (`novidia_terminal`), um buffer de saída com cursor monotônico e o
+//! (`ivvo_terminal`), um buffer de saída com cursor monotônico e o
 //! diretório de trabalho. Sessões mortas são removidas quando o limite de
 //! sessões simultâneas é atingido.
 
@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub use novidia_terminal::TerminalOwner;
-use novidia_terminal::{
+pub use ivvo_terminal::TerminalOwner;
+use ivvo_terminal::{
     BackendPreference, SessionStatus, TerminalConfig, TerminalError, TerminalSession,
 };
 use serde::{Deserialize, Serialize};

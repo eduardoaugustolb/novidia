@@ -1,15 +1,15 @@
-use novidia_backend::backend_hub::{format_sse_event, BackendHub, BackendHubOptions};
+use ivvo_backend::backend_hub::{format_sse_event, BackendHub, BackendHubOptions};
 use serde_json::json;
 use std::sync::Arc;
 
 fn temp_hub() -> (Arc<BackendHub>, std::path::PathBuf) {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let home = std::env::temp_dir().join(format!("novidia-hub-test-{}-{seq}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("ivvo-hub-test-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let hub = BackendHub::new(BackendHubOptions {
-        novidia_home: Some(home.to_string_lossy().into_owned()),
+        ivvo_home: Some(home.to_string_lossy().into_owned()),
         auto_spawn_host: Some(false),
         auto_update_mode: Some("off".to_string()),
         version: Some("0.2.0".to_string()),
@@ -44,7 +44,7 @@ async fn escreve_backend_json_atomico_e_remove_so_se_proprio() {
     assert!(file.exists(), "close(true) preserva o arquivo");
 
     let hub2 = BackendHub::new(BackendHubOptions {
-        novidia_home: Some(file.parent().unwrap().to_string_lossy().into_owned()),
+        ivvo_home: Some(file.parent().unwrap().to_string_lossy().into_owned()),
         auto_spawn_host: Some(false),
         auto_update_mode: Some("off".to_string()),
         version: Some("0.2.0".to_string()),
@@ -99,7 +99,7 @@ async fn stream_volta_apos_falha_na_primeira_redescoberta_do_host() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let hub = BackendHub::new(BackendHubOptions {
         host_url: Some(url),
-        novidia_home: Some(home.to_string_lossy().into_owned()),
+        ivvo_home: Some(home.to_string_lossy().into_owned()),
         auto_spawn_host: Some(false),
         auto_update_mode: Some("off".to_string()),
         ..Default::default()

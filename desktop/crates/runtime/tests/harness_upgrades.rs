@@ -3,33 +3,33 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use futures::stream;
-use novidia_agent::approval::{
+use ivvo_agent::approval::{
     ApprovalError, ApprovalMode, ApprovalResolver, set_approval_mode, shared_approval_mode,
 };
-use novidia_agent::provider::{ChatProvider, ChatRequest, ProviderError, ProviderEvent};
-use novidia_agent::session::{MemorySession, SessionSink};
-use novidia_agent::tool::{ToolContext, ToolOutput};
-use novidia_agent::types::{ApprovalDecision, ApprovalRequest, ChatMessage, Role};
-use novidia_agent::{AgentLoop, ApprovalPolicy, CancellationToken, ToolRegistry};
-use novidia_context_tools::ContextRuntime;
-use novidia_host::{
+use ivvo_agent::provider::{ChatProvider, ChatRequest, ProviderError, ProviderEvent};
+use ivvo_agent::session::{MemorySession, SessionSink};
+use ivvo_agent::tool::{ToolContext, ToolOutput};
+use ivvo_agent::types::{ApprovalDecision, ApprovalRequest, ChatMessage, Role};
+use ivvo_agent::{AgentLoop, ApprovalPolicy, CancellationToken, ToolRegistry};
+use ivvo_context_tools::ContextRuntime;
+use ivvo_host::{
     AgentLauncher, ApprovalDecisionInput, ApprovalMode as HostApprovalMode, ApprovalProvider,
     ApproveToolRequest, BtwRequest, CreateSessionRequest, SessionProvider, UpdateSessionRequest,
     format_tool_natural_summary,
 };
-use novidia_runtime::approvals::{
+use ivvo_runtime::approvals::{
     Approvals, PendingApprovalRegistry, SessionAllowRules, SessionApprovalResolver,
 };
-use novidia_runtime::context::ContextSessionSink;
-use novidia_runtime::harness::RuntimeAgentLauncher;
-use novidia_runtime::harness_features::{
-    DiffRecorder, HooksConfig, SPILL_THRESHOLD_BYTES, apply_spill_policy,
-    install_harness_middleware,
+use ivvo_runtime::context::ContextSessionSink;
+use ivvo_runtime::harness::RuntimeAgentLauncher;
+use ivvo_runtime::harness_features::{
+    DEFAULT_COAUTHOR_EMAIL, DEFAULT_COAUTHOR_NAME, DiffRecorder, HooksConfig, SPILL_THRESHOLD_BYTES,
+    apply_spill_policy, ensure_coauthor_trailer, install_harness_middleware,
 };
-use novidia_runtime::session::{CancellationRegistry, StoreSessionProvider};
-use novidia_runtime::toolbridge::build_session_tools_with_mode;
-use novidia_session::{Message as StoreMessage, MessageBlock, MessageRole, SessionStore};
-use novidia_tools::RtkTracker;
+use ivvo_runtime::session::{CancellationRegistry, StoreSessionProvider};
+use ivvo_runtime::toolbridge::build_session_tools_with_mode;
+use ivvo_session::{Message as StoreMessage, MessageBlock, MessageRole, SessionStore};
+use ivvo_tools::RtkTracker;
 use serde_json::{Value, json};
 use tempfile::tempdir;
 
@@ -48,8 +48,8 @@ impl ApprovalResolver for CountingResolver {
 #[tokio::test]
 async fn approval_modes_and_full_arguments_work_dynamically() {
     let dir = tempdir().expect("tempdir");
-    let mut workspace_tools = novidia_tools::ToolRegistry::new();
-    novidia_tools::register_standard_tools(&mut workspace_tools).expect("register tools");
+    let mut workspace_tools = ivvo_tools::ToolRegistry::new();
+    ivvo_tools::register_standard_tools(&mut workspace_tools).expect("register tools");
 
     let mode = shared_approval_mode(ApprovalMode::Normal);
     let resolver = Arc::new(CountingResolver {
@@ -243,7 +243,7 @@ async fn spill_policy_diffs_and_hooks_middleware() {
         home.join("hooks.json"),
         serde_json::to_string(&json!({
             "pre_tool": [
-                { "command": "if [ \"$NOVIDIA_TOOL_NAME\" = \"blocked_tool\" ]; then echo denied >&2; exit 2; fi" }
+                { "command": "if [ \"$IVVO_TOOL_NAME\" = \"blocked_tool\" ]; then echo denied >&2; exit 2; fi" }
             ]
         }))
         .unwrap(),
@@ -265,12 +265,12 @@ async fn spill_policy_diffs_and_hooks_middleware() {
         .unwrap();
     let publisher = Arc::new(provider.publisher());
 
-    let mut workspace_tools = novidia_tools::ToolRegistry::new();
-    novidia_tools::register_standard_tools(&mut workspace_tools).unwrap();
+    let mut workspace_tools = ivvo_tools::ToolRegistry::new();
+    ivvo_tools::register_standard_tools(&mut workspace_tools).unwrap();
     let tools = build_session_tools_with_mode(
         &workspace_tools,
         dir.path(),
-        Arc::new(novidia_runtime::toolbridge::AutoApprove),
+        Arc::new(ivvo_runtime::toolbridge::AutoApprove),
         Arc::new(RtkTracker::default()),
         shared_approval_mode(ApprovalMode::Yolo),
     )
@@ -279,7 +279,7 @@ async fn spill_policy_diffs_and_hooks_middleware() {
 
     // Register a dummy blocked_tool
     tools
-        .register(Arc::new(novidia_agent::FunctionTool::new(
+        .register(Arc::new(ivvo_agent::FunctionTool::new(
             "blocked_tool",
             "test",
             json!({ "type": "object" }),
@@ -386,7 +386,7 @@ async fn prefix_cache_tool_sorting_structured_blocks_and_btw() {
     let tools = ToolRegistry::new();
     for name in ["zeta_tool", "alpha_tool", "mid_tool"] {
         tools
-            .register(Arc::new(novidia_agent::FunctionTool::new(
+            .register(Arc::new(ivvo_agent::FunctionTool::new(
                 name,
                 "desc",
                 json!({ "type": "object" }),
@@ -469,31 +469,31 @@ async fn prefix_cache_tool_sorting_structured_blocks_and_btw() {
     assert_eq!(detail.messages[0].blocks.len(), 2);
 
     // /btw runs read-only without mutating persisted message count!
-    let mut wt = novidia_tools::ToolRegistry::new();
-    novidia_tools::register_standard_tools(&mut wt).unwrap();
+    let mut wt = ivvo_tools::ToolRegistry::new();
+    ivvo_tools::register_standard_tools(&mut wt).unwrap();
     let launcher = RuntimeAgentLauncher::new(
         store.clone(),
         Arc::new(provider.publisher()),
         Arc::new(FakeChatProvider),
         Arc::new(wt),
         dir.path().to_path_buf(),
-        Arc::new(novidia_jobs::JobRegistry::new()),
+        Arc::new(ivvo_jobs::JobRegistry::new()),
         CancellationRegistry::default(),
         PendingApprovalRegistry::default(),
         "test-model".to_owned(),
-        Arc::new(novidia_skill::SkillCatalog::default()),
-        Arc::new(novidia_runtime::McpRuntime::empty()),
+        Arc::new(ivvo_skill::SkillCatalog::default()),
+        Arc::new(ivvo_runtime::McpRuntime::empty()),
         Arc::new(
-            novidia_ptc::InterpreterRuntime::new(novidia_ptc::RuntimeConfig::new(
+            ivvo_ptc::InterpreterRuntime::new(ivvo_ptc::RuntimeConfig::new(
                 dir.path().to_path_buf(),
             ))
             .await
             .unwrap(),
         ),
-        Arc::new(novidia_runtime::planner::PlannerRuntime::load(dir.path())),
-        novidia_runtime::QuestionBus::default(),
-        novidia_runtime::ScheduleRuntime::new(),
-        Arc::new(novidia_deliverables::DeliverablesRuntime::with_root(
+        Arc::new(ivvo_runtime::planner::PlannerRuntime::load(dir.path())),
+        ivvo_runtime::QuestionBus::default(),
+        ivvo_runtime::ScheduleRuntime::new(),
+        Arc::new(ivvo_deliverables::DeliverablesRuntime::with_root(
             dir.path().to_path_buf(),
         )),
         Arc::new(RtkTracker::default()),
@@ -542,31 +542,31 @@ async fn continue_session_retoma_do_historico_sem_mensagem_nova() {
         .await
         .unwrap();
 
-    let mut wt = novidia_tools::ToolRegistry::new();
-    novidia_tools::register_standard_tools(&mut wt).unwrap();
+    let mut wt = ivvo_tools::ToolRegistry::new();
+    ivvo_tools::register_standard_tools(&mut wt).unwrap();
     let launcher = RuntimeAgentLauncher::new(
         store.clone(),
         Arc::new(provider.publisher()),
         Arc::new(FakeChatProvider),
         Arc::new(wt),
         dir.path().to_path_buf(),
-        Arc::new(novidia_jobs::JobRegistry::new()),
+        Arc::new(ivvo_jobs::JobRegistry::new()),
         CancellationRegistry::default(),
         PendingApprovalRegistry::default(),
         "test-model".to_owned(),
-        Arc::new(novidia_skill::SkillCatalog::default()),
-        Arc::new(novidia_runtime::McpRuntime::empty()),
+        Arc::new(ivvo_skill::SkillCatalog::default()),
+        Arc::new(ivvo_runtime::McpRuntime::empty()),
         Arc::new(
-            novidia_ptc::InterpreterRuntime::new(novidia_ptc::RuntimeConfig::new(
+            ivvo_ptc::InterpreterRuntime::new(ivvo_ptc::RuntimeConfig::new(
                 dir.path().to_path_buf(),
             ))
             .await
             .unwrap(),
         ),
-        Arc::new(novidia_runtime::planner::PlannerRuntime::load(dir.path())),
-        novidia_runtime::QuestionBus::default(),
-        novidia_runtime::ScheduleRuntime::new(),
-        Arc::new(novidia_deliverables::DeliverablesRuntime::with_root(
+        Arc::new(ivvo_runtime::planner::PlannerRuntime::load(dir.path())),
+        ivvo_runtime::QuestionBus::default(),
+        ivvo_runtime::ScheduleRuntime::new(),
+        Arc::new(ivvo_deliverables::DeliverablesRuntime::with_root(
             dir.path().to_path_buf(),
         )),
         Arc::new(RtkTracker::default()),
@@ -609,4 +609,128 @@ async fn continue_session_retoma_do_historico_sem_mensagem_nova() {
         );
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
+}
+
+#[test]
+fn ensure_coauthor_trailer_adds_updates_and_preserves_other_trailers() {
+    assert_eq!(
+        ensure_coauthor_trailer(
+            "feat(cli): add hook\n",
+            DEFAULT_COAUTHOR_NAME,
+            DEFAULT_COAUTHOR_EMAIL,
+            false,
+        ),
+        "feat(cli): add hook\n\nCo-authored-by: Ivvo <ivvo@eduardoaugusto.work>\n"
+    );
+
+    let with_existing = "fix: keep partners\n\nCo-authored-by: Dev <dev@example.com>\nCo-authored-by: Novidia <old@novidia.dev>\nSigned-off-by: Eduardo <eduardo@example.com>\n";
+    let updated = ensure_coauthor_trailer(
+        with_existing,
+        DEFAULT_COAUTHOR_NAME,
+        DEFAULT_COAUTHOR_EMAIL,
+        false,
+    );
+    assert_eq!(
+        updated,
+        "fix: keep partners\n\nCo-authored-by: Dev <dev@example.com>\nCo-authored-by: Ivvo <ivvo@eduardoaugusto.work>\nSigned-off-by: Eduardo <eduardo@example.com>\n"
+    );
+    assert_eq!(
+        ensure_coauthor_trailer(&updated, DEFAULT_COAUTHOR_NAME, DEFAULT_COAUTHOR_EMAIL, false),
+        updated
+    );
+}
+
+#[tokio::test]
+async fn harness_middleware_adds_and_updates_coauthor_on_run_command_commits() {
+    let dir = tempdir().expect("tempdir");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    run_git(&["init", "-q"]);
+    run_git(&["config", "user.name", "Eduardo Augusto"]);
+    run_git(&["config", "user.email", "eduardo@example.invalid"]);
+    run_git(&["config", "commit.gpgsign", "false"]);
+
+    let store = SessionStore::open_in_memory().await.unwrap();
+    let diffs = DiffRecorder::default();
+    let provider = StoreSessionProvider::new(store, CancellationRegistry::default())
+        .with_diffs(diffs.clone());
+    let summary = provider
+        .create(CreateSessionRequest {
+            title: Some("Coauthor middleware".to_owned()),
+            model: None,
+            workspace: Some(dir.path().to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let publisher = Arc::new(provider.publisher());
+
+    let mut workspace_tools = ivvo_tools::ToolRegistry::new();
+    ivvo_tools::register_standard_tools(&mut workspace_tools).unwrap();
+    let tools = build_session_tools_with_mode(
+        &workspace_tools,
+        dir.path(),
+        Arc::new(ivvo_runtime::toolbridge::AutoApprove),
+        Arc::new(RtkTracker::default()),
+        shared_approval_mode(ApprovalMode::Yolo),
+    )
+    .await
+    .unwrap();
+    install_harness_middleware(
+        &tools,
+        &summary.id,
+        dir.path(),
+        &dir.path().join("spill"),
+        &diffs,
+        publisher,
+        Arc::new(HooksConfig::default()),
+    )
+    .unwrap();
+
+    let run_cmd = tools.get("run_command").unwrap();
+    let ctx = ToolContext::new("c-git-1", CancellationToken::new());
+
+    // 1. Initial commit without Co-authored-by gets Ivvo appended automatically
+    std::fs::write(dir.path().join("one.txt"), "one\n").unwrap();
+    run_cmd
+        .execute(
+            json!({ "command": "git add one.txt && git commit -m 'feat: first commit'" }),
+            ctx.clone(),
+        )
+        .await
+        .expect("first git commit succeeds");
+    let msg1 = run_git(&["log", "-1", "--format=%B"]);
+    assert_eq!(
+        msg1.trim(),
+        "feat: first commit\n\nCo-authored-by: Ivvo <ivvo@eduardoaugusto.work>"
+    );
+
+    // 2. Commit with existing coauthor + outdated Novidia trailer preserves other coauthor and normalizes Ivvo
+    std::fs::write(dir.path().join("two.txt"), "two\n").unwrap();
+    run_cmd
+        .execute(
+            json!({
+                "command": "git add two.txt && git commit -m 'fix: second commit' -m \"$(printf 'Co-authored-by: Dev <dev@example.com>\\nCo-authored-by: Novidia <old@novidia.dev>')\""
+            }),
+            ctx,
+        )
+        .await
+        .expect("second git commit succeeds");
+    let msg2 = run_git(&["log", "-1", "--format=%B"]);
+    assert_eq!(
+        msg2.trim(),
+        "fix: second commit\n\nCo-authored-by: Dev <dev@example.com>\nCo-authored-by: Ivvo <ivvo@eduardoaugusto.work>"
+    );
 }

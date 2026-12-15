@@ -331,7 +331,7 @@ impl ProxyTelemetryClient {
     pub fn new(base_url: impl Into<String>) -> Result<Self, TelemetryError> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
-            .user_agent("novidia-telemetry/0.1")
+            .user_agent("ivvo-telemetry/0.1")
             .build()?;
         Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),

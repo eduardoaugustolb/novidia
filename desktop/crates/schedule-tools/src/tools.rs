@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use novidia_agent::{Tool, ToolContext, ToolError, ToolMetadata, ToolOutput};
-use novidia_team::schedule::ScheduleRule;
+use ivvo_agent::{Tool, ToolContext, ToolError, ToolMetadata, ToolOutput};
+use ivvo_team::schedule::ScheduleRule;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -386,7 +386,7 @@ fn output<T: serde::Serialize>(value: &T) -> Result<ToolOutput, ToolError> {
     let mut metadata = ToolMetadata::new();
     metadata.insert("value".to_owned(), structured);
     Ok(ToolOutput {
-        content: vec![novidia_agent::ContentBlock::text(text)],
+        content: vec![ivvo_agent::ContentBlock::text(text)],
         metadata,
     })
 }

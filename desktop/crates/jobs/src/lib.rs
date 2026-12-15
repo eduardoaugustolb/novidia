@@ -8,8 +8,8 @@
 //! the completion notice that replaces polling.
 //!
 //! ```no_run
-//! # use novidia_jobs::{JobRegistry, JobSpec};
-//! # async fn example() -> Result<(), novidia_jobs::JobError> {
+//! # use ivvo_jobs::{JobRegistry, JobSpec};
+//! # async fn example() -> Result<(), ivvo_jobs::JobError> {
 //! let registry = JobRegistry::new();
 //! let id = registry
 //!     .spawn(JobSpec {

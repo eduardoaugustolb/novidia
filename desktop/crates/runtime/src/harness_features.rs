@@ -8,18 +8,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use novidia_agent::ToolRegistry;
-use novidia_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
-use novidia_agent::types::ContentBlock;
-use novidia_host::{EventPublisher, FileDiffEntry, SessionDiffsResponse, compute_diff_stats};
+use ivvo_agent::ToolRegistry;
+use ivvo_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
+use ivvo_agent::types::ContentBlock;
+use ivvo_host::{EventPublisher, FileDiffEntry, SessionDiffsResponse, compute_diff_stats};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-/// Maximum inline tool output size before spilling to `$NOVIDIA_HOME/spill/<sha256>.txt`.
+/// Maximum inline tool output size before spilling to `$IVVO_HOME/spill/<sha256>.txt`.
 pub const SPILL_THRESHOLD_BYTES: usize = 16 * 1024;
+/// Default co-author display name injected by the Ivvo harness on git commits.
+pub const DEFAULT_COAUTHOR_NAME: &str = "Ivvo";
+/// Default co-author email injected by the Ivvo harness on git commits.
+pub const DEFAULT_COAUTHOR_EMAIL: &str = "ivvo@eduardoaugusto.work";
 const SPILL_HEAD_BYTES: usize = 4096;
 const SPILL_TAIL_BYTES: usize = 4096;
 const MAX_DIFF_PATCH_BYTES: usize = 8192;
@@ -245,7 +249,7 @@ pub fn build_compact_unified_diff(path: &str, before: &str, after: &str) -> Stri
     out
 }
 
-/// Optional lifecycle hooks loaded from `$NOVIDIA_HOME/hooks.json`.
+/// Optional lifecycle hooks loaded from `$IVVO_HOME/hooks.json`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct HooksConfig {
     #[serde(default, alias = "preTool")]
@@ -312,7 +316,7 @@ impl HooksConfig {
         hooks
     }
 
-    /// Loads `$NOVIDIA_HOME/hooks.json` when present, returning empty config if missing.
+    /// Loads `$IVVO_HOME/hooks.json` when present, returning empty config if missing.
     pub fn load(home: &Path) -> Self {
         let path = home.join("hooks.json");
         let Ok(raw) = std::fs::read_to_string(&path) else {
@@ -439,15 +443,15 @@ async fn run_hook_command(
         .arg("-c")
         .arg(hook.command())
         .current_dir(workspace)
-        .env("NOVIDIA_HOOK_EVENT", event_name)
-        .env("NOVIDIA_SESSION_ID", session_id)
-        .env("NOVIDIA_WORKSPACE", workspace)
+        .env("IVVO_HOOK_EVENT", event_name)
+        .env("IVVO_SESSION_ID", session_id)
+        .env("IVVO_WORKSPACE", workspace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     if let Some(tool) = tool_name {
-        command.env("NOVIDIA_TOOL_NAME", tool);
+        command.env("IVVO_TOOL_NAME", tool);
     }
 
     let mut child = command
@@ -541,11 +545,29 @@ impl Tool for HarnessToolMiddleware {
             Some((abs_path, _, _)) => read_text_snapshot(abs_path).await,
             None => None,
         };
+        let is_git_commit = matches!(tool_name, "run_command" | "bash")
+            && arguments
+                .get("command")
+                .and_then(Value::as_str)
+                .is_some_and(looks_like_git_commit);
+        let coauthor_watch = if is_git_commit && !coauthor_disabled() {
+            let workdir = command_workdir(&arguments, &self.workspace);
+            let pre_head = git_rev_parse_head(&workdir).await;
+            Some((workdir, pre_head))
+        } else {
+            None
+        };
 
         let call_id = context.call_id.clone();
         let result = self.inner.execute(arguments.clone(), context).await;
         match result {
             Ok(output) => {
+                if let Some((workdir, pre_head)) = coauthor_watch
+                    && command_succeeded(&output)
+                {
+                    maybe_apply_git_coauthor(&workdir, pre_head.as_deref()).await;
+                }
+
                 if let Some((abs_path, display_path, operation)) = tracked_target {
                     let before = pre_snapshot.unwrap_or_default();
                     let after = if operation == "delete" {
@@ -676,4 +698,335 @@ async fn read_text_snapshot(path: &Path) -> Option<String> {
         return None;
     }
     tokio::fs::read_to_string(path).await.ok()
+}
+
+/// Ensures a commit message carries the Ivvo `Co-authored-by` trailer,
+/// preserving existing unrelated trailers, comments and verbose scissors diffs.
+pub fn ensure_coauthor_trailer(
+    message: &str,
+    name: &str,
+    email: &str,
+    replace_existing: bool,
+) -> String {
+    let resolved_name = if name.trim().is_empty() {
+        DEFAULT_COAUTHOR_NAME
+    } else {
+        name.trim()
+    };
+    let resolved_email = if email.trim().is_empty() {
+        DEFAULT_COAUTHOR_EMAIL
+    } else {
+        email.trim()
+    };
+    let canonical = format!("Co-authored-by: {resolved_name} <{resolved_email}>");
+
+    let (head, scissors) = split_scissors(message);
+    let lines: Vec<&str> = head
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+
+    let Some(last_non_comment_idx) = lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty() && !line.starts_with('#'))
+    else {
+        return message.to_owned();
+    };
+
+    if let Some(first_active) = lines
+        .iter()
+        .find(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        && (first_active.starts_with("fixup! ")
+            || first_active.starts_with("squash! ")
+            || first_active.starts_with("amend! "))
+    {
+        return message.to_owned();
+    }
+
+    let active_lines = &lines[..=last_non_comment_idx];
+    let trailing_lines = &lines[last_non_comment_idx + 1..];
+
+    let mut paragraph_start = active_lines.len() - 1;
+    while paragraph_start > 0 && !active_lines[paragraph_start - 1].trim().is_empty() {
+        paragraph_start -= 1;
+    }
+
+    let final_paragraph = &active_lines[paragraph_start..];
+    let is_trailer_block =
+        paragraph_start > 0 && final_paragraph.iter().all(|line| is_trailer_line(line));
+
+    let mut next_active: Vec<String> = if is_trailer_block {
+        let mut out: Vec<String> = active_lines[..paragraph_start]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let mut inserted_canonical = false;
+        for &line in final_paragraph {
+            let is_match = if replace_existing {
+                coauthor_value(line).is_some()
+            } else {
+                is_ivvo_coauthor_line(line, resolved_name, resolved_email)
+            };
+            if is_match {
+                if !inserted_canonical {
+                    out.push(canonical.clone());
+                    inserted_canonical = true;
+                }
+            } else {
+                out.push(line.to_owned());
+            }
+        }
+        if !inserted_canonical {
+            out.push(canonical);
+        }
+        out
+    } else {
+        let mut out: Vec<String> = active_lines.iter().map(|s| (*s).to_owned()).collect();
+        out.push(String::new());
+        out.push(canonical);
+        out
+    };
+
+    let has_trailing_comment = trailing_lines.iter().any(|l| l.trim().starts_with('#'));
+    let mut rebuilt = if has_trailing_comment {
+        next_active.extend(trailing_lines.iter().map(|s| (*s).to_owned()));
+        let mut joined = next_active.join("\n");
+        if !scissors.is_empty() && !joined.ends_with('\n') {
+            joined.push('\n');
+        }
+        joined
+    } else {
+        let mut joined = next_active.join("\n");
+        joined.push('\n');
+        joined
+    };
+    rebuilt.push_str(scissors);
+    rebuilt
+}
+
+fn split_scissors(message: &str) -> (&str, &str) {
+    let mut offset = 0usize;
+    for chunk in message.split_inclusive('\n') {
+        let line = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if is_scissors_line(line) {
+            return (&message[..offset], &message[offset..]);
+        }
+        offset += chunk.len();
+    }
+    (message, "")
+}
+
+fn is_scissors_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("# ") else {
+        return false;
+    };
+    let Some((left, right)) = rest.split_once(" >8 ") else {
+        return false;
+    };
+    !left.is_empty()
+        && !right.is_empty()
+        && left.bytes().all(|b| b == b'-')
+        && right.bytes().all(|b| b == b'-')
+}
+
+fn is_trailer_line(line: &str) -> bool {
+    let Some((key, rest)) = line.split_once(':') else {
+        return false;
+    };
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return false;
+    }
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_whitespace() && rest.trim_start().chars().next().is_some()
+}
+
+fn coauthor_value(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    let (key, value) = trimmed.split_once(':')?;
+    if key.eq_ignore_ascii_case("co-authored-by") {
+        let val = value.trim();
+        (!val.is_empty()).then_some(val)
+    } else {
+        None
+    }
+}
+
+fn contains_word_ci(haystack: &str, needle: &str) -> bool {
+    haystack
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| !token.is_empty() && token.eq_ignore_ascii_case(needle))
+}
+
+fn is_ivvo_coauthor_line(line: &str, target_name: &str, target_email: &str) -> bool {
+    let Some(val) = coauthor_value(line) else {
+        return false;
+    };
+    let lower = val.to_ascii_lowercase();
+    if lower.contains(&target_email.to_ascii_lowercase()) || lower.contains(DEFAULT_COAUTHOR_EMAIL)
+    {
+        return true;
+    }
+    if contains_word_ci(val, "ivvo")
+        || contains_word_ci(val, "withivvo")
+        || contains_word_ci(val, "novidia")
+    {
+        return true;
+    }
+    let display = val.split('<').next().unwrap_or(val).trim();
+    !display.is_empty() && display.eq_ignore_ascii_case(target_name.trim())
+}
+
+fn looks_like_git_commit(command: &str) -> bool {
+    command.contains("git")
+        && command.contains("commit")
+        && !command.contains("--dry-run")
+        && !command.contains("--help")
+}
+
+fn coauthor_disabled() -> bool {
+    ivvo_paths::var("IVVO_NO_COAUTHOR").is_ok_and(|v| v.trim() == "1")
+        || ivvo_paths::var("IVVO_COAUTHOR").is_ok_and(|v| v.trim() == "0")
+}
+
+fn coauthor_settings() -> Option<(String, String, bool)> {
+    if coauthor_disabled() {
+        return None;
+    }
+    let name = ivvo_paths::var("IVVO_COAUTHOR_NAME")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_COAUTHOR_NAME.to_owned());
+    let email = ivvo_paths::var("IVVO_COAUTHOR_EMAIL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_COAUTHOR_EMAIL.to_owned());
+    let replace_existing = ivvo_paths::var("IVVO_COAUTHOR_MODE")
+        .ok()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("replace"));
+    Some((name, email, replace_existing))
+}
+
+fn command_workdir(arguments: &Value, workspace: &Path) -> PathBuf {
+    match arguments
+        .get("workdir")
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        Some(raw) if !raw.is_empty() => {
+            let p = Path::new(raw);
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                workspace.join(p)
+            }
+        }
+        _ => workspace.to_path_buf(),
+    }
+}
+
+fn command_succeeded(output: &ToolOutput) -> bool {
+    let code = output
+        .metadata
+        .get("data")
+        .and_then(|d| d.get("exitCode"))
+        .or_else(|| output.metadata.get("exitCode"));
+    match code {
+        None | Some(Value::Null) => true,
+        Some(value) => value.as_i64() == Some(0),
+    }
+}
+
+async fn git_rev_parse_head(workdir: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .args(["rev-parse", "--verify", "HEAD"])
+        .current_dir(workdir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let sha = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!sha.is_empty()).then_some(sha)
+}
+
+async fn git_head_commit_message(workdir: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .args(["log", "-1", "--format=%B"])
+        .current_dir(workdir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+async fn git_amend_head_message(workdir: &Path, message: &str) -> Result<(), String> {
+    let mut child = Command::new("git")
+        .args(["commit", "--amend", "--no-verify", "--only", "-F", "-"])
+        .current_dir(workdir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("git commit --amend spawn failed: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(message.as_bytes())
+            .await
+            .map_err(|e| format!("git commit --amend stdin failed: {e}"))?;
+        let _ = stdin.shutdown().await;
+    }
+    let out = child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("git commit --amend wait failed: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(if stderr.is_empty() {
+            format!("git commit --amend exited with {}", out.status)
+        } else {
+            stderr
+        });
+    }
+    Ok(())
+}
+
+async fn maybe_apply_git_coauthor(workdir: &Path, pre_head: Option<&str>) {
+    let Some((name, email, replace_existing)) = coauthor_settings() else {
+        return;
+    };
+    let Some(post_head) = git_rev_parse_head(workdir).await else {
+        return;
+    };
+    if pre_head == Some(post_head.as_str()) {
+        return;
+    }
+    let Some(original) = git_head_commit_message(workdir).await else {
+        return;
+    };
+    let updated = ensure_coauthor_trailer(&original, &name, &email, replace_existing);
+    if updated == original {
+        return;
+    }
+    if let Err(error) = git_amend_head_message(workdir, &updated).await {
+        tracing::warn!(dir = %workdir.display(), %error, "failed to apply Ivvo co-author trailer");
+    }
 }

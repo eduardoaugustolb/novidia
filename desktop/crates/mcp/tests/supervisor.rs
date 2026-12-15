@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use novidia_mcp::{ConnectionState, McpConnection, ReconnectPolicy, ServerConfig, StdioConfig};
+use ivvo_mcp::{ConnectionState, McpConnection, ReconnectPolicy, ServerConfig, StdioConfig};
 
 fn crashing_server(marker: &std::path::Path) -> ServerConfig {
     let mut env = BTreeMap::new();
@@ -30,7 +30,7 @@ fn fast_policy() -> ReconnectPolicy {
 #[tokio::test]
 async fn the_supervisor_reconnects_after_a_crash() {
     let directory =
-        std::env::temp_dir().join(format!("novidia-mcp-supervisor-{}", std::process::id()));
+        std::env::temp_dir().join(format!("ivvo-mcp-supervisor-{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("a temporary directory");
     let marker = directory.join("crashed-once");
     let _ = std::fs::remove_file(&marker);
@@ -56,7 +56,7 @@ async fn a_server_that_never_starts_is_reported() {
     let connection = McpConnection::new(
         "docs",
         ServerConfig::Stdio(StdioConfig {
-            command: "novidia-mcp-does-not-exist".to_string(),
+            command: "ivvo-mcp-does-not-exist".to_string(),
             ..StdioConfig::default()
         }),
         ReconnectPolicy::disabled(),
@@ -70,7 +70,7 @@ async fn a_server_that_never_starts_is_reported() {
     assert!(matches!(
         connection.state().await,
         ConnectionState::Failed {
-            reason: novidia_mcp::FailureReason::ReconnectDisabled,
+            reason: ivvo_mcp::FailureReason::ReconnectDisabled,
             ..
         }
     ));
@@ -82,7 +82,7 @@ async fn a_server_that_never_starts_times_out_when_it_may_reconnect() {
     let connection = McpConnection::new(
         "docs",
         ServerConfig::Stdio(StdioConfig {
-            command: "novidia-mcp-does-not-exist".to_string(),
+            command: "ivvo-mcp-does-not-exist".to_string(),
             ..StdioConfig::default()
         }),
         fast_policy(),
@@ -103,7 +103,7 @@ async fn an_invalid_reconnect_policy_is_refused() {
     let connection = McpConnection::new(
         "docs",
         ServerConfig::Stdio(StdioConfig {
-            command: "novidia-mcp-does-not-exist".to_string(),
+            command: "ivvo-mcp-does-not-exist".to_string(),
             ..StdioConfig::default()
         }),
         ReconnectPolicy {

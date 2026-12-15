@@ -1,5 +1,5 @@
-use novidia_backend::identity::ContextOptionsData;
-use novidia_backend::playground::cdp::*;
+use ivvo_backend::identity::ContextOptionsData;
+use ivvo_backend::playground::cdp::*;
 use std::time::Duration;
 
 /// PID do Chromium filho direto deste processo de teste (o `CdpBrowser::launch`
@@ -9,8 +9,12 @@ fn chromium_child_pid() -> Option<i64> {
     let me = std::process::id() as i64;
     for entry in std::fs::read_dir("/proc").ok()? {
         let Ok(entry) = entry else { continue };
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
-        let Some(close) = stat.rfind(')') else { continue };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some(close) = stat.rfind(')') else {
+            continue;
+        };
         let rest: Vec<&str> = stat[close + 2..].split_whitespace().collect();
         // rest[0]=state, rest[1]=ppid
         if rest.get(1).and_then(|s| s.parse::<i64>().ok()) == Some(me) {
@@ -22,11 +26,20 @@ fn chromium_child_pid() -> Option<i64> {
     None
 }
 
+fn chromium_available() -> bool {
+    ivvo_backend::identity::resolve_chromium_binary(&ivvo_backend::identity::process_env())
+        .is_some()
+}
+
 /// Se o Chromium morre (usuário fecha a janela) no meio de uma espera, o
 /// evaluate/wait devem abortar rápido com erro — nunca travar.
 #[tokio::test]
 async fn chromium_morto_no_meio_da_espera_aborta_sem_travar() {
-    let dir = temp_user_data_dir("novidia-cdp-disconnect-test-");
+    if !chromium_available() {
+        eprintln!("skipping: Chromium binary not found");
+        return;
+    }
+    let dir = temp_user_data_dir("ivvo-cdp-disconnect-test-");
     let browser = CdpBrowser::launch(LaunchSpec {
         executable_path: None,
         args: vec!["--no-sandbox".to_string(), "--disable-gpu".to_string()],
@@ -42,9 +55,12 @@ async fn chromium_morto_no_meio_da_espera_aborta_sem_travar() {
         .await
         .expect("context");
     let page = ctx.new_page().await.expect("page");
-    page.goto("data:text/html;charset=utf-8,<title>oi</title><p id=x>oi</p>", 15_000)
-        .await
-        .expect("goto");
+    page.goto(
+        "data:text/html;charset=utf-8,<title>oi</title><p id=x>oi</p>",
+        15_000,
+    )
+    .await
+    .expect("goto");
 
     // Usuário fecha o Chromium abruptamente.
     let pid = chromium_child_pid().expect("pid do chromium filho");

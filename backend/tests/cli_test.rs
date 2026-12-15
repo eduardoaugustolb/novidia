@@ -1,4 +1,4 @@
-use novidia_backend::cli::*;
+use ivvo_backend::cli::*;
 
 fn argv(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
@@ -25,28 +25,28 @@ fn ajuda_geral_e_por_comando_existem() {
 #[test]
 fn erros_de_parsing_batem_com_o_ts() {
     let err = parse_args(&argv(&["desconhecido"])).unwrap_err();
-    assert_eq!(err, "Comando desconhecido: desconhecido\nConsulte novidia-backend --help.");
+    assert_eq!(err, "Comando desconhecido: desconhecido\nConsulte ivvo-backend --help.");
     let err = parse_args(&argv(&["serve", "--luz"])).unwrap_err();
-    assert_eq!(err, "Opção inválida para serve: --luz\nConsulte novidia-backend serve --help.");
+    assert_eq!(err, "Opção inválida para serve: --luz\nConsulte ivvo-backend serve --help.");
     let err = parse_args(&argv(&["ask", "--model"])).unwrap_err();
-    assert_eq!(err, "Informe o ID após --model.\nConsulte novidia-backend ask --help.");
+    assert_eq!(err, "Informe o ID após --model.\nConsulte ivvo-backend ask --help.");
     let err = parse_args(&argv(&["ask", "--account"])).unwrap_err();
-    assert_eq!(err, "Informe o nome após --account.\nConsulte novidia-backend ask --help.");
+    assert_eq!(err, "Informe o nome após --account.\nConsulte ivvo-backend ask --help.");
     let err = parse_args(&argv(&["ask"])).unwrap_err();
-    assert_eq!(err, "Informe a pergunta após ask.\nConsulte novidia-backend ask --help.");
+    assert_eq!(err, "Informe a pergunta após ask.\nConsulte ivvo-backend ask --help.");
     let err = parse_args(&argv(&["serve", "extra"])).unwrap_err();
-    assert_eq!(err, "Argumentos extras para serve.\nConsulte novidia-backend serve --help.");
+    assert_eq!(err, "Argumentos extras para serve.\nConsulte ivvo-backend serve --help.");
     let err = parse_args(&argv(&["serve", "--glm-min-output-tokens", "abc"])).unwrap_err();
     assert_eq!(
         err,
-        "Informe um inteiro positivo após --glm-min-output-tokens.\nConsulte novidia-backend serve --help."
+        "Informe um inteiro positivo após --glm-min-output-tokens.\nConsulte ivvo-backend serve --help."
     );
     let err = parse_args(&argv(&["ask", "--model", "foo", "pergunta"])).unwrap_err();
     assert!(err.starts_with("Modelo inválido. Escolha "));
     let err = parse_args(&argv(&["rename", "só-um"])).unwrap_err();
-    assert_eq!(err, "Argumentos extras para rename.\nConsulte novidia-backend rename --help.");
+    assert_eq!(err, "Argumentos extras para rename.\nConsulte ivvo-backend rename --help.");
     let err = parse_args(&argv(&["models", "extra"])).unwrap_err();
-    assert_eq!(err, "Argumentos extras para models.\nConsulte novidia-backend models --help.");
+    assert_eq!(err, "Argumentos extras para models.\nConsulte ivvo-backend models --help.");
 }
 
 #[test]
@@ -85,9 +85,9 @@ fn update_tem_parsing_proprio() {
     assert!(u.check_only && u.force);
     assert_eq!(u.requested_tag.as_deref(), Some("v1.2.3"));
     let err = parse_update_args(&argv(&["--tag"])).unwrap_err();
-    assert_eq!(err, "Informe a tag após --tag.\nConsulte novidia-backend update --help.");
+    assert_eq!(err, "Informe a tag após --tag.\nConsulte ivvo-backend update --help.");
     let err = parse_update_args(&argv(&["--zzz"])).unwrap_err();
-    assert_eq!(err, "Opção desconhecida para update: --zzz\nConsulte novidia-backend update --help.");
+    assert_eq!(err, "Opção desconhecida para update: --zzz\nConsulte ivvo-backend update --help.");
 }
 
 #[test]

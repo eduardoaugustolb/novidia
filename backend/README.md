@@ -1,6 +1,6 @@
-# Novidia backend (Rust)
+# Ivvo backend (Rust)
 
-Backend em Rust do Novidia (proxy NVIDIA Playground/OpenAI-compatible):
+Backend em Rust do Ivvo (proxy NVIDIA Playground/OpenAI-compatible):
 port completo da antiga implementação TypeScript em `backend/`, que foi
 removida — este é agora o único backend e o padrão de produção. Arquitetura
 hexagonal espelhando os módulos antigos (um arquivo por responsabilidade),
@@ -11,7 +11,7 @@ desenvolvido com TDD e testes de paridade contra os goldens do TS.
 ```sh
 cargo test            # suíte completa (inclui Chromium real via CDP)
 cargo run -- --help   # CLI (ajuda/models com saída idêntica à antiga TS)
-cargo build --release # binário em target/release/novidia-backend
+cargo build --release # binário em target/release/ivvo-backend
 ```
 
 > Os testes CDP/shared-browser e o `serve --all-accounts` precisam de um
@@ -23,25 +23,25 @@ cargo build --release # binário em target/release/novidia-backend
 
 O instalador (`install-cli.sh` / `install-desktop.sh`) distribui o backend
 como um diretório montado a partir do asset da release
-(`novidia-backend-<tag>-x86_64.tar.gz`):
+(`ivvo-backend-<tag>-x86_64.tar.gz`):
 
 ```
-~/.local/share/novidia/backend/
-  bin/novidia-backend      # binário (renomeado na instalação)
+~/.local/share/ivvo/backend/
+  bin/ivvo-backend      # binário (renomeado na instalação)
   dashboard/dist/          # dashboard pré-compilado (Vite)
   brand/                   # assets de marca
   version.json             # escrita pelo instalador/auto-update
-  .novidia-source          # revisão instalada (hash/tag)
+  .ivvo-source          # revisão instalada (hash/tag)
   .playground/             # estado local (preservado entre updates)
 ```
 
-O comando `novidia-backend` (wrapper em `~/.local/bin`) roda com
-`NOVIDIA_BACKEND_DIR` apontando para essa pasta e o cwd nela — o estado
+O comando `ivvo-backend` (wrapper em `~/.local/bin`) roda com
+`IVVO_BACKEND_DIR` apontando para essa pasta e o cwd nela — o estado
 (`.playground/`) fica ao lado do binário. Do fonte (`--from-repo`), o
 dashboard é compilado com Bun quando disponível; sem fonte/Bun, o
 `dist/` pré-compilado é servido como está.
 
-A autoatualização (`novidia-backend update`) baixa o asset da release,
+A autoatualização (`ivvo-backend update`) baixa o asset da release,
 preserva `.playground/` e troca a pasta atomicamente (recusa em checkout
 git, como antes).
 

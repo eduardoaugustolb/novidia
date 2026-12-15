@@ -1,12 +1,13 @@
 [package]
-name = "novidia-config"
+name = "ivvo-config"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
-description = "Settings, credentials, account pool and identity configuration for the NOVIDIA Harness desktop app"
+description = "Settings, credentials, account pool and identity configuration for the Ivvo Harness desktop app"
 
 [dependencies]
+ivvo-paths = { path = "../paths" }
 aes-gcm = "0.10"
 anyhow = "1"
 dirs = "5"

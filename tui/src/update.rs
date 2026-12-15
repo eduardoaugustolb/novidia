@@ -1,14 +1,14 @@
 //! Port de `tui/src/update.ts`.
 //!
 //! Backend: endpoints idênticos. GitHub: check idêntico; o apply baixa o
-//! asset `novidia-cli-<tag>-x86_64.tar.gz` da release e substitui o
-//! executável atual pelo `bin/novidia` contido nele.
+//! asset `ivvo-cli-<tag>-x86_64.tar.gz` da release e substitui o
+//! executável atual pelo `bin/ivvo` contido nele.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const DEFAULT_GITHUB_REPO: &str = "eduardoaugustolb/novidia";
+pub const DEFAULT_GITHUB_REPO: &str = "eduardoaugustolb/ivvo";
 
 #[derive(Debug, Clone, Default)]
 pub struct CliUpdateStatus {
@@ -104,7 +104,7 @@ pub fn check_cli_update(current_version: &str, repo: Option<&str>) -> CliUpdateS
     let mut req = agent
         .get(&url)
         .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "novidia-cli-updater");
+        .header("User-Agent", "ivvo-cli-updater");
     if let Some(token) = github_token() {
         req = req.header("Authorization", format!("Bearer {}", token));
     }
@@ -153,7 +153,7 @@ pub fn resolve_cli_dir(override_dir: Option<&Path>) -> PathBuf {
     if let Some(p) = override_dir {
         return p.to_path_buf();
     }
-    if let Ok(v) = std::env::var("NOVIDIA_CLI_DIR") {
+    if let Ok(v) = ivvo_paths::var("IVVO_CLI_DIR") {
         if !v.trim().is_empty() {
             return PathBuf::from(v.trim());
         }
@@ -191,7 +191,7 @@ pub fn apply_cli_update(
         tag,
         cli_asset_name(tag)
     );
-    let mut req = agent.get(&url).header("User-Agent", "novidia-cli-updater");
+    let mut req = agent.get(&url).header("User-Agent", "ivvo-cli-updater");
     if let Some(token) = github_token() {
         req = req.header("Authorization", format!("Bearer {}", token));
     }
@@ -209,7 +209,7 @@ pub fn apply_cli_update(
     };
 
     let tmp_root =
-        std::env::temp_dir().join(format!("novidia-cli-update-{}-{}", std::process::id(), {
+        std::env::temp_dir().join(format!("ivvo-cli-update-{}-{}", std::process::id(), {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())
@@ -257,7 +257,7 @@ pub fn apply_cli_update(
     }
     let Some(built) = find_extracted_binary(&extract_dir) else {
         cleanup(&tmp_root);
-        return fail("Invalid archive: bin/novidia not found.".to_string());
+        return fail("Invalid archive: bin/ivvo not found.".to_string());
     };
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -304,11 +304,11 @@ pub fn apply_cli_update(
 
 /// Nome do asset de release da CLI para uma tag (ex.: `v0.2.0`).
 pub fn cli_asset_name(tag: &str) -> String {
-    format!("novidia-cli-{}-x86_64.tar.gz", tag.trim())
+    format!("ivvo-cli-{}-x86_64.tar.gz", tag.trim())
 }
 
 fn find_extracted_binary(extract_dir: &Path) -> Option<PathBuf> {
-    let candidate = extract_dir.join("bin").join("novidia");
+    let candidate = extract_dir.join("bin").join("ivvo");
     if candidate.is_file() {
         return Some(candidate);
     }
@@ -316,7 +316,7 @@ fn find_extracted_binary(extract_dir: &Path) -> Option<PathBuf> {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                let candidate = path.join("bin").join("novidia");
+                let candidate = path.join("bin").join("ivvo");
                 if candidate.is_file() {
                     return Some(candidate);
                 }
@@ -460,12 +460,12 @@ mod tests {
 
     #[test]
     fn asset_e_binario_extraido() {
-        assert_eq!(cli_asset_name("v0.2.0"), "novidia-cli-v0.2.0-x86_64.tar.gz");
-        let dir = std::env::temp_dir().join(format!("novidia-cli-upd-test-{}", std::process::id()));
+        assert_eq!(cli_asset_name("v0.2.0"), "ivvo-cli-v0.2.0-x86_64.tar.gz");
+        let dir = std::env::temp_dir().join(format!("ivvo-cli-upd-test-{}", std::process::id()));
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("novidia"), b"fake").unwrap();
-        assert_eq!(find_extracted_binary(&dir), Some(bin.join("novidia")));
+        std::fs::write(bin.join("ivvo"), b"fake").unwrap();
+        assert_eq!(find_extracted_binary(&dir), Some(bin.join("ivvo")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

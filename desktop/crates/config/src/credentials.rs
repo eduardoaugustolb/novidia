@@ -35,7 +35,7 @@ const MASTER_KEY_LENGTH: usize = 32;
 const NONCE_LENGTH: usize = 12;
 
 /// The domain separator used while deriving a record key.
-const KEY_DERIVATION_DOMAIN: &[u8] = b"novidia-credential-v1";
+const KEY_DERIVATION_DOMAIN: &[u8] = b"ivvo-credential-v1";
 
 /// The address of one stored credential.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

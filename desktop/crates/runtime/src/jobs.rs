@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use novidia_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
-use novidia_jobs::{JobRegistry, JobSpec, JobStatus};
+use ivvo_agent::tool::{Tool, ToolContext, ToolError, ToolOutput};
+use ivvo_jobs::{JobRegistry, JobSpec, JobStatus};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
@@ -153,7 +153,7 @@ impl Tool for JobInspectTool {
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| ToolError::new("job_inspect needs a job_id"))?;
-        let id: novidia_jobs::JobId = raw
+        let id: ivvo_jobs::JobId = raw
             .parse()
             .map_err(|_| ToolError::new(format!("job id inválido: {raw}")))?;
         let since = arguments.get("since").and_then(Value::as_u64).unwrap_or(0);
@@ -223,7 +223,7 @@ impl Tool for JobKillTool {
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| ToolError::new("job_kill needs a job_id"))?;
-        let id: novidia_jobs::JobId = raw
+        let id: ivvo_jobs::JobId = raw
             .parse()
             .map_err(|_| ToolError::new(format!("job id inválido: {raw}")))?;
         self.registry
@@ -272,7 +272,7 @@ impl WaitTool {
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| ToolError::new("wait(job) needs a job_id"))?;
-        let id: novidia_jobs::JobId = raw
+        let id: ivvo_jobs::JobId = raw
             .parse()
             .map_err(|_| ToolError::new(format!("job id inválido: {raw}")))?;
         let timeout_ms = timeout_ms(arguments, 300_000);
@@ -511,9 +511,9 @@ fn hook_token(sequence: u64) -> String {
 
 /// Register the job tools into an agent tool registry.
 pub fn register_job_tools(
-    registry: &novidia_agent::ToolRegistry,
+    registry: &ivvo_agent::ToolRegistry,
     jobs: Arc<JobRegistry>,
-) -> Result<Vec<String>, novidia_agent::ToolRegistryError> {
+) -> Result<Vec<String>, ivvo_agent::ToolRegistryError> {
     let mut names = Vec::new();
     for tool in [
         Arc::new(JobStartTool::new(Arc::clone(&jobs))) as Arc<dyn Tool>,

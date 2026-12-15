@@ -1,23 +1,23 @@
-//! `novidia-schedule-tools`: tools de agendamento do harness sobre o
-//! `Scheduler` do `novidia-team`.
+//! `ivvo-schedule-tools`: tools de agendamento do harness sobre o
+//! `Scheduler` do `ivvo-team`.
 //!
 //! O crate porta o plugin `tool-schedule` do harness original (TypeScript),
 //! que expõe `schedule_create`, `schedule_list`, `schedule_view` e
 //! `schedule_edit` a partir de um serviço de agendamento do host. Aqui o
 //! serviço é o trait [`ScheduleService`], e a implementação de produção
-//! [`TeamScheduleService`] fala com o `Scheduler` do `novidia-team`, e os
+//! [`TeamScheduleService`] fala com o `Scheduler` do `ivvo-team`, e os
 //! testes usam implementações em memória.
 //!
-//! # Integração pelo `novidia-runtime`
+//! # Integração pelo `ivvo-runtime`
 //!
-//! O runtime monta o agendador do `novidia-team`, cria o serviço e registra
+//! O runtime monta o agendador do `ivvo-team`, cria o serviço e registra
 //! as tools no `ToolRegistry` da sessão:
 //!
 //! ```no_run
 //! use std::sync::Arc;
-//! use novidia_agent::ToolRegistry;
-//! use novidia_schedule_tools::{ScheduleTools, TeamScheduleService};
-//! use novidia_team::schedule::Scheduler;
+//! use ivvo_agent::ToolRegistry;
+//! use ivvo_schedule_tools::{ScheduleTools, TeamScheduleService};
+//! use ivvo_team::schedule::Scheduler;
 //!
 //! let scheduler = Arc::new(Scheduler::new());
 //! let service = Arc::new(TeamScheduleService::new(scheduler.clone()));
@@ -36,12 +36,12 @@
 //! # Desvios do harness original
 //!
 //! O plugin `tool-schedule` original trabalha sobre RRULE e sobre um destino
-//! de entrega (`this_session`, `new_once`, `new`). O crate `novidia-team`
+//! de entrega (`this_session`, `new_once`, `new`). O crate `ivvo-team`
 //! expõe outro vocabulário de regras — `at`, `after`, `every` e `cron` — e o
 //! `Scheduler` não modela destino de entrega nem histórico de entrega. Por
 //! isso a portagem:
 //!
-//! - usa [`novidia_team::schedule::ScheduleRule`] como vocabulário de
+//! - usa [`ivvo_team::schedule::ScheduleRule`] como vocabulário de
 //!   regras, expondo `kind` e o parâmetro próprio da regra no JSON;
 //! - não expõe o destino de entrega: o `Scheduler` entrega a tarefa ao job
 //!   registrado pelo runtime, que decide a sessão de destino;
@@ -60,7 +60,7 @@ mod tools;
 
 use std::sync::{Arc, Mutex};
 
-use novidia_agent::{Registration, ToolRegistry, ToolRegistryError};
+use ivvo_agent::{Registration, ToolRegistry, ToolRegistryError};
 use serde_json::{Value, json};
 
 use crate::tools::ScheduleTool;
@@ -96,9 +96,9 @@ impl ScheduleTools {
         }
     }
 
-    /// Cria o conjunto de tools sobre o `Scheduler` do `novidia-team`.
+    /// Cria o conjunto de tools sobre o `Scheduler` do `ivvo-team`.
     #[must_use]
-    pub fn with_scheduler(scheduler: Arc<novidia_team::schedule::Scheduler>) -> Self {
+    pub fn with_scheduler(scheduler: Arc<ivvo_team::schedule::Scheduler>) -> Self {
         Self::new(Arc::new(TeamScheduleService::new(scheduler)))
     }
 

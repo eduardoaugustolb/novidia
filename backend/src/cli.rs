@@ -21,7 +21,7 @@ pub fn command_help(command: &str) -> Option<&'static str> {
         "login" => Some("login [--account NOME] [--model ID] [--record]\n  Abre o Chromium para autenticar ou renovar uma conta. Sem --account, usa default.\n  O primeiro login é assistido e gravado; os próximos são reproduzidos sozinhos.\n  --record ignora o fluxo gravado e grava um novo."),
         "logout" => Some("logout --account NOME\n  Apaga o perfil local do Chromium, incluindo cookies e dados de login. Use --account default para sair da conta principal."),
         "rename" => Some("rename NOME_ATUAL NOVO_NOME\n  Renomeia um perfil local. Pare o proxy antes de usar este comando."),
-        "serve" => Some("serve [--all-accounts | --account NOME ...] [--nvidia-api] [--glm-min-output-tokens N]\n  Inicia o proxy em http://127.0.0.1:8788.\n  --all-accounts carrega todos os perfis locais. Repita --account para selecionar perfis.\n  Chaves NVIDIA configuradas são carregadas no boot. NOVIDIA_BACKEND_NVIDIA_API=0 desativa essa carga automática; --nvidia-api a solicita explicitamente.\n  PLAYGROUND_KEYS_FILE aponta um arquivo NOME=valor, lido no boot e pelo botão Sincronizar do painel.\n  --glm-min-output-tokens altera o mínimo de saída do GLM-5.3-Flash (padrão: 16384).\n  Sem seleção de contas, usa PLAYGROUND_ACCOUNTS se definida. Caso contrário, carrega todos os perfis locais."),
+        "serve" => Some("serve [--all-accounts | --account NOME ...] [--nvidia-api] [--glm-min-output-tokens N]\n  Inicia o proxy em http://127.0.0.1:8788.\n  --all-accounts carrega todos os perfis locais. Repita --account para selecionar perfis.\n  Chaves NVIDIA configuradas são carregadas no boot. IVVO_BACKEND_NVIDIA_API=0 desativa essa carga automática; --nvidia-api a solicita explicitamente.\n  PLAYGROUND_KEYS_FILE aponta um arquivo NOME=valor, lido no boot e pelo botão Sincronizar do painel.\n  --glm-min-output-tokens altera o mínimo de saída do GLM-5.3-Flash (padrão: 16384).\n  Sem seleção de contas, usa PLAYGROUND_ACCOUNTS se definida. Caso contrário, carrega todos os perfis locais."),
         "restart" => Some("restart [--dashboard-only]\n  Reinicia o proxy sem derrubar requisições em andamento (drena as ativas, segura novas requisições na fila e sobe o núcleo novo).\n  --dashboard-only recompila e recarrega apenas o dashboard imediatamente, sem aguardar nem interromper agentes."),
         "models" => Some("models\n  Lista os IDs aceitos por --model. Consulte /v1/models no proxy para os limites."),
         "ask" => Some("ask [--account NOME] [--model ID] [--headed] [--tools] \"pergunta\"\n  Envia uma pergunta pelo perfil escolhido. --headed mostra o navegador; --tools ativa as ferramentas da página."),
@@ -38,13 +38,13 @@ pub fn show_help(command: Option<&str>) {
         None => Vec::new(),
     };
     print_configuration("ajuda", &config);
-    let usage = "novidia-backend";
+    let usage = "ivvo-backend";
     if let Some(cmd) = known {
         println!("Uso\n  {usage} {}", command_help(cmd).unwrap());
         return;
     }
     println!(
-        "NVIDIA Playground Proxy\n\nUso\n  {usage} <comando> [opções]\n  {usage} <comando> --help\n\nComandos\n  login    Autentica uma conta no Chromium\n  logout   Apaga a sessão local de uma conta\n  rename   Renomeia um perfil local\n  serve    Inicia o proxy local\n  restart  Reinicia o proxy ou só o dashboard sem quebrar agentes\n  models   Lista os IDs disponíveis\n  ask      Envia uma pergunta pelo Playground\n  worker   Inicia o worker de destilação\n\nPrimeiro uso\n  {usage} login\n  {usage} serve\n\nVárias contas\n  {usage} login --account equipe-b\n  {usage} serve --all-accounts\n  {usage} serve --account default --account equipe-b\n\nEndereços padrão\n  API OpenAI          http://127.0.0.1:8788/v1\n  Dashboard           http://127.0.0.1:8788/\n  API Anthropic       http://127.0.0.1:8788\n  Catálogo Kimi Code  http://127.0.0.1:8788/api.json\n"
+        "Ivvo Backend\n\nUso\n  {usage} <comando> [opções]\n  {usage} <comando> --help\n\nComandos\n  login    Autentica uma conta no Chromium\n  logout   Apaga a sessão local de uma conta\n  rename   Renomeia um perfil local\n  serve    Inicia o proxy local\n  restart  Reinicia o proxy ou só o dashboard sem quebrar agentes\n  models   Lista os IDs disponíveis\n  ask      Envia uma pergunta pelo Playground\n  worker   Inicia o worker de destilação\n\nPrimeiro uso\n  {usage} login\n  {usage} serve\n\nVárias contas\n  {usage} login --account equipe-b\n  {usage} serve --all-accounts\n  {usage} serve --account default --account equipe-b\n\nEndereços padrão\n  API OpenAI          http://127.0.0.1:8788/v1\n  Dashboard           http://127.0.0.1:8788/\n  API Anthropic       http://127.0.0.1:8788\n  Catálogo Kimi Code  http://127.0.0.1:8788/api.json\n"
     );
 }
 
@@ -86,7 +86,7 @@ pub fn parse_args(argv: &[String]) -> Result<ParseOutcome, String> {
         return Ok(ParseOutcome::Help(help_cmd));
     }
     let help_hint = format!(
-        "Consulte novidia-backend {}--help.",
+        "Consulte ivvo-backend {}--help.",
         if command_help(command).is_some() { format!("{command} ") } else { String::new() }
     );
     if command_help(command).is_none() {
@@ -219,7 +219,7 @@ pub struct UpdateArgs {
 }
 
 pub fn parse_update_args(args: &[String]) -> Result<UpdateArgs, String> {
-    let help_hint = "Consulte novidia-backend update --help.";
+    let help_hint = "Consulte ivvo-backend update --help.";
     let mut out = UpdateArgs::default();
     let mut i = 0;
     while i < args.len() {

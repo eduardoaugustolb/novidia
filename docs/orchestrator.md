@@ -2,7 +2,7 @@
 
 <sub><b>English</b> · <a href="orchestrator.pt-BR.md">Português (BR)</a></sub>
 
-Novidia includes an adaptive multi-model router (`backend/src/proxy/orchestrator/`) exposed as the virtual model `"orchestrator"` at `/v1/chat/completions`, `/v1/messages`, `/v1/models`, and `/api.json`.
+Ivvo includes an adaptive multi-model router (`backend/src/proxy/orchestrator/`) exposed as the virtual model `"orchestrator"` at `/v1/chat/completions`, `/v1/messages`, `/v1/models`, and `/api.json`.
 
 ## Supported models
 
@@ -25,7 +25,7 @@ When `waiterEnabled` is active (default `true`) and the client requests `"model"
 | `coding` | `thinkingmachines/inkling-2-mini`, `z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` | Recent code tools (`edit_file`, `write_file`, `run_command`, `bash`, `delete_file`, `move_file`, `apply_patch`, `create_directory`, `edit`, `write`), code blocks (` ``` `), diff hunks, file paths, or implementation verbs/words (`implement`, `fix`, `refactor`, `compile`, `cargo`, `typescript`, `rust`, `patch`, `debug`) |
 | `extreme` | `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` | Serialized context >= `48,000` chars (`extremeContextChars`), history >= `16` messages, auto-escalation by error loop (`autoEscalateOnError`: >= 2 errors in the last 8 turns or a hard tool failure with `is_error`, `traceback`, `panic`, `RUST_BACKTRACE`, `exit code`, or `compilation failed`), or explicit markers (`deep debugging`, `security audit`, `reverse engineering`, `complex concurrency`, `algorithmic design`, `multi-file refactor`, `deadlock`, `race condition`, `memory leak`) |
 
-You can also manually force the tier by sending the HTTP header `x-novidia-task-kind: planning | coding | extreme`.
+You can also manually force the tier by sending the HTTP header `x-ivvo-task-kind: planning | coding | extreme`.
 
 The routes of each tier (`waiterRouting`), the `extremeContextChars` limit, `waiterEnabled`, and `autoEscalateOnError` can be adjusted in real time in the **Orquestrador** (Orchestrator) tab of the dashboard (or via `POST /dashboard/orchestrator`) and are persisted in `.playground/dashboard.sqlite`.
 

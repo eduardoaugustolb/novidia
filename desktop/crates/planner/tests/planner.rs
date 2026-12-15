@@ -3,14 +3,14 @@
 
 use std::path::PathBuf;
 
-use novidia_planner::{
+use ivvo_planner::{
     Goal, GoalStatus, Plan, Planner, PlannerError, Priority, TodoList, TodoStatus, ToolCommand,
 };
 use serde_json::json;
 use uuid::Uuid;
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("novidia-planner-{name}-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("ivvo-planner-{name}-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("cria diretório temporário");
     dir
 }
@@ -72,7 +72,7 @@ fn todo_lifecycle_updates_status_and_result() {
     let with_result = list
         .update(
             id,
-            novidia_planner::todo::TodoPatch {
+            ivvo_planner::todo::TodoPatch {
                 result: Some("feito".to_owned()),
                 ..Default::default()
             },
@@ -477,7 +477,7 @@ async fn tool_surface_rejects_unknown_tool_and_invalid_arguments() {
 
 #[test]
 fn tool_command_serializes_with_tool_and_args() {
-    let command = ToolCommand::ListTodos(novidia_planner::ListTodosArgs {
+    let command = ToolCommand::ListTodos(ivvo_planner::ListTodosArgs {
         status: Some(TodoStatus::Blocked),
     });
     let value = serde_json::to_value(&command).expect("serializa o comando");
@@ -522,7 +522,7 @@ fn planner_state_persistence_round_trip() {
 #[tokio::test]
 async fn workspace_loader_creates_empty_planner() {
     let dir = temp_dir("workspace");
-    let planner = novidia_planner::load_workspace(&dir)
+    let planner = ivvo_planner::load_workspace(&dir)
         .await
         .expect("carrega o workspace");
     assert!(planner.todos().is_empty());

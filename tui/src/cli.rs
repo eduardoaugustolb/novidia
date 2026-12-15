@@ -1,7 +1,7 @@
 //! Port de `tui/src/index.ts`: parse de args, help, one-shot e entrypoint.
 
 use crate::backend_client::{
-    normalize_approval_mode, resolve_model_alias, ApprovalMode, NovidiaBackendClient, SseOut,
+    normalize_approval_mode, resolve_model_alias, ApprovalMode, IvvoBackendClient, SseOut,
 };
 use crate::format::{
     format_approval_prompt, format_tool_call_card, format_tool_result_card,
@@ -117,7 +117,7 @@ pub fn parse_cli_args(argv: &[String]) -> Result<CliArgs, String> {
 }
 
 pub fn read_cli_version() -> String {
-    if let Ok(v) = std::env::var("NOVIDIA_VERSION") {
+    if let Ok(v) = ivvo_paths::var("IVVO_VERSION") {
         if !v.trim().is_empty() {
             return v.trim().to_string();
         }
@@ -126,11 +126,11 @@ pub fn read_cli_version() -> String {
 }
 
 pub fn format_cli_help() -> String {
-    "Novidia Interactive CLI\n\
+    "Ivvo Interactive CLI\n\
 \n\
 Usage:\n\
-  novidia-tui [options]\n\
-  novidia-tui --prompt \"<message>\" [options]\n\
+  ivvo-tui [options]\n\
+  ivvo-tui --prompt \"<message>\" [options]\n\
 \n\
 Options:\n\
   -p, --prompt <text>     Run a single prompt non-interactively and exit\n\
@@ -138,7 +138,7 @@ Options:\n\
       --mode <mode>       Approval mode: normal | accept_edits | yolo\n\
   -s, --session <id>      Attach to an existing session ID\n\
   -r, --resume            Resume the most recent session for the current directory\n\
-      --backend <url>     Connect to a specific Novidia backend URL\n\
+      --backend <url>     Connect to a specific Ivvo backend URL\n\
       --no-spawn          Fail instead of auto-starting the shared local backend\n\
   -h, --help              Show this help message\n\
   -v, --version           Show version\n\
@@ -159,7 +159,7 @@ Slash Commands:\n\
 }
 
 pub fn run_one_shot_prompt(
-    client: &Arc<NovidiaBackendClient>,
+    client: &Arc<IvvoBackendClient>,
     session_id: &str,
     prompt: &str,
     model: &str,
@@ -398,7 +398,7 @@ pub fn main() -> i32 {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{}", e);
-            eprintln!("Run \"novidia-tui --help\" for usage.");
+            eprintln!("Run \"ivvo-tui --help\" for usage.");
             return 2;
         }
     };
@@ -430,7 +430,7 @@ pub fn main() -> i32 {
                     println!("Release: {}", url);
                 }
             } else {
-                println!("Novidia CLI is up to date (v{}).", status.current);
+                println!("Ivvo CLI is up to date (v{}).", status.current);
             }
             return 0;
         }
@@ -439,7 +439,7 @@ pub fn main() -> i32 {
                 eprintln!("Failed to check for updates: {}", error);
                 return 1;
             }
-            println!("Novidia CLI is up to date (v{}).", status.current);
+            println!("Ivvo CLI is up to date (v{}).", status.current);
             return 0;
         }
         let tag = status.tag.clone().unwrap();
@@ -489,7 +489,7 @@ pub fn main() -> i32 {
         auto_spawn: args.auto_spawn,
         ..Default::default()
     };
-    let (client, _discovered) = match NovidiaBackendClient::connect(&options) {
+    let (client, _discovered) = match IvvoBackendClient::connect(&options) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("{}", e);
@@ -580,7 +580,7 @@ pub fn main() -> i32 {
             }
         }));
 
-    let mut tui = crate::app::NovidiaTui::new(crate::app::NovidiaTuiOptions {
+    let mut tui = crate::app::IvvoTui::new(crate::app::IvvoTuiOptions {
         client: client.clone(),
         session: session.clone(),
         cwd: cwd_string.clone(),
@@ -631,7 +631,7 @@ pub fn main() -> i32 {
     }
     if !session_id.is_empty() {
         let quoted = format!("'{}'", session_id.replace('\'', "'\\''"));
-        println!("Resume this chat with novidia --session {}", quoted);
+        println!("Resume this chat with ivvo --session {}", quoted);
     }
     0
 }

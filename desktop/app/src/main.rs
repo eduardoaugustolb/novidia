@@ -35,13 +35,13 @@ fn main() {
         let backend_for_window = Arc::clone(&app_backend);
         cx.open_window(
             WindowOptions {
-                app_id: Some("novidia".into()),
+                app_id: Some("ivvo".into()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
             move |_, cx| cx.new(|cx| Playground::new_with_backend(backend_for_window, cx)),
         )
-        .expect("falha ao abrir a janela do NOVIDIA Playground");
+        .expect("falha ao abrir a janela do Ivvo");
     });
 
     backend.shutdown();

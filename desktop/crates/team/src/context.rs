@@ -145,7 +145,9 @@ impl TokenCounter for HeuristicTokenCounter {
         if text.is_empty() {
             0
         } else {
-            text.chars().count().div_ceil(4)
+            // chars/4 subestima texto não-ASCII (acentos, CJK) em relação aos
+            // tokenizers reais; bytes/5 compensa sem inflar o ASCII.
+            text.chars().count().div_ceil(4).max(text.len().div_ceil(5))
         }
     }
 }

@@ -333,7 +333,7 @@ impl FeedbackCollector {
     pub fn new(config: FeedbackCollectorConfig) -> Result<Self, TelemetryError> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(config.timeout_secs.max(1)))
-            .user_agent("novidia-telemetry/0.1")
+            .user_agent("ivvo-telemetry/0.1")
             .build()?;
         Ok(Self { config, client })
     }

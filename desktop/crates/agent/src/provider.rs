@@ -1,8 +1,8 @@
 //! Minimal LLM contract consumed by the agent loop.
 //!
-//! `novidia-llm` is still being implemented in parallel, so this crate owns
+//! `ivvo-llm` is still being implemented in parallel, so this crate owns
 //! the trait it consumes. The expected integration surface is documented in
-//! the crate report; once `novidia-llm` exposes the same shape, an adapter can
+//! the crate report; once `ivvo-llm` exposes the same shape, an adapter can
 //! be added without changing the loop.
 
 use async_trait::async_trait;
@@ -61,12 +61,21 @@ pub enum ProviderError {
 
 /// Streaming chat provider.
 ///
-/// Expected `novidia-llm` counterpart:
+/// Expected `ivvo-llm` counterpart:
 /// `async fn stream(&self, request: ChatRequest) -> Result<BoxStream<'static, ProviderEvent>, ProviderError>`.
 #[async_trait]
 pub trait ChatProvider: Send + Sync {
     /// Identifier of the adapter (for diagnostics and compaction metadata).
     fn id(&self) -> &str;
+
+    /// Context window of `model`, when the provider knows it.
+    ///
+    /// Used to size context budgets and output limits from the real model
+    /// instead of fixed defaults. Providers that cannot report it keep the
+    /// historical fallback.
+    async fn model_context_length(&self, _model: &str) -> Option<u32> {
+        None
+    }
 
     /// Streams the answer to one request.
     async fn stream(

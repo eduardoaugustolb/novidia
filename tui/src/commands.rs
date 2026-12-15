@@ -1,7 +1,7 @@
 //! Port de `tui/src/commands.ts`: tabela de slash commands e execução.
 
 use crate::backend_client::{
-    ApprovalMode, ModelCatalogItem, NovidiaBackendClient, SessionDetail, SessionSummary,
+    ApprovalMode, ModelCatalogItem, IvvoBackendClient, SessionDetail, SessionSummary,
     SkillCommandInfo,
 };
 use crate::format::{format_model_label, format_turn_diff_summary, MakeStyle};
@@ -94,7 +94,7 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
         name: "backend",
         aliases: &["status"],
         usage: "/backend",
-        description: "Inspect shared Novidia backend status and orchestrator state",
+        description: "Inspect shared Ivvo backend status and orchestrator state",
         arg_hints: None,
     },
     SlashCommandSpec {
@@ -108,14 +108,14 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
         name: "update",
         aliases: &[],
         usage: "/update [apply]",
-        description: "Check or apply Novidia backend updates",
+        description: "Check or apply Ivvo backend updates",
         arg_hints: None,
     },
     SlashCommandSpec {
         name: "quit",
         aliases: &["exit", "q"],
         usage: "/quit",
-        description: "Exit the Novidia CLI",
+        description: "Exit the Ivvo CLI",
         arg_hints: None,
     },
 ];
@@ -206,7 +206,7 @@ pub fn format_help_text() -> String {
 // ---------------------------------------------------------------------------
 
 pub struct SlashCommandContext {
-    pub client: Arc<NovidiaBackendClient>,
+    pub client: Arc<IvvoBackendClient>,
     pub cwd: String,
     pub session_id: String,
     pub model: String,
@@ -449,12 +449,12 @@ pub fn execute_slash_command(
                             (ctx.print_error)(&format!("Update check failed: {}", error));
                         } else if status.update_available {
                             (ctx.print)(&format!(
-                                "Update available: {}. Run /update apply or novidia update.",
+                                "Update available: {}. Run /update apply or ivvo update.",
                                 status.tag.as_deref().unwrap_or("?")
                             ));
                         } else {
                             (ctx.print)(&format!(
-                                "Novidia is up to date (v{}).",
+                                "Ivvo is up to date (v{}).",
                                 status.current.as_deref().unwrap_or("?")
                             ));
                         }

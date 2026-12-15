@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 pub const HOME_ENV: &str = "DSH_HOME";
 
 /// Name of the harness home directory inside the user home directory.
-pub const HOME_DIR_NAME: &str = ".novidia";
+pub const HOME_DIR_NAME: &str = ".ivvo";
 
 /// Layout of the harness home directory.
 #[derive(Debug, Clone)]
@@ -26,7 +26,7 @@ impl Layout {
     }
 
     /// Resolve the layout from the environment: `DSH_HOME` when set, otherwise
-    /// `~/.novidia`.
+    /// `~/.ivvo`.
     pub fn from_env() -> Self {
         if let Some(value) = std::env::var_os(HOME_ENV)
             && !value.is_empty()
@@ -34,7 +34,7 @@ impl Layout {
             return Layout::new(PathBuf::from(value));
         }
         let base = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        Layout::new(base.join(HOME_DIR_NAME))
+        Layout::new(ivvo_paths::dot_dir(base))
     }
 
     /// Directory holding the named presets.

@@ -1,6 +1,6 @@
 //! Semantics of the PTC runtime: evaluation, bindings, policy and retention.
 
-use novidia_ptc::{
+use ivvo_ptc::{
     BindingKind, FilePolicy, InterpreterRuntime, PtcFailureKind, PtcMode, PtcRequest, PtcResult,
     PtcRuntime, RuntimeConfig, standard_bindings,
 };
@@ -265,7 +265,7 @@ async fn names_the_bindings_of_the_request() {
     let runtime = runtime(directory.path()).await;
 
     let mut request = request("read(\"hello.txt\")");
-    request.bindings = vec![novidia_ptc::PtcBinding::new("read", BindingKind::ReadFile)];
+    request.bindings = vec![ivvo_ptc::PtcBinding::new("read", BindingKind::ReadFile)];
     let result = runtime.run(request).await.expect("run");
     assert!(result.error.is_none(), "{:?}", result.error);
     assert_eq!(result.value.expect("value")["lines"][0]["text"], "hi");

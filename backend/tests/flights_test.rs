@@ -1,20 +1,20 @@
 use futures::StreamExt;
-use novidia_backend::models::ModelId;
-use novidia_backend::proxy::config::LiveSetting;
-use novidia_backend::proxy::errors::UpstreamError;
-use novidia_backend::proxy::flights::*;
-use novidia_backend::proxy::gate::Gate;
-use novidia_backend::proxy::protocol::Completion;
-use novidia_backend::proxy::signal::AbortSignal;
+use ivvo_backend::models::ModelId;
+use ivvo_backend::proxy::config::LiveSetting;
+use ivvo_backend::proxy::errors::UpstreamError;
+use ivvo_backend::proxy::flights::*;
+use ivvo_backend::proxy::gate::Gate;
+use ivvo_backend::proxy::protocol::Completion;
+use ivvo_backend::proxy::signal::AbortSignal;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-fn lease() -> novidia_backend::proxy::gate::GateLease {
+fn lease() -> ivvo_backend::proxy::gate::GateLease {
     let gate = Gate::new(None, 99, 10, 500, vec![false], Box::new(|_, _| true), None, None);
     let sig = AbortSignal::new();
     // Entra de um gate descartável; o lease mantém o Arc vivo.
-    futures::executor::block_on(gate.enter(novidia_backend::models::AnyModel::Playground(ModelId::Kimi), &sig)).unwrap()
+    futures::executor::block_on(gate.enter(ivvo_backend::models::AnyModel::Playground(ModelId::Kimi), &sig)).unwrap()
 }
 
 fn settings(map: HashMap<String, String>) -> SettingsFn {

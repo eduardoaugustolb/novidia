@@ -7,11 +7,11 @@
 
 use std::sync::Arc;
 
-use novidia_agent::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
-use novidia_skill::{SkillCatalog, render_catalog_block, render_skill_content};
+use ivvo_agent::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
+use ivvo_skill::{SkillCatalog, render_catalog_block, render_skill_content};
 use serde_json::{Value, json};
 
-pub(crate) fn model_skills(catalog: &SkillCatalog) -> Vec<&novidia_skill::Skill> {
+pub(crate) fn model_skills(catalog: &SkillCatalog) -> Vec<&ivvo_skill::Skill> {
     catalog
         .list()
         .into_iter()

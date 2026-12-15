@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
-use novidia_agent::{CancellationToken, ContentBlock, Tool, ToolContext, ToolRegistry};
-use novidia_ptc::{
+use ivvo_agent::{CancellationToken, ContentBlock, Tool, ToolContext, ToolRegistry};
+use ivvo_ptc::{
     FilePolicy, InterpreterRuntime, RunCodeTool, RuntimeConfig, register_ptc_tool,
     standard_bindings,
 };
 use serde_json::json;
 
-fn text_of(output: &novidia_agent::ToolOutput) -> String {
+fn text_of(output: &ivvo_agent::ToolOutput) -> String {
     output
         .content
         .iter()

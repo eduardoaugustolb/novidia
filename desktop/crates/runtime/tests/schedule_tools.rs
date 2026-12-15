@@ -4,14 +4,14 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
-use novidia_agent::{CancellationToken, ContentBlock, ToolContext, ToolRegistry};
-use novidia_host::HostError;
-use novidia_runtime::schedule::{
+use ivvo_agent::{CancellationToken, ContentBlock, ToolContext, ToolRegistry};
+use ivvo_host::HostError;
+use ivvo_runtime::schedule::{
     ScheduleDeliveryTarget, ScheduleRuntime, append_scheduled_message, register_schedule_tools,
 };
-use novidia_runtime::session::{CancellationRegistry, StoreSessionProvider};
-use novidia_schedule_tools::TOOL_NAMES;
-use novidia_team::schedule::ScheduleRunStatus;
+use ivvo_runtime::session::{CancellationRegistry, StoreSessionProvider};
+use ivvo_schedule_tools::TOOL_NAMES;
+use ivvo_team::schedule::ScheduleRunStatus;
 use serde_json::{Value, json};
 
 /// Destino de entrega que guarda as tarefas recebidas.
@@ -213,11 +213,11 @@ async fn o_destino_de_entrega_sobrevive_enquanto_o_launcher_existir() {
 
 #[tokio::test]
 async fn persiste_a_mensagem_do_usuario_na_sessao_alvo() {
-    let store = novidia_session::SessionStore::open_in_memory()
+    let store = ivvo_session::SessionStore::open_in_memory()
         .await
         .expect("a store de sessões deve abrir");
     let session = store
-        .create_session(novidia_session::CreateSessionOptions::default())
+        .create_session(ivvo_session::CreateSessionOptions::default())
         .await
         .expect("a sessão deve ser criada");
     let provider = StoreSessionProvider::new(store.clone(), CancellationRegistry::default());
@@ -241,12 +241,12 @@ async fn persiste_a_mensagem_do_usuario_na_sessao_alvo() {
         .messages
         .last()
         .expect("a sessão deve conter a mensagem da tarefa");
-    assert_eq!(message.role, novidia_session::MessageRole::User);
+    assert_eq!(message.role, ivvo_session::MessageRole::User);
     assert_eq!(
         message
             .blocks
             .first()
-            .and_then(novidia_session::MessageBlock::text),
+            .and_then(ivvo_session::MessageBlock::text),
         Some("Tarefa agendada (Backup):\n\nVerifique o backup.")
     );
 }

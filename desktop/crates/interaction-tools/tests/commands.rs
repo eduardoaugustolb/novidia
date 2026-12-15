@@ -1,7 +1,7 @@
 //! Testes do registro de comandos de slash.
 
-use novidia_agent::{CancellationToken, ToolContext};
-use novidia_interaction_tools::{
+use ivvo_agent::{CancellationToken, ToolContext};
+use ivvo_interaction_tools::{
     BuiltinCommand, CommandRegistry, InteractionError, SlashCommand, SlashHandlerFuture,
 };
 
@@ -144,14 +144,14 @@ async fn clear_and_compact_commands_delegate_to_runtime_hooks() {
     struct Compactor;
 
     #[async_trait::async_trait]
-    impl novidia_interaction_tools::SessionClearer for Clearer {
+    impl ivvo_interaction_tools::SessionClearer for Clearer {
         async fn clear(&self, _context: &ToolContext) -> Result<String, InteractionError> {
             Ok("histórico limpo".to_string())
         }
     }
 
     #[async_trait::async_trait]
-    impl novidia_interaction_tools::SessionCompactor for Compactor {
+    impl ivvo_interaction_tools::SessionCompactor for Compactor {
         async fn compact(&self, _context: &ToolContext) -> Result<String, InteractionError> {
             Ok("histórico compactado".to_string())
         }

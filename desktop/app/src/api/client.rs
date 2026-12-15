@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use novidia_host::CREDENTIAL_HEADER;
+use ivvo_host::CREDENTIAL_HEADER;
 use serde_json::Value;
 
 use super::discovery::BackendInfo;

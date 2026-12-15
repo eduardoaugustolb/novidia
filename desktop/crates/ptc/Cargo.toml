@@ -1,5 +1,5 @@
 [package]
-name = "novidia-ptc"
+name = "ivvo-ptc"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,8 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing = { workspace = true }
-novidia-agent = { path = "../agent" }
-novidia-tools = { path = "../tools" }
+ivvo-agent = { path = "../agent" }
+ivvo-tools = { path = "../tools" }
 
 [dev-dependencies]
 tempfile = "3"

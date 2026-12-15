@@ -5,7 +5,7 @@
 //! 3. Ainda acima do `hardBudgetTokens`: poda de recentes + janela deslizante.
 
 use crate::telemetry::{estimate_tokens, estimate_tokens_str};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptimizationStage {
@@ -70,17 +70,26 @@ impl PolicyPatch {
         ContextPolicy {
             soft_budget_tokens: self.soft_budget_tokens.unwrap_or(base.soft_budget_tokens),
             hard_budget_tokens: self.hard_budget_tokens.unwrap_or(base.hard_budget_tokens),
-            keep_recent_tool_results: self.keep_recent_tool_results.unwrap_or(base.keep_recent_tool_results),
-            keep_recent_messages: self.keep_recent_messages.unwrap_or(base.keep_recent_messages),
+            keep_recent_tool_results: self
+                .keep_recent_tool_results
+                .unwrap_or(base.keep_recent_tool_results),
+            keep_recent_messages: self
+                .keep_recent_messages
+                .unwrap_or(base.keep_recent_messages),
             min_mask_chars: self.min_mask_chars.unwrap_or(base.min_mask_chars),
-            recent_tool_max_chars: self.recent_tool_max_chars.unwrap_or(base.recent_tool_max_chars),
+            recent_tool_max_chars: self
+                .recent_tool_max_chars
+                .unwrap_or(base.recent_tool_max_chars),
             max_recent_images: self.max_recent_images.unwrap_or(base.max_recent_images),
         }
     }
 }
 
 /// Deriva o orçamento adaptado à janela do modelo alvo.
-pub fn policy_for_model(model_context_length: Option<i64>, requested_output: Option<i64>) -> ContextPolicy {
+pub fn policy_for_model(
+    model_context_length: Option<i64>,
+    requested_output: Option<i64>,
+) -> ContextPolicy {
     let Some(len) = model_context_length.filter(|v| *v > 0) else {
         return DEFAULT_CONTEXT_POLICY;
     };
@@ -89,8 +98,20 @@ pub fn policy_for_model(model_context_length: Option<i64>, requested_output: Opt
         _ => (4_096i64).min((len as f64 * 0.1).ceil() as i64),
     };
     let hard = (len - reserve).max(1);
-    let soft = DEFAULT_CONTEXT_POLICY.soft_budget_tokens.min(hard);
-    ContextPolicy { soft_budget_tokens: soft, hard_budget_tokens: hard, ..DEFAULT_CONTEXT_POLICY }
+    // Soft escala com a janela (mesma reserva do harness desktop: 15%, piso
+    // de 16k). Antes era clampado ao default de 32k, então o proxy mascarava
+    // observações em 32k mesmo com modelos de 200k+.
+    let soft_reserve = ((len as f64 * 0.15).ceil() as i64).max(16_000);
+    let soft = if len <= 20_000 {
+        hard
+    } else {
+        (len - soft_reserve).clamp(1, hard)
+    };
+    ContextPolicy {
+        soft_budget_tokens: soft,
+        hard_budget_tokens: hard,
+        ..DEFAULT_CONTEXT_POLICY
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -143,7 +164,10 @@ fn estimate_message_tokens(message: &Value) -> i64 {
                 }
                 if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
                     total += estimate_tokens_str(text);
-                } else if matches!(part.get("type").and_then(|t| t.as_str()), Some("image_url") | Some("image")) {
+                } else if matches!(
+                    part.get("type").and_then(|t| t.as_str()),
+                    Some("image_url") | Some("image")
+                ) {
                     total += 1_000; // Imagens custam ~1k tokens equivalentes.
                 } else {
                     total += estimate_tokens(part);
@@ -198,14 +222,17 @@ fn has_image_part(part: &Value) -> bool {
     if !part.is_object() {
         return false;
     }
-    matches!(part.get("type").and_then(|t| t.as_str()), Some("image_url") | Some("image"))
-        || part.get("image_url").map(|v| !v.is_null()).unwrap_or(false)
+    matches!(
+        part.get("type").and_then(|t| t.as_str()),
+        Some("image_url") | Some("image")
+    ) || part.get("image_url").map(|v| !v.is_null()).unwrap_or(false)
 }
 
 fn tool_result_as_user_message(message: &Value) -> Value {
     let content = message.get("content").cloned().unwrap_or(Value::Null);
     if let Value::Array(parts) = &content {
-        let mut out: Vec<Value> = vec![json!({"type": "text", "text": "[Resultado de ferramenta]"})];
+        let mut out: Vec<Value> =
+            vec![json!({"type": "text", "text": "[Resultado de ferramenta]"})];
         for part in parts {
             if !part.is_object() {
                 continue;
@@ -325,7 +352,10 @@ fn set_content(msg: &mut Value, content: Value) {
     }
 }
 
-pub fn optimize_context_messages(messages: &[Value], options: &OptimizeOptions) -> ContextOptimizationReport {
+pub fn optimize_context_messages(
+    messages: &[Value],
+    options: &OptimizeOptions,
+) -> ContextOptimizationReport {
     let base = policy_for_model(options.model_context_length, options.requested_output);
     let policy = if let Some(full) = options.policy {
         full
@@ -384,7 +414,11 @@ pub fn optimize_context_messages(messages: &[Value], options: &OptimizeOptions) 
             }
         }
         for (msg_idx, part_set) in &to_omit {
-            let content = working[*msg_idx].get("content").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+            let content = working[*msg_idx]
+                .get("content")
+                .and_then(|c| c.as_array())
+                .cloned()
+                .unwrap_or_default();
             let new_content: Vec<Value> = content
                 .iter()
                 .enumerate()
@@ -408,7 +442,9 @@ pub fn optimize_context_messages(messages: &[Value], options: &OptimizeOptions) 
         .filter(|(_, m)| role_of(m) == "tool")
         .map(|(i, _)| i)
         .collect();
-    let protected_tools = policy.keep_recent_tool_results.min(tool_message_indices.len());
+    let protected_tools = policy
+        .keep_recent_tool_results
+        .min(tool_message_indices.len());
     let mask_until = tool_message_indices.len() - protected_tools;
     let mut tokens_after = estimate_messages_tokens(&working, None) + tools_tokens;
     let err_re = regex::Regex::new(r"(?i)\berro\b|\bfailed\b|exit code: [1-9]").unwrap();
@@ -447,7 +483,11 @@ pub fn optimize_context_messages(messages: &[Value], options: &OptimizeOptions) 
         return ContextOptimizationReport {
             messages: working,
             compacted,
-            stage: if compacted { stage } else { OptimizationStage::None },
+            stage: if compacted {
+                stage
+            } else {
+                OptimizationStage::None
+            },
             tokens_before,
             tokens_after,
             masked_observations,
@@ -496,7 +536,9 @@ pub fn optimize_context_messages(messages: &[Value], options: &OptimizeOptions) 
     // Estágio 3: Janela deslizante segura por pares assistant(tool_calls) -> tool.
     stage = OptimizationStage::SlidingWindow;
     let mut prefix_end = 0usize;
-    while prefix_end < working.len() && matches!(role_of(&working[prefix_end]), "system" | "developer") {
+    while prefix_end < working.len()
+        && matches!(role_of(&working[prefix_end]), "system" | "developer")
+    {
         prefix_end += 1;
     }
     if prefix_end < working.len() && role_of(&working[prefix_end]) == "user" {
@@ -515,7 +557,12 @@ pub fn optimize_context_messages(messages: &[Value], options: &OptimizeOptions) 
     while tail_start < max_tail_start {
         let mut candidate: Vec<Value> = Vec::new();
         candidate.extend_from_slice(&working[..prefix_end]);
-        candidate.extend(working[prefix_end..tail_start].iter().filter(|m| keep_middle(m)).cloned());
+        candidate.extend(
+            working[prefix_end..tail_start]
+                .iter()
+                .filter(|m| keep_middle(m))
+                .cloned(),
+        );
         candidate.push(json!({
             "role": "system",
             "content": format!("[... {} mensagens intermediárias omitidas pelo orçamento de contexto ...]", tail_start - prefix_end)
@@ -553,7 +600,8 @@ pub fn optimize_context_messages(messages: &[Value], options: &OptimizeOptions) 
 
     tokens_after = estimate_messages_tokens(&working, None) + tools_tokens;
     ContextOptimizationReport {
-        compacted: masked_observations + pruned_observations + dropped_messages + omitted_images > 0,
+        compacted: masked_observations + pruned_observations + dropped_messages + omitted_images
+            > 0,
         messages: working,
         stage,
         tokens_before,

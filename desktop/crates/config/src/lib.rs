@@ -1,4 +1,4 @@
-//! Configuration surfaces of the NOVIDIA Harness desktop app.
+//! Configuration surfaces of the Ivvo Harness desktop app.
 //!
 //! The crate owns four related responsibilities ported from the original
 //! deepseek-harness packages:

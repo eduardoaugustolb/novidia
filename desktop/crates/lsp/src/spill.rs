@@ -39,7 +39,7 @@ impl Default for SpillStoreConfig {
     fn default() -> Self {
         let base = dirs::cache_dir().unwrap_or_else(std::env::temp_dir);
         Self {
-            root: base.join("novidia").join("spills"),
+            root: base.join("ivvo").join("spills"),
             ttl: Duration::from_secs(24 * 60 * 60),
         }
     }

@@ -1,4 +1,4 @@
-//! `novidia-cordis` is the plugin runtime of the NOVIDIA Harness clone.
+//! `ivvo-cordis` is the plugin runtime of the Ivvo Harness clone.
 //!
 //! The runtime mirrors the vendored Cordis framework of the original
 //! deepseek-harness:
@@ -9,7 +9,7 @@
 //! * profiles, bundles and YAML patches compose the plugin tree.
 //!
 //! ```
-//! use novidia_cordis::{Event, Plugin, Registry, SetupContext};
+//! use ivvo_cordis::{Event, Plugin, Registry, SetupContext};
 //!
 //! struct Greet(&'static str);
 //!
@@ -26,7 +26,7 @@
 //!         "greeter"
 //!     }
 //!
-//!     fn setup(&self, ctx: &mut SetupContext) -> novidia_cordis::Result<()> {
+//!     fn setup(&self, ctx: &mut SetupContext) -> ivvo_cordis::Result<()> {
 //!         ctx.on(|greet: &Greet| println!("hello, {}", greet.0));
 //!         Ok(())
 //!     }
